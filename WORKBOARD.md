@@ -4,7 +4,7 @@ Last updated: 2026-12-09
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current execution — PHASE 2: API FOUNDATION & REQUEST SECURITY — COMPLETED (CI verified)
+## Current execution — PHASE 3: DATABASE ENGINE & DATA MODEL — IN PROGRESS
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -120,3 +120,21 @@ A later phase must not begin until the previous phase's acceptance gate passes a
 ## Next action
 
 Implement and verify Gate 1 from PRODUCTION-READINESS-PLAN.md. Do not treat the static storefront demo as a customer store, and do not start Gate 2 or the later integrations phase until the foundation acceptance evidence exists. Do not claim production readiness until real database, auth, tenant-isolation, browser E2E and backup-restore tests have passed in an isolated test environment.
+
+
+## PHASE 3 — Database Engine & Data Model — IN PROGRESS
+
+| Task | Status | Evidence / notes |
+|---|---|---|
+| Add official MongoDB Node.js driver | IMPLEMENTED | Added workspace dependency `mongodb`; CI installs dependency successfully |
+| Build reusable MongoDB client lifecycle | IMPLEMENTED — NOT REAL-DB VERIFIED | Single reusable client, bounded pool/timeouts, ping readiness, close lifecycle |
+| Require explicit production database name | IMPLEMENTED | `MONGODB_DB_NAME` required in production; development default is `strong_think_mastermind_dev` |
+| Define database collections and BSON validators | IMPLEMENTED — NOT REAL-DB VERIFIED | 22 collections defined in `apps/api/src/database/schema.js`; validators are applied idempotently |
+| Define tenant-scoped and unique indexes | IMPLEMENTED — NOT REAL-DB VERIFIED | Index definitions included; real index creation and duplicate rejection still require test URI |
+| Connect API readiness to MongoDB | IMPLEMENTED — NOT REAL-DB VERIFIED | `/readyz` stays unavailable until connection ping and schema initialization both succeed |
+| Add real MongoDB integration tests | IMPLEMENTED — BLOCKED | Test uses isolated run-specific database and drops only that database; GitHub Actions secret `MONGODB_TEST_URI` is not yet configured, so real integration test is skipped |
+| GitHub Actions static/unit verification | DONE | Run #97 passed on current Phase 3 commit; real MongoDB integration test was skipped due missing secret |
+| Verify real Atlas connection, validators, indexes, unique constraints and readiness | BLOCKED | Waiting for owner to add test-only MongoDB URI and allow GitHub Actions network access |
+| Production DB URI configuration | PENDING | Not needed for Phase 3 CI test; will be set on the actual app host when deployment is authorized |
+
+Phase 3 is NOT complete until the real MongoDB integration test executes successfully. No authentication, tenant authorization, job processing, backup, media, commerce or hosting deployment work is included in this phase.
