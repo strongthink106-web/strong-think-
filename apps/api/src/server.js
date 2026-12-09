@@ -5,6 +5,11 @@ import { logger } from "./logger.js";
 const config = loadConfig();
 const server = createApp({ config, log: logger });
 
+server.requestTimeout = config.requestTimeoutMs;
+server.headersTimeout = config.headersTimeoutMs;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 100;
+
 server.listen(config.port, config.host, () => {
   logger.info("API bootstrap listening", {
     host: config.host,
@@ -19,7 +24,14 @@ function shutdown(signal) {
   shuttingDown = true;
 
   logger.info("Shutdown requested", { signal });
+  const forceExit = setTimeout(() => {
+    logger.error("Graceful shutdown deadline exceeded");
+    process.exit(1);
+  }, 10_000);
+  forceExit.unref();
+
   server.close((error) => {
+    clearTimeout(forceExit);
     if (error) {
       logger.error("Graceful shutdown failed", { message: error.message });
       process.exitCode = 1;
@@ -27,6 +39,7 @@ function shutdown(signal) {
     }
     logger.info("API bootstrap stopped");
   });
+  server.closeIdleConnections?.();
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
