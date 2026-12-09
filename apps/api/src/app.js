@@ -34,7 +34,12 @@ function declaredBodyLength(request) {
 
 async function enforceBodyLimit(request, response, maxBytes, requestId) {
   const declaredLength = declaredBodyLength(request);
-  if (Number.isNaN(declaredLength) || (declaredLength !== null && declaredLength > maxBytes)) {
+  if (Number.isNaN(declaredLength)) {
+    sendJson(response, 400, { error: "bad_request", requestId }, { connection: "close" });
+    response.once("finish", () => request.destroy());
+    return false;
+  }
+  if (declaredLength !== null && declaredLength > maxBytes) {
     sendJson(response, 413, { error: "payload_too_large", requestId }, { connection: "close" });
     response.once("finish", () => request.destroy());
     return false;
