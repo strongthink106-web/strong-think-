@@ -126,14 +126,14 @@ Implement and verify Gate 1 from PRODUCTION-READINESS-PLAN.md. Do not treat the 
 
 | Task | Status | Evidence / notes |
 |---|---|---|
-| Add official MongoDB Node.js driver | IMPLEMENTED | Added workspace dependency `mongodb`; CI installs dependency successfully |
+| Add official MongoDB Node.js driver | IMPLEMENTED | Added MongoDB Node.js driver 7.10.x; CI install succeeds; npm audit reports 0 vulnerabilities |
 | Build reusable MongoDB client lifecycle | IMPLEMENTED — NOT REAL-DB VERIFIED | Single reusable client, bounded pool/timeouts, ping readiness, close lifecycle |
 | Require explicit production database name | IMPLEMENTED | `MONGODB_DB_NAME` required in production; development default is `strong_think_mastermind_dev` |
 | Define database collections and BSON validators | IMPLEMENTED — NOT REAL-DB VERIFIED | 22 collections defined in `apps/api/src/database/schema.js`; validators are applied idempotently |
 | Define tenant-scoped and unique indexes | IMPLEMENTED — NOT REAL-DB VERIFIED | Index definitions included; real index creation and duplicate rejection still require test URI |
 | Connect API readiness to MongoDB | IMPLEMENTED — NOT REAL-DB VERIFIED | `/readyz` stays unavailable until connection ping and schema initialization both succeed |
-| Add real MongoDB integration tests | IMPLEMENTED — BLOCKED | Test uses isolated run-specific database and drops only that database; GitHub Actions secret `MONGODB_TEST_URI` is not yet configured, so real integration test is skipped |
-| GitHub Actions static/unit verification | DONE | Run #97 passed on current Phase 3 commit; real MongoDB integration test was skipped due missing secret |
+| Add real MongoDB integration tests | IMPLEMENTED — BLOCKED | Test verifies all 22 collections, every declared index, validators, tenant-scoped uniqueness, idempotent setup and readiness; isolated run-specific database only; GitHub Actions secret `MONGODB_TEST_URI` is not yet configured, so real integration test is skipped |
+| GitHub Actions static/unit verification | DONE | Run #105 passed: syntax, 30 tests passed, 0 failed, 1 real-DB test skipped because secret is missing; npm audit found 0 vulnerabilities. Run: https://github.com/strongthink106-web/strong-think-/actions/runs/48306827983 |
 | Verify real Atlas connection, validators, indexes, unique constraints and readiness | BLOCKED | Waiting for owner to add test-only MongoDB URI and allow GitHub Actions network access |
 | Production DB URI configuration | PENDING | Not needed for Phase 3 CI test; will be set on the actual app host when deployment is authorized |
 
