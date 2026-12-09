@@ -46,7 +46,10 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 | Create responsive marketing page structure | DONE | apps/web/index.html |
 | Implement premium responsive visual system | DONE | apps/web/styles.css |
 | Add mobile navigation and theme preview interactions | DONE | apps/web/app.js |
-| Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full storefront themes remain Phase 4 |
+| Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full production themes remain Phase 4 |
+| Build interactive sample-data storefront preview for all ten categories | DONE | apps/web/store-preview.html, store-preview.css, store-preview.js; demo cart and checkout only |
+| Link each theme card to its interactive preview | DONE | apps/web/app.js adds category-specific preview links |
+| Automated storefront preview checks | IN PROGRESS | Updated tests and verification script; CI run pending |
 | Add platform, how-it-works, pricing and FAQ sections | DONE | Main page sections implemented |
 | Add website structure and policy checks | DONE | Website structure tests and Node 26 GitHub Actions run #23 passed |
 | Browser/device visual QA | PENDING | Requires preview in browser and review on mobile/desktop |
@@ -74,4 +77,4 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 
 ## Next action
 
-Review the website in a browser at mobile and desktop sizes. Fix any visual issues found and obtain owner acceptance. Do not start Phase 3 authentication until the marketing site and theme showcase are reviewed and accepted.
+Run updated checks, then open apps/web/store-preview.html with a theme query such as ?theme=restaurant. Review mobile and desktop layouts and obtain owner acceptance. Do not start Phase 3 authentication until the marketing site and theme showcase are reviewed and accepted.
