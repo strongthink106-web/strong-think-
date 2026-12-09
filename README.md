@@ -4,7 +4,7 @@
 
 A planned multi-tenant commerce platform: each business operates its own branded online store while the Strong Think Mastermind Core centrally governs tenant boundaries, platform rules, automation and operational controls.
 
-> Current status: Phase 1 foundation is complete. Phase 2 marketing website and interactive sample storefront previews are implemented; browser/device visual QA and owner acceptance are still pending. This is not a production store builder and does not accept customer accounts or real orders.
+> Current status: production rebaseline is active. The current repository contains a static marketing website, sample-data storefront previews and a liveness-only API bootstrap. It is not yet a sellable production store builder. The first two delivery gates are being expanded to include real database-backed identity, tenant isolation, storefront publishing and commerce. See PRODUCTION-READINESS-PLAN.md. Do not accept real customers or orders until those gates pass.
 
 ## Product principles
 
@@ -26,6 +26,10 @@ A planned multi-tenant commerce platform: each business operates its own branded
     SECURITY.md               Security baseline and launch requirements
     DATABASE-SCHEMA.md        Proposed data model
     package.json              npm workspace and project scripts
+
+## Delivery gates
+
+The owner requires the first two gates to produce a real, sellable SaaS platform—not a static demo. Gate 1 covers the secure production foundation, real database, identity, sessions and tenant authorization. Gate 2 covers real storefronts, catalog, inventory, COD orders and owner operations. Gate 3 covers integrations and growth. Gate 4 covers production operations and launch. See PRODUCTION-READINESS-PLAN.md and WORKBOARD.md for acceptance criteria and evidence.
 
 ## Requirements
 
