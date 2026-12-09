@@ -49,11 +49,12 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 | Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full production themes remain Phase 4 |
 | Build interactive sample-data storefront preview for all ten categories | DONE | apps/web/store-preview.html, store-preview.css, store-preview.js; demo cart and checkout only |
 | Link each theme card to its interactive preview | DONE | apps/web/app.js adds category-specific preview links |
-| Automated storefront preview checks | DONE | GitHub Actions run #40 passed: syntax, 13 automated tests and foundation policy checks |
+| Automated storefront preview checks | DONE | GitHub Actions run #51 passed: syntax, 15 automated tests, foundation policy and website verification |
+| Checkout fail-safe privacy behavior | DONE | Native dialog + method=dialog prevents default URL submission; static checks reject network/persistent-storage APIs |
 | Add platform, how-it-works, pricing and FAQ sections | DONE | Main page sections implemented |
 | Add website structure and policy checks | DONE | Website structure tests and Node 26 GitHub Actions run #23 passed |
 | Documentation consistency review | DONE | README, TEST-PLAN and SECURITY aligned to current Phase 2 implementation and actual limitations |
-| CI website verification step | DONE | Workflow now runs npm run verify:web; GitHub Actions run #45 passed |
+| CI website verification step | DONE | Workflow now runs npm run verify:web; GitHub Actions run #51 passed |
 | Security scope review | DONE | Current static-demo/API-bootstrap boundary and production launch blockers documented in SECURITY.md |
 | Browser/device visual QA | PENDING | Requires real browser review on mobile/desktop; not available in this automated GitHub runner |
 | Owner acceptance of main website | PENDING | Await user review before Phase 3 |
@@ -75,7 +76,7 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 ## Phase 2 verification evidence
 
 - Interactive storefront preview CI run #40: https://github.com/strongthink106-web/strong-think-/actions/runs/48240702146 — Node.js 26; syntax checks, all 13 automated tests and foundation policy checks passed.
-- Latest full CI run #45: https://github.com/strongthink106-web/strong-think-/actions/runs/48241618342 — latest security documentation commit; syntax, all 13 automated tests, foundation policy and website/storefront verification all passed.
+- Latest full CI run #51: https://github.com/strongthink106-web/strong-think-/actions/runs/48242045527 — storefront checkout privacy hardening; syntax, all 15 automated tests, foundation policy and website/storefront verification all passed.
 - Interactive preview files: apps/web/store-preview.html, apps/web/store-preview.css, apps/web/store-preview.js. All ten category previews are sample-data-only; cart is in-memory and checkout is non-persistent.
 
 - Website code and static checks are in GitHub under apps/web.
