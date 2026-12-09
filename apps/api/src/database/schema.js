@@ -1,0 +1,218 @@
+import { MongoServerError } from "mongodb";
+
+const objectId = { bsonType: "objectId" };
+const date = { bsonType: "date" };
+const string = { bsonType: "string" };
+const number = { bsonType: ["int", "long", "double", "decimal"] };
+const bool = { bsonType: "bool" };
+
+const tenantOwned = {
+  bsonType: "object",
+  required: ["tenantId", "createdAt", "updatedAt", "schemaVersion"],
+  properties: {
+    tenantId: objectId,
+    createdAt: date,
+    updatedAt: date,
+    schemaVersion: { bsonType: "int", minimum: 1 }
+  },
+  additionalProperties: true
+};
+
+const definitions = {
+  users: {
+    required: ["emailNormalized", "status", "createdAt", "updatedAt", "schemaVersion"],
+    properties: { emailNormalized: string, status: string, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
+  },
+  sessions: {
+    required: ["userId", "tokenHash", "expiresAt", "createdAt", "schemaVersion"],
+    properties: { userId: objectId, tokenHash: string, expiresAt: date, revokedAt: date, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
+  },
+  tenants: {
+    required: ["slug", "status", "createdAt", "updatedAt", "schemaVersion"],
+    properties: { slug: string, status: string, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
+  },
+  memberships: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "userId", "role", "status"],
+    properties: { ...tenantOwned.properties, userId: objectId, role: string, status: string }
+  },
+  stores: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "storeKey", "canonicalHost", "status"],
+    properties: { ...tenantOwned.properties, storeKey: string, canonicalHost: string, status: string }
+  },
+  store_settings: tenantOwned,
+  themes: {
+    required: ["themeKey", "version", "category", "createdAt", "updatedAt", "schemaVersion"],
+    properties: { themeKey: string, version: number, category: string, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
+  },
+  theme_configs: tenantOwned,
+  products: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "productKey", "title"],
+    properties: { ...tenantOwned.properties, productKey: string, title: string, priceMinor: number, categoryId: objectId }
+  },
+  categories: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "categoryKey", "name"],
+    properties: { ...tenantOwned.properties, categoryKey: string, name: string }
+  },
+  inventory: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "productId", "available", "reserved"],
+    properties: { ...tenantOwned.properties, productId: objectId, available: number, reserved: number }
+  },
+  stock_movements: tenantOwned,
+  customers: tenantOwned,
+  orders: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "orderNumber", "status", "createdAt"],
+    properties: { ...tenantOwned.properties, orderNumber: string, status: string, totalMinor: number }
+  },
+  subscriptions: tenantOwned,
+  payment_records: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "paymentReference", "status"],
+    properties: { ...tenantOwned.properties, paymentReference: string, status: string, amountMinor: number }
+  },
+  integrations: tenantOwned,
+  sync_jobs: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "provider", "state", "idempotencyKey"],
+    properties: { ...tenantOwned.properties, provider: string, state: string, idempotencyKey: string }
+  },
+  media_assets: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "objectKey", "mimeType", "bytes"],
+    properties: { ...tenantOwned.properties, objectKey: string, mimeType: string, bytes: number }
+  },
+  audit_logs: {
+    bsonType: "object",
+    required: ["action", "createdAt", "schemaVersion"],
+    properties: { tenantId: objectId, action: string, actorId: objectId, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    additionalProperties: true
+  },
+  outbox_events: {
+    bsonType: "object",
+    required: ["eventId", "eventType", "state", "createdAt", "schemaVersion"],
+    properties: { tenantId: objectId, eventId: string, eventType: string, state: string, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    additionalProperties: true
+  },
+  background_jobs: {
+    bsonType: "object",
+    required: ["jobType", "state", "runAt", "createdAt", "schemaVersion"],
+    properties: { tenantId: objectId, jobType: string, state: string, runAt: date, attempts: { bsonType: "int", minimum: 0 }, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    additionalProperties: true
+  }
+};
+
+const indexes = {
+  users: [
+    { key: { emailNormalized: 1 }, name: "uq_users_email_normalized", unique: true }
+  ],
+  sessions: [
+    { key: { tokenHash: 1 }, name: "uq_sessions_token_hash", unique: true },
+    { key: { expiresAt: 1 }, name: "ttl_sessions_expires_at", expireAfterSeconds: 0 },
+    { key: { userId: 1, revokedAt: 1 }, name: "ix_sessions_user_revoked" }
+  ],
+  tenants: [
+    { key: { slug: 1 }, name: "uq_tenants_slug", unique: true },
+    { key: { status: 1, createdAt: -1 }, name: "ix_tenants_status_created" }
+  ],
+  memberships: [
+    { key: { tenantId: 1, userId: 1 }, name: "uq_memberships_tenant_user", unique: true },
+    { key: { userId: 1, status: 1 }, name: "ix_memberships_user_status" }
+  ],
+  stores: [
+    { key: { canonicalHost: 1 }, name: "uq_stores_canonical_host", unique: true },
+    { key: { tenantId: 1, storeKey: 1 }, name: "uq_stores_tenant_key", unique: true },
+    { key: { tenantId: 1, status: 1 }, name: "ix_stores_tenant_status" }
+  ],
+  store_settings: [{ key: { tenantId: 1 }, name: "uq_store_settings_tenant", unique: true }],
+  themes: [{ key: { themeKey: 1, version: 1 }, name: "uq_themes_key_version", unique: true }],
+  theme_configs: [{ key: { tenantId: 1, themeKey: 1 }, name: "uq_theme_configs_tenant_theme", unique: true }],
+  products: [
+    { key: { tenantId: 1, productKey: 1 }, name: "uq_products_tenant_key", unique: true },
+    { key: { tenantId: 1, categoryId: 1 }, name: "ix_products_tenant_category" },
+    { key: { tenantId: 1, status: 1, updatedAt: -1 }, name: "ix_products_tenant_status_updated" }
+  ],
+  categories: [
+    { key: { tenantId: 1, categoryKey: 1 }, name: "uq_categories_tenant_key", unique: true },
+    { key: { tenantId: 1, sortOrder: 1 }, name: "ix_categories_tenant_sort" }
+  ],
+  inventory: [{ key: { tenantId: 1, productId: 1 }, name: "uq_inventory_tenant_product", unique: true }],
+  stock_movements: [
+    { key: { tenantId: 1, referenceId: 1, createdAt: -1 }, name: "ix_stock_movements_reference" },
+    { key: { tenantId: 1, productId: 1, createdAt: -1 }, name: "ix_stock_movements_product" }
+  ],
+  customers: [
+    { key: { tenantId: 1, customerKey: 1 }, name: "uq_customers_tenant_key", unique: true },
+    { key: { tenantId: 1, normalizedPhone: 1 }, name: "ix_customers_tenant_phone", sparse: true }
+  ],
+  orders: [
+    { key: { tenantId: 1, orderNumber: 1 }, name: "uq_orders_tenant_number", unique: true },
+    { key: { tenantId: 1, createdAt: -1 }, name: "ix_orders_tenant_created" },
+    { key: { tenantId: 1, status: 1, createdAt: -1 }, name: "ix_orders_tenant_status_created" }
+  ],
+  subscriptions: [{ key: { tenantId: 1 }, name: "uq_subscriptions_tenant", unique: true }],
+  payment_records: [
+    { key: { tenantId: 1, paymentReference: 1 }, name: "uq_payment_reference_tenant", unique: true },
+    { key: { status: 1, createdAt: 1 }, name: "ix_payment_status_created" }
+  ],
+  integrations: [{ key: { tenantId: 1, provider: 1 }, name: "uq_integrations_tenant_provider", unique: true }],
+  sync_jobs: [
+    { key: { tenantId: 1, idempotencyKey: 1 }, name: "uq_sync_jobs_tenant_idempotency", unique: true },
+    { key: { state: 1, nextRunAt: 1 }, name: "ix_sync_jobs_state_next_run" }
+  ],
+  media_assets: [
+    { key: { tenantId: 1, objectKey: 1 }, name: "uq_media_tenant_object", unique: true },
+    { key: { tenantId: 1, createdAt: -1 }, name: "ix_media_tenant_created" }
+  ],
+  audit_logs: [
+    { key: { tenantId: 1, createdAt: -1 }, name: "ix_audit_tenant_created" },
+    { key: { actorId: 1, createdAt: -1 }, name: "ix_audit_actor_created" }
+  ],
+  outbox_events: [
+    { key: { eventId: 1 }, name: "uq_outbox_event_id", unique: true },
+    { key: { state: 1, createdAt: 1 }, name: "ix_outbox_state_created" }
+  ],
+  background_jobs: [
+    { key: { state: 1, runAt: 1 }, name: "ix_background_jobs_state_runat" },
+    { key: { tenantId: 1, jobType: 1, createdAt: -1 }, name: "ix_background_jobs_tenant_type" }
+  ]
+};
+
+export const collectionNames = Object.freeze(Object.keys(definitions));
+
+export async function ensureDatabaseSchema(db) {
+  const existing = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map(({ name }) => name));
+  let createdCollections = 0;
+
+  for (const [name, schema] of Object.entries(definitions)) {
+    const validator = { $jsonSchema: { bsonType: "object", ...schema } };
+    if (!existing.has(name)) {
+      try {
+        await db.createCollection(name, { validator, validationLevel: "strict", validationAction: "error" });
+        createdCollections += 1;
+      } catch (error) {
+        if (!(error instanceof MongoServerError) || error.code !== 48) throw error;
+        await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
+      }
+    } else {
+      await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
+    }
+  }
+
+  let createdIndexes = 0;
+  for (const [collectionName, specs] of Object.entries(indexes)) {
+    const collection = db.collection(collectionName);
+    const current = new Set((await collection.listIndexes().toArray()).map((index) => index.name));
+    const missing = specs.filter((spec) => !current.has(spec.name));
+    if (missing.length) {
+      await collection.createIndexes(missing);
+      createdIndexes += missing.length;
+    }
+  }
+
+  return { collections: collectionNames.length, createdCollections, createdIndexes };
+}
