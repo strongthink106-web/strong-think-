@@ -4,7 +4,7 @@
 
 A planned multi-tenant commerce platform: each business operates its own branded online store while the Strong Think Mastermind Core centrally governs tenant boundaries, platform rules, automation and operational controls.
 
-> Status: Phase 1 — Project Foundation. This repository contains architecture, engineering documentation, a minimal API liveness bootstrap and automated foundation checks. It is not yet a production store builder and does not yet accept customer accounts or orders.
+> Current status: Phase 1 foundation is complete. Phase 2 marketing website and interactive sample storefront previews are implemented; browser/device visual QA and owner acceptance are still pending. This is not a production store builder and does not accept customer accounts or real orders.
 
 ## Product principles
 
@@ -17,12 +17,13 @@ A planned multi-tenant commerce platform: each business operates its own branded
 
 ## Repository structure
 
-    apps/api/                 Phase 1 API bootstrap and tests
-    scripts/                  Repository/foundation verification
+    apps/api/                 Phase 1 API liveness bootstrap and tests
+    apps/web/                 Phase 2 marketing site and sample storefront previews
+    scripts/                  Repository, foundation and website verification
     .github/workflows/        Continuous integration
     ARCHITECTURE.md           Architecture baseline
     WORKBOARD.md              Phase status and next actions
-    SECURITY.md               Security baseline
+    SECURITY.md               Security baseline and launch requirements
     DATABASE-SCHEMA.md        Proposed data model
     package.json              npm workspace and project scripts
 
@@ -31,13 +32,19 @@ A planned multi-tenant commerce platform: each business operates its own branded
 - Node.js 26 LTS
 - npm 10 or newer
 
-## Run the marketing website
+## Run the marketing website and interactive demos
 
 The Phase 2 marketing site is a static HTML/CSS/JavaScript application under apps/web.
 
     python3 -m http.server 8080 --directory apps/web
 
-Then open http://localhost:8080 in your browser. The site includes ten concept cards, each linking to an interactive sample-data storefront preview. Open a demo from a theme card or use a URL such as http://localhost:8080/store-preview.html?theme=restaurant. The preview supports category filters, product search/sorting, product details, a local demo cart and a non-persistent demo checkout. It does not create real orders, collect payment or store checkout details. Client registration and live commerce are not enabled.
+Then open http://localhost:8080 in your browser. The site includes ten category concepts, each linked to an interactive sample-data storefront. Open a demo from a theme card or use a URL such as:
+
+    http://localhost:8080/store-preview.html?theme=restaurant
+
+Supported theme keys: fashion, cosmetics, electronics, restaurant, grocery, jewellery, footwear, home, perfume and general.
+
+The preview supports category filters, product search/sorting, product details, an in-memory demo cart and a non-persistent checkout simulation. It does not call the API, persist customer data, accept payments or create real orders. Do not enter real customer information into the demo. Client registration and live commerce are not enabled.
 
 ## Run the current API bootstrap
 
@@ -50,10 +57,10 @@ The service binds to HOST and PORT (defaults to 0.0.0.0:3000).
 
 ## Verify
 
-    npm run check
-    npm test
-    npm run verify:foundation
-    npm run verify:web
+    npm ci
+    npm run verify
+
+The verification command runs syntax checks, automated tests, foundation policy checks and website/storefront static checks. GitHub Actions runs the same checks on pushes and pull requests to main.
 
 ## Environment
 
