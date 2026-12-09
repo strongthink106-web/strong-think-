@@ -62,6 +62,17 @@ if (menuToggle && primaryNav) {
 }
 
 const themeCards = [...document.querySelectorAll(".theme-card")];
+
+// Link every business category to its interactive sample storefront.
+themeCards.forEach((card) => {
+  const info = card.querySelector(".theme-card-info");
+  if (!info || !card.dataset.theme) return;
+  const link = document.createElement("a");
+  link.className = "theme-demo-link";
+  link.href = "./store-preview.html?theme=" + encodeURIComponent(card.dataset.theme);
+  link.textContent = "OPEN INTERACTIVE DEMO ↗";
+  info.append(link);
+});
 const filterButtons = [...document.querySelectorAll(".filter-button")];
 
 filterButtons.forEach((button) => {
