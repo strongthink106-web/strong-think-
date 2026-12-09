@@ -7,7 +7,7 @@ const silentLogger = { info() {}, warn() {}, error() {} };
 
 async function withServer(run, options = {}) {
   const server = createApp({
-    config: loadConfig({
+    config: options.config ?? loadConfig({
       APP_ENV: "test",
       HOST: "127.0.0.1",
       PORT: "3000",
@@ -123,4 +123,72 @@ test("production rejects insecure CORS origins", () => {
     }),
     /must use HTTPS/
   );
+});
+
+
+test("declared oversized request bodies are rejected before route handling", async () => {
+  const baseConfig = loadConfig({ APP_ENV: "test", HOST: "127.0.0.1", PORT: "3000" });
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/unknown`, {
+      method: "POST",
+      headers: { "content-type": "text/plain", "content-length": "9" },
+      body: "123456789"
+    });
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).error, "payload_too_large");
+  }, { config: { ...baseConfig, maxRequestBytes: 8 } });
+});
+
+test("chunked request bodies are counted and rejected when they exceed the limit", async () => {
+  const baseConfig = loadConfig({ APP_ENV: "test", HOST: "127.0.0.1", PORT: "3000" });
+  await withServer(async (baseUrl) => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("12345"));
+        controller.enqueue(new TextEncoder().encode("67890"));
+        controller.close();
+      }
+    });
+    const response = await fetch(`${baseUrl}/unknown`, {
+      method: "POST",
+      body,
+      duplex: "half"
+    });
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).error, "payload_too_large");
+  }, { config: { ...baseConfig, maxRequestBytes: 8 } });
+});
+
+test("unsupported HTTP methods return 405 and an Allow header", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/healthz`, { method: "TRACE" });
+    const body = await response.json();
+    assert.equal(response.status, 405);
+    assert.equal(body.error, "method_not_allowed");
+    assert.match(response.headers.get("allow"), /GET/);
+    assert.ok(body.requestId);
+  });
+});
+
+test("OPTIONS preflight returns allowed methods without route execution", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/healthz`, {
+      method: "OPTIONS",
+      headers: { origin: "https://store.example.test", "access-control-request-method": "POST" }
+    });
+    assert.equal(response.status, 204);
+    assert.match(response.headers.get("access-control-allow-methods"), /POST/);
+  });
+});
+
+test("bounded request bodies are consumed before unknown routes return 404", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/unknown`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "small payload"
+    });
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).error, "not_found");
+  });
 });
