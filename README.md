@@ -37,7 +37,7 @@ The Phase 2 marketing site is a static HTML/CSS/JavaScript application under app
 
     python3 -m http.server 8080 --directory apps/web
 
-Then open http://localhost:8080 in your browser. The website currently contains a marketing presentation and theme concept previews; client registration and full commerce functionality are not live yet.
+Then open http://localhost:8080 in your browser. The site includes ten concept cards, each linking to an interactive sample-data storefront preview. Open a demo from a theme card or use a URL such as http://localhost:8080/store-preview.html?theme=restaurant. The preview supports category filters, product search/sorting, product details, a local demo cart and a non-persistent demo checkout. It does not create real orders, collect payment or store checkout details. Client registration and live commerce are not enabled.
 
 ## Run the current API bootstrap
 
