@@ -1,0 +1,15 @@
+{
+  "name": "strong-think-mastermind",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Strong Think Mastermind multi-tenant commerce platform",
+  "engines": { "node": ">=26 <27", "npm": ">=10" },
+  "workspaces": ["apps/api"],
+  "scripts": {
+    "dev:api": "node --watch apps/api/src/server.js",
+    "start:api": "node apps/api/src/server.js",
+    "check": "node --check apps/api/src/config.js && node --check apps/api/src/logger.js && node --check apps/api/src/app.js && node --check apps/api/src/server.js && node --check apps/api/test/health.test.mjs && node --check scripts/verify-foundation.mjs",
+    "test": "node --test apps/api/test/*.test.mjs",
+    "verify:foundation": "node scripts/verify-foundation.mjs"
+  }
+}
