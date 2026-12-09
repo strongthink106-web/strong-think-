@@ -216,3 +216,5 @@ export async function ensureDatabaseSchema(db) {
 
   return { collections: collectionNames.length, createdCollections, createdIndexes };
 }
+
+export const indexDefinitions = indexes;
