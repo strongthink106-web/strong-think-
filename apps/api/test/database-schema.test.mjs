@@ -8,7 +8,7 @@ const uri = process.env.MONGODB_TEST_URI;
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
 
 test("real MongoDB schema, indexes, validation and unique constraints", { skip: skipReason }, async () => {
-  const databaseName = `st_mastermind_test_${process.env.GITHUB_RUN_ID ?? "local"}_${process.pid}`;
+  const databaseName = "strong_think_mastermind_test";
   const database = createDatabase({
     uri,
     databaseName,
@@ -57,9 +57,12 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(repeated.createdCollections, 0);
     assert.equal(repeated.createdIndexes, 0);
   } finally {
-    // Drop only the unique, test-run-specific database created above.
+    // This dedicated test database is serialized by the workflow; remove only its test collections.
     const testDb = database.getDb();
-    if (testDb) await testDb.dropDatabase();
+    if (testDb) {
+      const collections = await testDb.listCollections({}, { nameOnly: true }).toArray();
+      for (const { name } of collections) await testDb.collection(name).drop();
+    }
     await database.close();
   }
 });
