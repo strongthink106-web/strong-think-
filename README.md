@@ -31,7 +31,15 @@ A planned multi-tenant commerce platform: each business operates its own branded
 - Node.js 26 LTS
 - npm 10 or newer
 
-## Run the current bootstrap
+## Run the marketing website
+
+The Phase 2 marketing site is a static HTML/CSS/JavaScript application under apps/web.
+
+    python3 -m http.server 8080 --directory apps/web
+
+Then open http://localhost:8080 in your browser. The website currently contains a marketing presentation and theme concept previews; client registration and full commerce functionality are not live yet.
+
+## Run the current API bootstrap
 
     npm run dev:api
 
@@ -45,6 +53,7 @@ The service binds to HOST and PORT (defaults to 0.0.0.0:3000).
     npm run check
     npm test
     npm run verify:foundation
+    npm run verify:web
 
 ## Environment
 
