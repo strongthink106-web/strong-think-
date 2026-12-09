@@ -4,9 +4,9 @@ Last updated: 2026-12-09
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current phase — Phase 2: Strong Think Main Website — IN PROGRESS
+## Current phase — Production rebaseline: Gates 1 and 2 — IN PROGRESS
 
-Phase 1 Foundation is complete. Phase 2 implementation is underway.
+**Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
 | Task | Status | Evidence / notes |
 |---|---|---|
@@ -85,4 +85,4 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 
 ## Next action
 
-Open apps/web/store-preview.html with a theme query such as ?theme=restaurant. Complete real-browser mobile and desktop review, keyboard/focus checks and owner acceptance. Do not start Phase 3 authentication until Phase 1 and Phase 2 acceptance gates are reviewed and accepted.
+Implement and verify Gate 1 from PRODUCTION-READINESS-PLAN.md. Do not treat the static storefront demo as a customer store, and do not start Gate 2 or the later integrations phase until the foundation acceptance evidence exists. Do not claim production readiness until real database, auth, tenant-isolation, browser E2E and backup-restore tests have passed in an isolated test environment.
