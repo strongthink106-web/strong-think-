@@ -182,3 +182,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.theme-demo-link{display:inline-flex;margin-top:10px;color:#536d2e;font-size:9px;font-weight:800;letter-spacing:.5px;text-decoration:underline;text-underline-offset:3px}
+.theme-demo-link:hover{color:#26351a}
