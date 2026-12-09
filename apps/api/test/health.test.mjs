@@ -214,3 +214,20 @@ test("OPTIONS requests are also subject to the configured body limit", async () 
     assert.equal((await response.json()).error, "payload_too_large");
   }, { config: { ...baseConfig, maxRequestBytes: 8 } });
 });
+
+
+test("readiness dependency failures return 503 without exposing exception details", async () => {
+  let warningLogged = false;
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/readyz`);
+    const body = await response.json();
+    assert.equal(response.status, 503);
+    assert.equal(body.status, "not_ready");
+    assert.deepEqual(body.checks, { dependency: "unavailable" });
+    assert.equal(JSON.stringify(body).includes("private database detail"), false);
+  }, {
+    readiness: async () => { throw new Error("private database detail"); },
+    log: { info() {}, warn() { warningLogged = true; }, error() {} }
+  });
+  assert.equal(warningLogged, true);
+});
