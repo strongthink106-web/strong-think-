@@ -1,0 +1,7 @@
+{
+  "name": "@strong-think/mastermind-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bootstrap API process for Strong Think Mastermind"
+}
