@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
-function sendJson(response, statusCode, payload) {
+const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const ALLOW_METHODS_HEADER = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+
+function sendJson(response, statusCode, payload, headers = {}) {
+  if (response.headersSent || response.destroyed) return;
   response.writeHead(statusCode, {
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store"
+    "cache-control": "no-store",
+    ...headers
   });
   response.end(JSON.stringify(payload));
 }
@@ -19,6 +24,46 @@ function applySecurityHeaders(response, requestId) {
   response.setHeader("x-request-id", requestId);
 }
 
+function declaredBodyLength(request) {
+  const raw = request.headers["content-length"];
+  if (raw === undefined) return null;
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return NaN;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : NaN;
+}
+
+async function enforceBodyLimit(request, response, maxBytes, requestId) {
+  const declaredLength = declaredBodyLength(request);
+  if (Number.isNaN(declaredLength) || (declaredLength !== null && declaredLength > maxBytes)) {
+    sendJson(response, 413, { error: "payload_too_large", requestId }, { connection: "close" });
+    response.once("finish", () => request.destroy());
+    return false;
+  }
+
+  let received = 0;
+  try {
+    for await (const chunk of request) {
+      received += chunk.length;
+      if (received > maxBytes) {
+        sendJson(response, 413, { error: "payload_too_large", requestId }, { connection: "close" });
+        response.once("finish", () => request.destroy());
+        return false;
+      }
+    }
+  } catch {
+    if (!response.headersSent) {
+      sendJson(response, 400, { error: "bad_request", requestId }, { connection: "close" });
+    }
+    return false;
+  }
+
+  if (declaredLength !== null && received !== declaredLength) {
+    sendJson(response, 400, { error: "bad_request", requestId });
+    return false;
+  }
+  return true;
+}
+
 export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }) }) {
   if (!config || !log) throw new TypeError("createApp requires validated config and a logger");
 
@@ -31,6 +76,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     if (origin) {
       if (!config.allowedOrigins?.includes(origin)) {
         sendJson(response, 403, { error: "origin_not_allowed", requestId });
+        request.resume();
         return;
       }
       response.setHeader("access-control-allow-origin", origin);
@@ -43,11 +89,21 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       pathname = new URL(request.url ?? "/", "http://localhost").pathname;
     } catch {
       sendJson(response, 400, { error: "bad_request", requestId });
+      request.resume();
+      return;
+    }
+
+    if (!ALLOWED_METHODS.has(request.method ?? "")) {
+      sendJson(response, 405, { error: "method_not_allowed", requestId }, {
+        allow: ALLOW_METHODS_HEADER,
+        connection: "close"
+      });
+      response.once("finish", () => request.destroy());
       return;
     }
 
     if (request.method === "OPTIONS") {
-      response.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+      response.setHeader("access-control-allow-methods", ALLOW_METHODS_HEADER);
       response.setHeader("access-control-allow-headers", "content-type, x-csrf-token, idempotency-key");
       response.setHeader("access-control-max-age", "600");
       response.writeHead(204);
@@ -55,12 +111,8 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       return;
     }
 
-    const contentLength = Number(request.headers["content-length"] ?? 0);
-    if (!Number.isFinite(contentLength) || contentLength < 0 || contentLength > config.maxRequestBytes) {
-      sendJson(response, 413, { error: "payload_too_large", requestId });
-      request.destroy();
-      return;
-    }
+    const bodyWithinLimit = await enforceBodyLimit(request, response, config.maxRequestBytes, requestId);
+    if (!bodyWithinLimit) return;
 
     if (request.method === "GET" && pathname === "/healthz") {
       sendJson(response, 200, {
