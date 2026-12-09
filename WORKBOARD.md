@@ -4,7 +4,9 @@ Last updated: 2026-12-09
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current phase — Phase 1: Project Foundation — DONE
+## Current phase — Phase 2: Strong Think Main Website — IN PROGRESS
+
+Phase 1 Foundation is complete. Phase 2 implementation is underway.
 
 | Task | Status | Evidence / notes |
 |---|---|---|
@@ -24,7 +26,7 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | # | Phase | Status | Exit condition |
 |---:|---|---|---|
 | 1 | Project Foundation & Architecture | DONE | Repository bootstrap, 9 project docs, CI and tests verified |
-| 2 | Strong Think Main Website | PENDING | Responsive marketing site and theme/demo showcase reviewed |
+| 2 | Strong Think Main Website | IN PROGRESS | Responsive marketing site, ten theme concept previews, pricing, FAQ, and mobile QA verified |
 | 3 | Authentication & Email OTP | PENDING | Registration, verification, login, reset and session tests pass |
 | 4 | Ten Store Themes | PENDING | Ten distinct complete themes and required pages pass review |
 | 5 | Theme Editor | PENDING | Safe editor, preview, autosave, draft/publish and restore tests pass |
@@ -37,7 +39,20 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 12 | Security & Quality Assurance | PENDING | Security, tenant, backup/restore, mobile and performance checks pass |
 | 13 | Production Deployment | PENDING | Domain, TLS, secrets, monitoring, backup and live acceptance tests pass |
 
-## Owner decisions still required (not blocking Phase 1)
+## Phase 2 task status
+
+| Task | Status | Evidence / notes |
+|---|---|---|
+| Create responsive marketing page structure | DONE | apps/web/index.html |
+| Implement premium responsive visual system | DONE | apps/web/styles.css |
+| Add mobile navigation and theme preview interactions | DONE | apps/web/app.js |
+| Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full storefront themes remain Phase 4 |
+| Add platform, how-it-works, pricing and FAQ sections | DONE | Main page sections implemented |
+| Add website structure and policy checks | IN PROGRESS | Node tests and GitHub Actions verification pending |
+| Browser/device visual QA | PENDING | Requires preview in browser and review on mobile/desktop |
+| Owner acceptance of main website | PENDING | Await user review before Phase 3 |
+
+## Owner decisions still required (not blocking current Phase 2 work)
 
 1. Introductory fee for days 8–30: ৳70 or ৳80; not finalized.
 2. Exact product limits for each plan and free trial.
@@ -53,4 +68,4 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 
 ## Next action
 
-Begin Phase 2: Strong Think main marketing website. Do not start Phase 3 authentication until the Phase 2 marketing site and theme/demo showcase are reviewed and accepted.
+Finish Phase 2 verification, inspect the hosted CI run and review the site in a browser at mobile and desktop sizes. Do not start Phase 3 authentication until the marketing site and theme showcase are reviewed and accepted.
