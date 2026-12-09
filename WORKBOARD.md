@@ -49,7 +49,7 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 | Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full production themes remain Phase 4 |
 | Build interactive sample-data storefront preview for all ten categories | DONE | apps/web/store-preview.html, store-preview.css, store-preview.js; demo cart and checkout only |
 | Link each theme card to its interactive preview | DONE | apps/web/app.js adds category-specific preview links |
-| Automated storefront preview checks | IN PROGRESS | Updated tests and verification script; CI run pending |
+| Automated storefront preview checks | DONE | GitHub Actions run #40 passed: syntax, 13 automated tests and foundation policy checks |
 | Add platform, how-it-works, pricing and FAQ sections | DONE | Main page sections implemented |
 | Add website structure and policy checks | DONE | Website structure tests and Node 26 GitHub Actions run #23 passed |
 | Browser/device visual QA | PENDING | Requires preview in browser and review on mobile/desktop |
@@ -70,6 +70,9 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 - Verified head commit: 42e6d4e6c27ee6a877d99066e4bffea4584cec26
 
 ## Phase 2 verification evidence
+
+- Interactive storefront preview CI run #40: https://github.com/strongthink106-web/strong-think-/actions/runs/48240702146 — Node.js 26; syntax checks, all 13 automated tests and foundation policy checks passed.
+- Interactive preview files: apps/web/store-preview.html, apps/web/store-preview.css, apps/web/store-preview.js. All ten category previews are sample-data-only; cart is in-memory and checkout is non-persistent.
 
 - Website code and static checks are in GitHub under apps/web.
 - GitHub Actions run #23: https://github.com/strongthink106-web/strong-think-/actions/runs/48229825361 — Node.js 26, install, syntax, automated tests and foundation policy checks passed.
