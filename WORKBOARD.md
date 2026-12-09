@@ -83,6 +83,17 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 - GitHub Actions run #23: https://github.com/strongthink106-web/strong-think-/actions/runs/48229825361 — Node.js 26, install, syntax, automated tests and foundation policy checks passed.
 - Browser-based visual QA on actual mobile/desktop viewports has not been performed in this environment. Owner review is still required.
 
+## Rebaseline implementation log
+
+- Added production fail-closed configuration checks for MongoDB URI and session secret.
+- Added exact-origin CORS allowlist behavior and rejected unapproved origins.
+- Added security headers, request size guard, request/header timeouts and bounded graceful shutdown.
+- Added structured log redaction for sensitive-key fields.
+- Made readiness dependency-driven; the production server intentionally remains not-ready because no real MongoDB adapter is wired yet.
+- Expanded API tests for production configuration, CORS allowlist, readiness and security headers.
+- GitHub Actions Run #59 passed syntax checks, automated tests, foundation policy checks and static web verification.
+- This remains partial API hardening only. Gate 1 is NOT complete: MongoDB integration, real authentication/OTP/session lifecycle, tenant authorization, durable rate limiting, audit trail, backup/restore and negative security tests remain open.
+
 ## Next action
 
 Implement and verify Gate 1 from PRODUCTION-READINESS-PLAN.md. Do not treat the static storefront demo as a customer store, and do not start Gate 2 or the later integrations phase until the foundation acceptance evidence exists. Do not claim production readiness until real database, auth, tenant-isolation, browser E2E and backup-restore tests have passed in an isolated test environment.
