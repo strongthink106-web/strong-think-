@@ -1,5 +1,13 @@
 const ALLOWED_ENVIRONMENTS = new Set(["development", "test", "production"]);
 
+function requiredSecret(value, name, minimumLength = 32) {
+  const secret = String(value ?? "");
+  if (secret.length < minimumLength) {
+    throw new Error(`${name} must be configured with at least ${minimumLength} characters`);
+  }
+  return secret;
+}
+
 export function loadConfig(env = process.env) {
   const appEnv = env.APP_ENV ?? "development";
   if (!ALLOWED_ENVIRONMENTS.has(appEnv)) {
@@ -14,10 +22,37 @@ export function loadConfig(env = process.env) {
   const host = String(env.HOST ?? "0.0.0.0").trim();
   if (!host) throw new Error("HOST must not be empty");
 
+  const mongodbUri = String(env.MONGODB_URI ?? "").trim();
+  const sessionSecret = appEnv === "production"
+    ? requiredSecret(env.SESSION_SECRET, "SESSION_SECRET")
+    : String(env.SESSION_SECRET ?? "");
+
+  if (appEnv === "production" && !mongodbUri) {
+    throw new Error("MONGODB_URI is required in production; refusing to start without persistence");
+  }
+
+  const allowedOrigins = String(env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  for (const origin of allowedOrigins) {
+    let parsed;
+    try { parsed = new URL(origin); } catch { throw new Error("ALLOWED_ORIGINS contains an invalid URL"); }
+    if (appEnv === "production" && parsed.protocol !== "https:") {
+      throw new Error("Production ALLOWED_ORIGINS must use HTTPS");
+    }
+  }
+
   return Object.freeze({
     appEnv,
     host,
     port,
-    mongodbUri: String(env.MONGODB_URI ?? "").trim()
+    mongodbUri,
+    sessionSecret,
+    allowedOrigins: Object.freeze(allowedOrigins),
+    requestTimeoutMs: 15_000,
+    headersTimeoutMs: 10_000,
+    maxRequestBytes: 1_048_576
   });
 }
