@@ -120,6 +120,7 @@ test("production rejects insecure CORS origins", () => {
       APP_ENV: "production",
       SESSION_SECRET: "x".repeat(40),
       MONGODB_URI: "mongodb://localhost/test",
+      MONGODB_DB_NAME: "strong_think_mastermind_test",
       ALLOWED_ORIGINS: "http://store.example.test"
     }),
     /must use HTTPS/
