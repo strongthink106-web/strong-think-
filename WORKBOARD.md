@@ -52,7 +52,10 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 | Automated storefront preview checks | DONE | GitHub Actions run #40 passed: syntax, 13 automated tests and foundation policy checks |
 | Add platform, how-it-works, pricing and FAQ sections | DONE | Main page sections implemented |
 | Add website structure and policy checks | DONE | Website structure tests and Node 26 GitHub Actions run #23 passed |
-| Browser/device visual QA | PENDING | Requires preview in browser and review on mobile/desktop |
+| Documentation consistency review | DONE | README, TEST-PLAN and SECURITY aligned to current Phase 2 implementation and actual limitations |
+| CI website verification step | DONE | Workflow now runs npm run verify:web; GitHub Actions run #45 passed |
+| Security scope review | DONE | Current static-demo/API-bootstrap boundary and production launch blockers documented in SECURITY.md |
+| Browser/device visual QA | PENDING | Requires real browser review on mobile/desktop; not available in this automated GitHub runner |
 | Owner acceptance of main website | PENDING | Await user review before Phase 3 |
 
 ## Owner decisions still required (not blocking current Phase 2 work)
@@ -72,6 +75,7 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 ## Phase 2 verification evidence
 
 - Interactive storefront preview CI run #40: https://github.com/strongthink106-web/strong-think-/actions/runs/48240702146 — Node.js 26; syntax checks, all 13 automated tests and foundation policy checks passed.
+- Latest full CI run #45: https://github.com/strongthink106-web/strong-think-/actions/runs/48241618342 — latest security documentation commit; syntax, all 13 automated tests, foundation policy and website/storefront verification all passed.
 - Interactive preview files: apps/web/store-preview.html, apps/web/store-preview.css, apps/web/store-preview.js. All ten category previews are sample-data-only; cart is in-memory and checkout is non-persistent.
 
 - Website code and static checks are in GitHub under apps/web.
@@ -80,4 +84,4 @@ Phase 1 Foundation is complete. Phase 2 implementation is underway.
 
 ## Next action
 
-Run updated checks, then open apps/web/store-preview.html with a theme query such as ?theme=restaurant. Review mobile and desktop layouts and obtain owner acceptance. Do not start Phase 3 authentication until the marketing site and theme showcase are reviewed and accepted.
+Open apps/web/store-preview.html with a theme query such as ?theme=restaurant. Complete real-browser mobile and desktop review, keyboard/focus checks and owner acceptance. Do not start Phase 3 authentication until Phase 1 and Phase 2 acceptance gates are reviewed and accepted.
