@@ -3,5 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Bootstrap API process for Strong Think Mastermind"
+  "description": "Bootstrap API process for Strong Think Mastermind",
+  "dependencies": {
+    "mongodb": "^6.21.0"
+  }
 }
