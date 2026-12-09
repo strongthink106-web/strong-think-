@@ -1,5 +1,3 @@
-import { MongoServerError } from "mongodb";
-
 const objectId = { bsonType: "objectId" };
 const date = { bsonType: "date" };
 const string = { bsonType: "string" };
@@ -185,21 +183,24 @@ const indexes = {
 export const collectionNames = Object.freeze(Object.keys(definitions));
 
 export async function ensureDatabaseSchema(db) {
-  const existing = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map(({ name }) => name));
+  const existing = new Map(
+    (await db.listCollections({}, { nameOnly: false }).toArray()).map((item) => [item.name, item])
+  );
   let createdCollections = 0;
 
   for (const [name, schema] of Object.entries(definitions)) {
     const validator = { $jsonSchema: { bsonType: "object", ...schema } };
-    if (!existing.has(name)) {
-      try {
-        await db.createCollection(name, { validator, validationLevel: "strict", validationAction: "error" });
-        createdCollections += 1;
-      } catch (error) {
-        if (!(error instanceof MongoServerError) || error.code !== 48) throw error;
-        await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
-      }
-    } else {
-      await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
+    const current = existing.get(name);
+    if (!current) {
+      await db.createCollection(name, { validator, validationLevel: "strict", validationAction: "error" });
+      createdCollections += 1;
+      continue;
+    }
+
+    // Phase 3 never silently changes an existing collection's validator.
+    // A future schema migration must explicitly handle any detected drift.
+    if (JSON.stringify(current.options?.validator ?? null) !== JSON.stringify(validator)) {
+      throw new Error(`Database schema drift detected for collection: ${name}`);
     }
   }
 
