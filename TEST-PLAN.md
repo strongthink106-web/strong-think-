@@ -22,7 +22,7 @@ Status: Phase 1 tests executed locally. Later phase scenarios are planned, not y
 | Invalid port configuration | Startup configuration rejected | PASS — Node 22.16.0 |
 | Foundation policy script | Private package, Node target and env ignore policy | PASS |
 
-The project targets Node.js 26 LTS. Local checks were also run on Node.js 22.16.0. Exact Node 26 runtime verification passed in GitHub Actions run #10: https://github.com/strongthink106-web/strong-think-/actions/runs/48228785853.
+The project targets Node.js 26 LTS. Local checks were also run on Node.js 22.16.0. Exact Node 26 runtime verification passed in GitHub Actions run #12: https://github.com/strongthink106-web/strong-think-/actions/runs/48228860461.
 
 ## Product acceptance checklist (future)
 
