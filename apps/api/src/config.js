@@ -23,12 +23,19 @@ export function loadConfig(env = process.env) {
   if (!host) throw new Error("HOST must not be empty");
 
   const mongodbUri = String(env.MONGODB_URI ?? "").trim();
+  const databaseName = String(env.MONGODB_DB_NAME ?? (appEnv === "production" ? "" : "strong_think_mastermind_dev")).trim();
   const sessionSecret = appEnv === "production"
     ? requiredSecret(env.SESSION_SECRET, "SESSION_SECRET")
     : String(env.SESSION_SECRET ?? "");
 
   if (appEnv === "production" && !mongodbUri) {
     throw new Error("MONGODB_URI is required in production; refusing to start without persistence");
+  }
+  if (appEnv === "production" && !databaseName) {
+    throw new Error("MONGODB_DB_NAME is required in production; refusing to use an implicit database");
+  }
+  if (databaseName && !/^[a-zA-Z0-9_-]{1,64}$/.test(databaseName)) {
+    throw new Error("MONGODB_DB_NAME must be 1-64 letters, numbers, underscores or hyphens");
   }
 
   const allowedOrigins = String(env.ALLOWED_ORIGINS ?? "")
@@ -49,6 +56,7 @@ export function loadConfig(env = process.env) {
     host,
     port,
     mongodbUri,
+    databaseName,
     sessionSecret,
     allowedOrigins: Object.freeze(allowedOrigins),
     requestTimeoutMs: 15_000,
