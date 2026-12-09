@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ObjectId } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
-import { collectionNames, ensureDatabaseSchema } from "../src/database/schema.js";
+import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
 
 const uri = process.env.MONGODB_TEST_URI;
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
@@ -17,6 +18,8 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
   try {
     const db = await database.connect();
     const setup = await ensureDatabaseSchema(db);
+    database.markSchemaReady();
+    assert.deepEqual(await database.readiness(), { database: "ok" });
     assert.equal(setup.collections, collectionNames.length);
     assert.equal((await db.listCollections({}, { nameOnly: true }).toArray()).length, collectionNames.length);
 
@@ -36,8 +39,18 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error?.code === 121
     );
 
-    const userIndexes = await db.collection("users").listIndexes().toArray();
-    assert.ok(userIndexes.some((index) => index.name === "uq_users_email_normalized" && index.unique));
+    for (const [collectionName, specs] of Object.entries(indexDefinitions)) {
+      const actual = new Set((await db.collection(collectionName).listIndexes().toArray()).map((index) => index.name));
+      for (const spec of specs) assert.ok(actual.has(spec.name), `missing index ${collectionName}.${spec.name}`);
+    }
+
+    const tenantA = new ObjectId();
+    const tenantB = new ObjectId();
+    const products = db.collection("products");
+    const product = { tenantId: tenantA, productKey: "same-sku", title: "Test", createdAt: new Date(), updatedAt: new Date(), schemaVersion: 1 };
+    await products.insertOne(product);
+    await assert.rejects(products.insertOne({ ...product, _id: undefined }), (error) => error?.code === 11000);
+    await products.insertOne({ ...product, _id: undefined, tenantId: tenantB });
 
     const repeated = await ensureDatabaseSchema(db);
     assert.equal(repeated.collections, collectionNames.length);
