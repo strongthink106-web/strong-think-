@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 
@@ -161,12 +162,20 @@ test("chunked request bodies are counted and rejected when they exceed the limit
 
 test("unsupported HTTP methods return 405 and an Allow header", async () => {
   await withServer(async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/healthz`, { method: "TRACE" });
-    const body = await response.json();
+    const response = await new Promise((resolve, reject) => {
+      const request = httpRequest(`${baseUrl}/healthz`, { method: "TRACE" }, (incoming) => {
+        let body = "";
+        incoming.setEncoding("utf8");
+        incoming.on("data", (chunk) => { body += chunk; });
+        incoming.on("end", () => resolve({ status: incoming.statusCode, headers: incoming.headers, body: JSON.parse(body) }));
+      });
+      request.on("error", reject);
+      request.end();
+    });
     assert.equal(response.status, 405);
-    assert.equal(body.error, "method_not_allowed");
-    assert.match(response.headers.get("allow"), /GET/);
-    assert.ok(body.requestId);
+    assert.equal(response.body.error, "method_not_allowed");
+    assert.match(response.headers.allow, /GET/);
+    assert.ok(response.body.requestId);
   });
 });
 
