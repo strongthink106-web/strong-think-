@@ -1,0 +1,48 @@
+import { MongoClient } from "mongodb";
+
+export function createDatabase({ uri, databaseName, log }) {
+  let client;
+  let database;
+  let connected = false;
+
+  async function connect() {
+    if (!uri) throw new Error("MONGODB_URI is not configured");
+    if (connected) return database;
+
+    client ??= new MongoClient(uri, {
+      appName: "strong-think-mastermind-api",
+      maxPoolSize: 20,
+      minPoolSize: 0,
+      maxIdleTimeMS: 60_000,
+      connectTimeoutMS: 10_000,
+      serverSelectionTimeoutMS: 5_000
+    });
+
+    await client.connect();
+    database = client.db(databaseName);
+    await database.command({ ping: 1 });
+    connected = true;
+    log.info("MongoDB connection established", { database: databaseName });
+    return database;
+  }
+
+  async function readiness() {
+    if (!client || !connected) return { database: "unavailable" };
+    try {
+      await database.command({ ping: 1, maxTimeMS: 2_000 });
+      return { database: "ok" };
+    } catch {
+      connected = false;
+      return { database: "unavailable" };
+    }
+  }
+
+  async function close() {
+    connected = false;
+    database = undefined;
+    if (client) await client.close();
+    client = undefined;
+  }
+
+  return Object.freeze({ connect, readiness, close, getDb: () => database });
+}
