@@ -1,6 +1,6 @@
 # Design System — Strong Think Mastermind
 
-Status: Principles and implementation constraints only. Visual design begins in Phase 2.
+Status: Phase 2 marketing website visual foundation implemented; store editor and full theme design systems remain future work.
 
 ## Brand direction
 
@@ -39,4 +39,4 @@ Target WCAG 2.2 AA where practical: keyboard operation, visible focus, semantic 
 
 ## Visual tokens
 
-Phase 2 defines semantic CSS custom properties for color, type, spacing, radius, shadow, content width, elevation, focus ring and motion. Use semantic roles such as surface, text, muted, border, primary, success, warning and danger instead of scattered hard-coded values.
+The Phase 2 marketing site establishes CSS tokens for ink, paper, muted text, borders, lime accent, typography and content width in apps/web/styles.css. It includes responsive breakpoints, visible focus styles and reduced-motion support. Future dashboard and storefront surfaces should extend the semantic token approach rather than copy isolated marketing styles.
