@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: mastermind-phase3-database-tests
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
