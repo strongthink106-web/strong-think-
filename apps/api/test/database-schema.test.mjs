@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MongoClient } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema } from "../src/database/schema.js";
 
@@ -15,7 +14,6 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     log: { info() {}, warn() {}, error() {} }
   });
 
-  let client;
   try {
     const db = await database.connect();
     const setup = await ensureDatabaseSchema(db);
@@ -46,11 +44,9 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(repeated.createdCollections, 0);
     assert.equal(repeated.createdIndexes, 0);
   } finally {
-    // Only drop the uniquely named integration-test database created by this test.
-    client = new MongoClient(uri);
-    await client.connect();
-    await client.db(databaseName).dropDatabase();
-    await client.close();
+    // Drop only the unique, test-run-specific database created above.
+    const testDb = database.getDb();
+    if (testDb) await testDb.dropDatabase();
     await database.close();
   }
 });
