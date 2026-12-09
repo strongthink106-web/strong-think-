@@ -80,8 +80,8 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     const origin = request.headers.origin;
     if (origin) {
       if (!config.allowedOrigins?.includes(origin)) {
-        sendJson(response, 403, { error: "origin_not_allowed", requestId });
-        request.resume();
+        sendJson(response, 403, { error: "origin_not_allowed", requestId }, { connection: "close" });
+        response.once("finish", () => request.destroy());
         return;
       }
       response.setHeader("access-control-allow-origin", origin);
@@ -93,8 +93,8 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     try {
       pathname = new URL(request.url ?? "/", "http://localhost").pathname;
     } catch {
-      sendJson(response, 400, { error: "bad_request", requestId });
-      request.resume();
+      sendJson(response, 400, { error: "bad_request", requestId }, { connection: "close" });
+      response.once("finish", () => request.destroy());
       return;
     }
 
@@ -107,6 +107,9 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       return;
     }
 
+    const bodyWithinLimit = await enforceBodyLimit(request, response, config.maxRequestBytes, requestId);
+    if (!bodyWithinLimit) return;
+
     if (request.method === "OPTIONS") {
       response.setHeader("access-control-allow-methods", ALLOW_METHODS_HEADER);
       response.setHeader("access-control-allow-headers", "content-type, x-csrf-token, idempotency-key");
@@ -115,9 +118,6 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       response.end();
       return;
     }
-
-    const bodyWithinLimit = await enforceBodyLimit(request, response, config.maxRequestBytes, requestId);
-    if (!bodyWithinLimit) return;
 
     if (request.method === "GET" && pathname === "/healthz") {
       sendJson(response, 200, {
