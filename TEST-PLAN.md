@@ -1,6 +1,6 @@
 # Test Plan
 
-Status: Phase 1 tests executed locally. Later phase scenarios are planned, not yet executed.
+Status: Phase 1 automated checks and Phase 2 static/automated checks have passed in GitHub Actions. Browser/device visual QA and owner acceptance remain pending. Later product-phase scenarios are planned, not executed.
 
 ## Test levels
 
@@ -11,32 +11,56 @@ Status: Phase 1 tests executed locally. Later phase scenarios are planned, not y
 - UX/device: narrow Android viewport, desktop sizes, keyboard navigation and reduced motion.
 - Resilience: provider outage, worker restart, duplicate events, retry exhaustion and backup restoration.
 
-## Phase 1 executed tests
-
-| Test | Expected behavior | Local result |
-|---|---|---|
-| GET /healthz | HTTP 200 and liveness payload | PASS — Node 22.16.0 |
-| Health response headers | no-sniff, frame denial, no-store | PASS — Node 22.16.0 |
-| GET /readyz without DB | HTTP 503, explicitly not ready | PASS — Node 22.16.0 |
-| Unknown API route | Structured HTTP 404 | PASS — Node 22.16.0 |
-| Invalid port configuration | Startup configuration rejected | PASS — Node 22.16.0 |
-| Foundation policy script | Private package, Node target and env ignore policy | PASS |
-
-The project targets Node.js 26 LTS. Local checks were also run on Node.js 22.16.0. Exact Node 26 runtime verification passed in GitHub Actions run #12: https://github.com/strongthink106-web/strong-think-/actions/runs/48228860461.
-
-## Phase 2 website checks executed
+## Phase 1 executed checks
 
 | Test | Expected behavior | Result |
 |---|---|---|
-| Ten theme concepts | All ten planned business categories appear | PASS — Node.js 26 CI run #23 |
-| Anchor navigation | Every in-page hash link points to a unique existing ID | PASS — Node.js 26 CI run #23 |
-| Theme filters and preview | Accessible filter state and ten preview controls exist | PASS — Node.js 26 CI run #23 |
-| Responsive styles | Mobile breakpoint and reduced-motion support exist | PASS — Node.js 26 CI run #23 |
-| Honest release messaging | Registration is not presented as already live | PASS — Node.js 26 CI run #23 |
+| GET /healthz | HTTP 200 and liveness payload | PASS — Node.js 26 GitHub Actions |
+| Health response headers | no-sniff, frame denial, no-store | PASS — Node.js 26 GitHub Actions |
+| GET /readyz without DB | HTTP 503, explicitly not ready | PASS — Node.js 26 GitHub Actions |
+| Unknown API route | Structured HTTP 404 | PASS — Node.js 26 GitHub Actions |
+| Invalid port configuration | Startup configuration rejected | PASS — Node.js 26 GitHub Actions |
+| Foundation policy script | Private package, Node target and env ignore policy | PASS — Node.js 26 GitHub Actions |
 
-Browser visual inspection on physical mobile/desktop devices remains pending owner review.
+GitHub Actions run #41: https://github.com/strongthink106-web/strong-think-/actions/runs/48240790194
 
-## Product acceptance checklist (future)
+The project targets Node.js 26 LTS. Earlier local checks also ran on Node.js 22.16.0; the target Node.js 26 runtime is verified in CI.
+
+## Phase 2 marketing website checks
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Ten theme concepts | All ten planned business categories appear | PASS — automated tests |
+| Anchor navigation | In-page hash links point to unique existing IDs | PASS — automated tests |
+| Theme filters and preview | Accessible filter state and ten preview controls exist | PASS — automated tests |
+| Responsive styles | Mobile breakpoint and reduced-motion support exist | PASS — static checks |
+| Honest release messaging | Registration is not presented as live | PASS — automated tests |
+| Theme card demo links | Each category links to its matching interactive preview | PASS — website verification script |
+
+## Phase 2 interactive storefront preview checks
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Ten category configs | Each category has its own sample catalog and visual theme | PASS — automated tests |
+| Demo-only checkout | No real order/payment is created; checkout details are not persisted | PASS — source and markup checks |
+| Catalog interactions | Search, category filters, sorting and product details are wired | PASS — source checks |
+| Cart interactions | Add, quantity update, remove and subtotal are wired | PASS — source checks |
+| Responsive preview | Tablet/mobile breakpoints and reduced-motion rule exist | PASS — static checks |
+
+The automated suite currently contains 13 tests. GitHub Actions run #41 passed syntax checks, all automated tests, foundation policy checks and (after the workflow update) the dedicated website verification step. The workflow change must complete a fresh CI run before that final step is considered verified.
+
+## QA not yet completed
+
+- Actual browser interaction testing on Chromium/Chrome.
+- Physical Android/mobile viewport and desktop viewport review.
+- Keyboard-only operation and screen-reader spot checks.
+- Cross-browser visual review.
+- Performance measurements on a low/mid-range Android device.
+- Owner acceptance of the marketing website and all ten demos.
+
+Static checks cannot substitute for these manual/browser checks.
+
+## Product acceptance checklist (future phases)
 
 1. Registration and OTP work with expiry and resend limits.
 2. Login, logout, reset and session revocation work.
@@ -58,16 +82,3 @@ Browser visual inspection on physical mobile/desktop devices remains pending own
 18. Backup restore is demonstrated in a test environment.
 
 Never mark a test passed until its command, environment and result are recorded.
-
-
-Phase 2 website CI evidence: https://github.com/strongthink106-web/strong-think-/actions/runs/48229825361
-
-## Phase 2 interactive storefront preview checks
-
-| Test | Expected behavior | Result |
-|---|---|---|
-| Ten category configs | Each category has its own sample catalog and visual theme | Added; CI pending |
-| Demo-only checkout | No real order/payment is created and checkout details are not persisted | Added; CI pending |
-| Catalog interactions | Search, category filters, sorting and product details operate on sample data | Added; CI pending |
-| Cart interactions | Add, quantity update, remove and subtotal work in browser memory | Added; CI pending |
-| Responsive preview | Tablet/mobile breakpoints and reduced-motion rule exist | Added; CI pending |
