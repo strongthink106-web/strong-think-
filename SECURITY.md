@@ -1,6 +1,6 @@
 # Security Baseline
 
-Status: Phase 1 API bootstrap and Phase 2 static website have a limited security baseline. This is not a production security certification. A full threat model, implementation review and security test cycle are mandatory before any customer-facing commerce launch.
+Status: Production rebaseline in progress. Some API bootstrap hardening is implemented and CI-tested, but the platform is NOT production-ready or certified. Real database, authentication, tenant authorization, durable rate limiting, threat modeling, browser E2E and independent security review remain mandatory.
 
 ## Current scope and important limits
 
@@ -63,12 +63,25 @@ Status: Phase 1 API bootstrap and Phase 2 static website have a limited security
 - Monitor dependencies and apply security updates through reviewed changes.
 - Add abuse monitoring, alerting, incident response and credential rotation procedures.
 
-## Phase 1 controls implemented
+## Controls implemented in the current rebaseline branch
 
 - .env is ignored by Git while .env.example is allowed.
-- Configuration validates environment and port before binding.
-- Bootstrap responses include anti-sniffing, framing, referrer and permissions headers.
-- /readyz does not claim readiness before a real database check exists.
+- Production configuration fails closed when MongoDB URI or a 32+ character session secret is missing.
+- Production CORS origins must be explicit HTTPS origins; unapproved origins are not reflected.
+- Bootstrap responses include anti-sniffing, framing, referrer, permissions and cross-origin resource headers.
+- Readiness is dependency-driven and does not claim ready until all injected checks return `ok`; no production DB check is wired yet.
+- Request/header timeouts and a bounded graceful shutdown are configured.
+- Structured logs redact fields with sensitive names, including credentials, tokens, email, phone and address.
 - GitHub Actions workflow uses read-only contents permission for its CI job.
+- GitHub Actions Run #59 passed syntax, automated, foundation policy and static web checks on the rebaseline branch.
 
-These controls are appropriate only for the current minimal bootstrap and static demo. They do not make a future authenticated, multi-tenant commerce application production-secure.
+## Critical controls still missing
+
+- Actual MongoDB driver, connection lifecycle, migrations/index management and readiness probe.
+- Authentication, password hashing, OTP delivery/verification, session storage/rotation/revocation and CSRF defenses.
+- Durable distributed rate limiting and abuse controls.
+- Server-side hostname tenant resolution, membership authorization and cross-tenant negative tests.
+- Real commerce routes, transactional stock/order invariants, idempotency and payment/COD lifecycle.
+- Upload scanning/validation, object storage, backup/restore drills, audit trail and browser E2E.
+
+Passing Run #59 validates only the code and checks currently in the repository. It is not a production security certification or proof that the missing controls exist.
