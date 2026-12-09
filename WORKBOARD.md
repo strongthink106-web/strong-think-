@@ -17,7 +17,7 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | Add automated tests and CI workflow | DONE | 4 tests pass locally; Node 26 GitHub Actions run #10 passed all steps |
 | Add operational/security documents | DONE | Database, design, automation, security, deployment, test and API docs added |
 | Local syntax and test verification | DONE | npm run check, npm test (4/4), npm run verify:foundation |
-| Verify GitHub commit and Node 26 Actions result | DONE | Latest run #10 completed successfully on commit 42e6d4e6c27ee6a877d99066e4bffea4584cec26 |
+| Verify GitHub commit and Node 26 Actions result | DONE | Run #12 completed successfully on commit c52086448289d158becfca7cb3a633606b91da26 |
 
 ## Phase sequence
 
