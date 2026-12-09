@@ -5,6 +5,6 @@
   "type": "module",
   "description": "Bootstrap API process for Strong Think Mastermind",
   "dependencies": {
-    "mongodb": "^6.21.0"
+    "mongodb": "^7.10.0"
   }
 }
