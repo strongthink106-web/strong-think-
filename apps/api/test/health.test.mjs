@@ -201,3 +201,16 @@ test("bounded request bodies are consumed before unknown routes return 404", asy
     assert.equal((await response.json()).error, "not_found");
   });
 });
+
+
+test("OPTIONS requests are also subject to the configured body limit", async () => {
+  const baseConfig = loadConfig({ APP_ENV: "test", HOST: "127.0.0.1", PORT: "3000" });
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/healthz`, {
+      method: "OPTIONS",
+      body: "123456789"
+    });
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).error, "payload_too_large");
+  }, { config: { ...baseConfig, maxRequestBytes: 8 } });
+});
