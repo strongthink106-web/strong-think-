@@ -47,7 +47,7 @@ The project targets Node.js 26 LTS. Earlier local checks also ran on Node.js 22.
 | Cart interactions | Add, quantity update, remove and subtotal are wired | PASS — source checks |
 | Responsive preview | Tablet/mobile breakpoints and reduced-motion rule exist | PASS — static checks |
 
-The automated suite currently contains 13 tests. GitHub Actions run #41 passed syntax checks, all automated tests, foundation policy checks and (after the workflow update) the dedicated website verification step. The workflow change must complete a fresh CI run before that final step is considered verified.
+The automated suite currently contains 13 tests. GitHub Actions run #45 passed syntax checks, all automated tests, foundation policy checks and the dedicated website verification step on the latest security-documentation commit. Run #42 also confirmed the new website-verification workflow step.
 
 ## QA not yet completed
 
