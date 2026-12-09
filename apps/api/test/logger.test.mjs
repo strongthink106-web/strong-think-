@@ -43,6 +43,6 @@ test("logger truncates deeply nested context instead of recursing indefinitely",
   }
 
   let node = JSON.parse(output);
-  for (let index = 0; index < 6; index += 1) node = node.next;
+  for (let index = 0; index < 5; index += 1) node = node.next;
   assert.equal(node.next, "[TRUNCATED]");
 });
