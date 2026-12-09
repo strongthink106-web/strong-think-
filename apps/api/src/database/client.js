@@ -4,6 +4,7 @@ export function createDatabase({ uri, databaseName, log }) {
   let client;
   let database;
   let connected = false;
+  let schemaReady = false;
 
   async function connect() {
     if (!uri) throw new Error("MONGODB_URI is not configured");
@@ -26,23 +27,30 @@ export function createDatabase({ uri, databaseName, log }) {
     return database;
   }
 
+  function markSchemaReady() {
+    if (!connected) throw new Error("Cannot mark MongoDB schema ready before connecting");
+    schemaReady = true;
+  }
+
   async function readiness() {
-    if (!client || !connected) return { database: "unavailable" };
+    if (!client || !connected || !schemaReady) return { database: "unavailable" };
     try {
       await database.command({ ping: 1, maxTimeMS: 2_000 });
       return { database: "ok" };
     } catch {
       connected = false;
+      schemaReady = false;
       return { database: "unavailable" };
     }
   }
 
   async function close() {
     connected = false;
+    schemaReady = false;
     database = undefined;
     if (client) await client.close();
     client = undefined;
   }
 
-  return Object.freeze({ connect, readiness, close, getDb: () => database });
+  return Object.freeze({ connect, readiness, close, getDb: () => database, markSchemaReady });
 }
