@@ -24,6 +24,10 @@ jobs:
           cache: npm
       - name: Install dependencies and reconcile lockfile
         run: npm install --ignore-scripts
+      - name: Dependency vulnerability summary
+        run: |
+          npm audit --json > /tmp/npm-audit.json || true
+          node -e 'const a=require("/tmp/npm-audit.json"); for (const [name, item] of Object.entries(a.vulnerabilities ?? {})) console.log(JSON.stringify({name, severity:item.severity, direct:item.isDirect, range:item.range, fixAvailable:item.fixAvailable})); console.log(JSON.stringify(a.metadata?.vulnerabilities ?? {}))'
       - name: Syntax checks
         run: npm run check
       - name: Automated tests
