@@ -24,6 +24,18 @@ Status: Phase 1 tests executed locally. Later phase scenarios are planned, not y
 
 The project targets Node.js 26 LTS. Local checks were also run on Node.js 22.16.0. Exact Node 26 runtime verification passed in GitHub Actions run #12: https://github.com/strongthink106-web/strong-think-/actions/runs/48228860461.
 
+## Phase 2 website checks executed
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Ten theme concepts | All ten planned business categories appear | PASS — Node.js 26 CI run #23 |
+| Anchor navigation | Every in-page hash link points to a unique existing ID | PASS — Node.js 26 CI run #23 |
+| Theme filters and preview | Accessible filter state and ten preview controls exist | PASS — Node.js 26 CI run #23 |
+| Responsive styles | Mobile breakpoint and reduced-motion support exist | PASS — Node.js 26 CI run #23 |
+| Honest release messaging | Registration is not presented as already live | PASS — Node.js 26 CI run #23 |
+
+Browser visual inspection on physical mobile/desktop devices remains pending owner review.
+
 ## Product acceptance checklist (future)
 
 1. Registration and OTP work with expiry and resend limits.
@@ -46,3 +58,6 @@ The project targets Node.js 26 LTS. Local checks were also run on Node.js 22.16.
 18. Backup restore is demonstrated in a test environment.
 
 Never mark a test passed until its command, environment and result are recorded.
+
+
+Phase 2 website CI evidence: https://github.com/strongthink106-web/strong-think-/actions/runs/48229825361
