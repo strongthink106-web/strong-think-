@@ -56,7 +56,7 @@ This is a target topology, not a statement that the external services are provis
     packages/config/       Validated configuration
     packages/integrations/ Provider adapters
 
-Only apps/api is created in Phase 1. Add other areas when their phase begins; avoid empty scaffolding that implies unimplemented features exist.
+apps/api contains the Phase 1 liveness bootstrap. apps/web now contains the Phase 2 static marketing website. Add other application areas when their phase begins; avoid empty scaffolding that implies unimplemented features exist.
 
 ## Core domain modules
 
