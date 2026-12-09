@@ -28,3 +28,5 @@ jobs:
         run: npm test
       - name: Foundation policy checks
         run: npm run verify:foundation
+      - name: Marketing and storefront verification
+        run: npm run verify:web
