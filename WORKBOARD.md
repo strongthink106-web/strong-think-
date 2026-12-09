@@ -4,7 +4,7 @@ Last updated: 2026-12-09
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current phase — Production rebaseline: Gates 1 and 2 — IN PROGRESS
+## Current execution — PHASE 2: API FOUNDATION & REQUEST SECURITY — COMPLETED (CI verified)
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -21,23 +21,28 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | Local syntax and test verification | DONE | npm run check, npm test (4/4), npm run verify:foundation |
 | Verify GitHub commit and Node 26 Actions result | DONE | Run #12 completed successfully on commit c52086448289d158becfca7cb3a633606b91da26 |
 
-## Phase sequence
+## Approved 16-phase execution roadmap
 
-| # | Phase | Status | Exit condition |
-|---:|---|---|---|
-| 1 | Project Foundation & Architecture | DONE | Repository bootstrap, 9 project docs, CI and tests verified |
-| 2 | Strong Think Main Website | IN PROGRESS | Responsive marketing site, ten theme concept previews, pricing, FAQ, and mobile QA verified |
-| 3 | Authentication & Email OTP | PENDING | Registration, verification, login, reset and session tests pass |
-| 4 | Ten Store Themes | PENDING | Ten distinct complete themes and required pages pass review |
-| 5 | Theme Editor | PENDING | Safe editor, preview, autosave, draft/publish and restore tests pass |
-| 6 | Multi-Tenant Core & Store Creation | PENDING | Hostname routing, provisioning and isolation tests pass |
-| 7 | E-commerce | PENDING | Products, inventory, cart, COD checkout and order tests pass |
-| 8 | Google Sheets Integration | PENDING | Per-client template copy, OAuth, idempotent sync and retry tests pass |
-| 9 | Subscription System | PENDING | Trial, intro period, monthly ৳500 and expiry cases pass |
-| 10 | Automation Engine | PENDING | Durable jobs, retries, reminders and failure visibility pass |
-| 11 | Owner Super Admin | PENDING | Owner controls and audit logs pass authorization tests |
-| 12 | Security & Quality Assurance | PENDING | Security, tenant, backup/restore, mobile and performance checks pass |
-| 13 | Production Deployment | PENDING | Domain, TLS, secrets, monitoring, backup and live acceptance tests pass |
+| # | Phase | Status |
+|---:|---|---|
+| 1 | Repository Audit & Baseline Verification | COMPLETED — audit evidence recorded |
+| 2 | API Foundation & Request Security | COMPLETED — CI run #76/#77 passed |
+| 3 | Database Engine & Data Model | PENDING — owner approval required |
+| 4 | Email OTP Authentication & Sessions | PENDING |
+| 5 | Tenant Registry & Store Ownership | PENDING |
+| 6 | Tenant Isolation & RBAC | PENDING |
+| 7 | Owner Super Admin Security & Control Foundation | PENDING |
+| 8 | Audit Log, Background Jobs & Automation Foundation | PENDING |
+| 9 | Backup, Data Retention & Deletion | PENDING |
+| 10 | Media Storage & Quota Management | PENDING |
+| 11 | Theme Engine & Storefront Foundation | PENDING |
+| 12 | Complete Commerce Engine | PENDING |
+| 13 | Subscription & Manual Payment Engine | PENDING |
+| 14 | Google Integration & Customer Data Sync | PENDING |
+| 15 | Customer Dashboard, Owner Panel & UX | PENDING |
+| 16 | Complete System QA, Security Audit & Production Readiness | PENDING |
+
+A later phase must not begin until the previous phase's acceptance gate passes and the owner explicitly approves the next phase.
 
 ## Existing static marketing/demo baseline (not production Gate 2 completion)
 
@@ -59,13 +64,18 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | Browser/device visual QA | PENDING | Requires real browser review on mobile/desktop; not available in this automated GitHub runner |
 | Owner acceptance of main website | PENDING | Await user review before Phase 3 |
 
-## Owner decisions still required (not blocking current Phase 2 work)
+## Approved business rules (source: owner's Final System Specification)
 
-1. Introductory fee for days 8–30: ৳70 or ৳80; not finalized.
-2. Exact product limits for each plan and free trial.
-3. Media storage, per-file size limits and allowed video formats.
-4. Main domain name and whether it is already owned.
-5. Production email sender/provider and future payment gateway. COD remains the initial checkout method.
+- Trial: days 1–7 free.
+- Introductory period: days 8–37 for a one-time ৳80 fee.
+- Standard: ৳499/month; Premium: ৳800/month.
+- Initial payment verification is manual; no automatic recurring deduction.
+- Initial checkout method is Cash on Delivery (COD).
+- Standard media: 1 GB, 110 images, 10 videos; maximum 2 minutes per video.
+- Premium media: 3 GB, 300 images, 40 videos; maximum 2 minutes per video.
+- First release: 10 complete themes total.
+- Expiry: 7-day grace period, then suspension and 30-day data retention; backup copies expire within the following 30 days.
+- These rules supersede older draft values elsewhere in the repository.
 
 ## Phase 1 verification evidence
 
@@ -93,6 +103,19 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 - Expanded API tests for production configuration, CORS allowlist, readiness and security headers.
 - GitHub Actions Run #59 passed syntax checks, automated tests, foundation policy checks and static web verification.
 - This remains partial API hardening only. Gate 1 is NOT complete: MongoDB integration, real authentication/OTP/session lifecycle, tenant authorization, durable rate limiting, audit trail, backup/restore and negative security tests remain open.
+
+## PHASE 2 — API Foundation & Request Security verification
+
+- Hardened request-body handling: validates declared Content-Length, counts streamed bytes, and enforces the configured maximum for chunked bodies as well as ordinary requests.
+- Oversized or malformed requests are rejected safely; rejected requests close their connection after the response.
+- Applied body-size enforcement before OPTIONS preflight handling.
+- Added explicit HTTP method allowlist, 405 response and Allow header.
+- Preserved exact-origin CORS behavior, security headers, request IDs, bounded request/header timeouts, structured redacted logging, readiness behavior and graceful shutdown configuration.
+- Readiness failures return a generic 503 response and log a warning without exposing dependency exception details.
+- Added tests for declared oversized bodies, chunked oversized bodies, OPTIONS body limits, unsupported methods, CORS, readiness failure, logger redaction and depth/array bounds.
+- GitHub Actions Run #76 (push) and Run #77 (pull_request) passed on commit b88a73d61aec34fb90f5fc1ad6fac3b28bc9e817.
+- Node.js 26.13.1; syntax checks passed; all 29 automated tests passed; foundation policy checks passed; marketing/storefront verification passed.
+- No real MongoDB connection, auth/session, tenant isolation or production database readiness was added in this phase; those remain later-phase work.
 
 ## Next action
 
