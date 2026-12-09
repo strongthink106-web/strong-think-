@@ -39,7 +39,7 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 12 | Security & Quality Assurance | PENDING | Security, tenant, backup/restore, mobile and performance checks pass |
 | 13 | Production Deployment | PENDING | Domain, TLS, secrets, monitoring, backup and live acceptance tests pass |
 
-## Phase 2 task status
+## Existing static marketing/demo baseline (not production Gate 2 completion)
 
 | Task | Status | Evidence / notes |
 |---|---|---|
