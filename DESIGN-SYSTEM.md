@@ -40,3 +40,7 @@ Target WCAG 2.2 AA where practical: keyboard operation, visible focus, semantic 
 ## Visual tokens
 
 The Phase 2 marketing site establishes CSS tokens for ink, paper, muted text, borders, lime accent, typography and content width in apps/web/styles.css. It includes responsive breakpoints, visible focus styles and reduced-motion support. Future dashboard and storefront surfaces should extend the semantic token approach rather than copy isolated marketing styles.
+
+## Interactive demo storefront (Phase 2)
+
+A static, sample-data storefront preview is available at apps/web/store-preview.html. The theme query parameter selects one of ten business directions. Each direction has its own sample catalog, visual tokens, copy and product category labels. The demo supports browsing, search, sorting, product details, an in-memory cart and a clearly labeled non-persistent checkout simulation. It does not call the API, persist customer data, accept payments or create orders. It is a demonstration surface, not the production theme engine; Phase 4 still owns the complete theme package and later phases own real store data and routing.
