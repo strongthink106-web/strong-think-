@@ -61,3 +61,13 @@ Never mark a test passed until its command, environment and result are recorded.
 
 
 Phase 2 website CI evidence: https://github.com/strongthink106-web/strong-think-/actions/runs/48229825361
+
+## Phase 2 interactive storefront preview checks
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Ten category configs | Each category has its own sample catalog and visual theme | Added; CI pending |
+| Demo-only checkout | No real order/payment is created and checkout details are not persisted | Added; CI pending |
+| Catalog interactions | Search, category filters, sorting and product details operate on sample data | Added; CI pending |
+| Cart interactions | Add, quantity update, remove and subtotal work in browser memory | Added; CI pending |
+| Responsive preview | Tablet/mobile breakpoints and reduced-motion rule exist | Added; CI pending |
