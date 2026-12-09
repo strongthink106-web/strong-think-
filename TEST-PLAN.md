@@ -43,11 +43,13 @@ The project targets Node.js 26 LTS. Earlier local checks also ran on Node.js 22.
 |---|---|---|
 | Ten category configs | Each category has its own sample catalog and visual theme | PASS — automated tests |
 | Demo-only checkout | No real order/payment is created; checkout details are not persisted | PASS — source and markup checks |
+| Fail-safe form behavior | Native dialog form uses method=dialog; if its handler is unavailable it closes locally instead of sending form values to a URL | PASS — automated source/markup check |
+| No browser persistence/network submission | Preview script has no fetch, XHR, sendBeacon, localStorage or sessionStorage calls | PASS — automated source check |
 | Catalog interactions | Search, category filters, sorting and product details are wired | PASS — source checks |
 | Cart interactions | Add, quantity update, remove and subtotal are wired | PASS — source checks |
 | Responsive preview | Tablet/mobile breakpoints and reduced-motion rule exist | PASS — static checks |
 
-The automated suite currently contains 13 tests. GitHub Actions run #45 passed syntax checks, all automated tests, foundation policy checks and the dedicated website verification step on the latest security-documentation commit. Run #42 also confirmed the new website-verification workflow step.
+The automated suite currently contains 15 tests. GitHub Actions run #51 passed syntax checks, all automated tests, foundation policy checks and the dedicated website verification step on the latest storefront safety changes. Run #45 also confirmed the complete CI workflow after the security documentation update.
 
 ## QA not yet completed
 
