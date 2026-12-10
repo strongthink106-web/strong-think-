@@ -436,7 +436,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).duplicate, true);
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold", at: expiresAt });
-    await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
+    await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /legal_hold_marker_reconciliation_required/);
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "late-hold-released", at: expiresAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /simulated_provider_delete_failure/);
     assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "deletion_in_progress");
