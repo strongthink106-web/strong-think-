@@ -357,3 +357,15 @@ test("email provider configuration rejects malformed sender identities", () => {
     OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
   }), /EMAIL_FROM must be a valid sender email address/);
 });
+
+
+test("email authentication rejects reuse of the same secret for sessions and OTP hashes", () => {
+  const shared = "shared-secret-value-with-more-than-32-characters";
+  assert.throws(() => loadConfig({
+    APP_ENV: "test",
+    SESSION_SECRET: shared,
+    OTP_PEPPER: shared,
+    RESEND_API_KEY: "re_test",
+    EMAIL_FROM: "verify@example.test"
+  }), /must be different secrets/);
+});
