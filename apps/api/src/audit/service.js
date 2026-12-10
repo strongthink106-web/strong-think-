@@ -3,6 +3,12 @@ import { ObjectId } from "mongodb";
 
 const ACTION_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
 const FORBIDDEN_KEY = /password|secret|token|authorization|cookie|credential|otp|email|phone|address|uri|body|content|message/i;
+const SENSITIVE_VALUE_PATTERNS = [
+  /\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b/i,
+  /(?:\\+?\\d[\\d\\s().-]{7,}\\d)/,
+  /(?:https?:\\/\\/|www\\.)\\S+/i,
+  /\\b(?:bearer\\s+|eyJ[A-Za-z0-9_-]{10,}\\.)/i
+];
 
 function objectIdOrNull(value, field) {
   if (value === undefined || value === null || value === "") return undefined;
@@ -26,6 +32,9 @@ export function sanitizeAuditMetadata(input = {}) {
     }
     if (typeof value === "string") {
       if (value.length > 200) throw new TypeError("Audit metadata value is too long");
+      if (SENSITIVE_VALUE_PATTERNS.some((pattern) => pattern.test(value))) {
+        throw new TypeError("Audit metadata contains a prohibited sensitive value");
+      }
       output[key] = value;
     } else if (typeof value === "number" && Number.isFinite(value)) {
       output[key] = value;
@@ -88,8 +97,11 @@ export function createAuditService({ db, now = () => new Date() }) {
     if (typeof eventType !== "string" || !ACTION_PATTERN.test(eventType) || eventType.length > 100) {
       throw new TypeError("Invalid outbox event type");
     }
-    if (dedupeKey !== undefined && (typeof dedupeKey !== "string" || dedupeKey.length < 1 || dedupeKey.length > 160)) {
+    if (dedupeKey !== undefined && (typeof dedupeKey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(dedupeKey))) {
       throw new TypeError("Invalid outbox deduplication key");
+    }
+    if (availableAt !== undefined && (!(availableAt instanceof Date) || !Number.isFinite(availableAt.getTime()))) {
+      throw new TypeError("Invalid outbox availableAt");
     }
     const createdAt = now();
     const document = {
