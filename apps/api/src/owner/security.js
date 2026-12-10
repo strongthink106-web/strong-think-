@@ -133,7 +133,7 @@ export function createOwnerSecurityService({
 
   async function loadEligibleOwner(userId, email) {
     const normalizedEmail = ownerEmail(email);
-    const user = await users.findOne({ _id: userObjectId(userId), emailNormalized: normalizedEmail, status: "active" });
+    const user = await users.findOne({ _id: userObjectId(userId), emailNormalized: normalizedEmail, status: "active", emailVerifiedAt: { $type: "date" } });
     if (!user) throw new OwnerSecurityError("owner_access_denied", 403);
     return user;
   }
@@ -267,7 +267,7 @@ export function createOwnerSecurityService({
     const tokenHash = createHmac("sha256", sessionSecret).update(token).digest("hex");
     const session = await sessions.findOne({ tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: at } });
     if (!session) return null;
-    const user = await users.findOne({ _id: session.userId, status: "active" });
+    const user = await users.findOne({ _id: session.userId, status: "active", emailVerifiedAt: { $type: "date" } });
     if (!user || !allowedOwners.has(user.emailNormalized)) return null;
     const factor = await mfa.findOne({ userId: user._id, state: "enabled" });
     if (!factor) return null;
