@@ -191,10 +191,13 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
 
     const mediaIndex = retention.purgeCollections.indexOf("media_assets");
     let batches = 1;
-    while ((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).collectionIndex < mediaIndex) {
+    let preMediaBatches = 0;
+    while ((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).collectionIndex < mediaIndex && preMediaBatches < 100) {
       await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
       batches += 1;
+      preMediaBatches += 1;
     }
+    assert.ok(preMediaBatches < 100, "purge cursor must advance to media within bounded batches");
     mediaDeleteMode = "fail";
     await assert.rejects(
       retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt }),
@@ -239,7 +242,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       tenantId: tenantA, productKey: "restored-stale", title: "Must be purged",
       createdAt: now, updatedAt: now, schemaVersion: 1
     });
-    const reconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 1) });
+    const reconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 1), maxBatchesPerTenant: 200 });
     assert.equal(reconciliation.reconciled, 1);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "deleted");
     assert.equal(await db.collection("products").countDocuments({ tenantId: tenantA }), 0);
