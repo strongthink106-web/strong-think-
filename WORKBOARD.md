@@ -129,6 +129,11 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Node.js 26.13.1; syntax checks passed; all 29 automated tests passed; foundation policy checks passed; marketing/storefront verification passed.
 - No real MongoDB connection, auth/session, tenant isolation or production database readiness was added in this phase; those remain later-phase work.
 
+
+- Resend integration implementation: provider adapter uses the Resend HTTPS API with bearer authentication, a 10-second request timeout, bilingual template rendering, and generic provider errors that do not expose response bodies. Runtime wiring activates customer OTP auth only after MongoDB schema readiness and only when `RESEND_API_KEY`, `EMAIL_FROM`, `OTP_PEPPER`, and the existing `SESSION_SECRET` are configured.
+- Required deployment secrets/configuration: `RESEND_API_KEY` (secret), `OTP_PEPPER` (secret, at least 32 characters), `SESSION_SECRET` (secret, at least 32 characters), and `EMAIL_FROM` (verified sender address). Missing provider configuration leaves OTP endpoints safely unavailable (503); it does not silently pretend to send.
+- Automated Resend adapter tests use a mocked fetch; they verify request shape, Bangla template, malformed OTP rejection, and provider-error redaction. This is not a live Resend delivery test. Real delivery remains NOT VERIFIED until the owner adds Resend credentials and verifies a sending domain.
+
 ## Next action
 
 Continue Phase 4 authentication and session implementation on `production-foundation-audit`. Do not start Phase 5 until the Phase 4 acceptance gate passes and the owner explicitly authorizes it.
