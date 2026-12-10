@@ -155,7 +155,8 @@ export function createOwnerSecurityService({
       if (error?.code !== 11000) throw error;
       result = await rateLimits.findOneAndUpdate({ _id: id }, { $inc: { count: 1 } }, { returnDocument: "after" });
     }
-    if (result && result.count > 5) throw new OwnerSecurityError("owner_mfa_rate_limited", 429);
+    if (!result || !Number.isInteger(result.count)) throw new OwnerSecurityError("owner_mfa_rate_limit_unavailable", 503);
+    if (result.count > 5) throw new OwnerSecurityError("owner_mfa_rate_limited", 429);
   }
 
   async function writeAudit(actorId, action, at, metadata = {}, session) {
