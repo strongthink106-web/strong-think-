@@ -557,11 +557,26 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     }
     const tombstones = await tombstoneStore.list();
     if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
-    const summary = { examined: tombstones.length, removed: 0, retainedForBackup: 0, retainedForLegalHold: 0 };
+    const summary = {
+      examined: tombstones.length,
+      removed: 0,
+      retainedForBackup: 0,
+      retainedForLegalHold: 0,
+      retainedForIncompleteDeletion: 0
+    };
     for (const tombstone of tombstones) {
       validDate(tombstone.backupRetentionEndsAt, "tombstone.backupRetentionEndsAt");
       if (tombstone.backupRetentionEndsAt > at) continue;
       const tenant = objectId(tombstone.tenantId);
+      const tenantRecord = await tenants.findOne({ _id: tenant }, { projection: { status: 1 } });
+      const retentionRecord = await cases.findOne(
+        { tenantId: tenant, lifecycleKey: tombstone.lifecycleKey },
+        { projection: { state: 1 } }
+      );
+      if (tenantRecord?.status !== "deleted" || retentionRecord?.state !== "deleted") {
+        summary.retainedForIncompleteDeletion += 1;
+        continue;
+      }
       const held = await cases.findOne({
         tenantId: tenant,
         legalHold: true,
