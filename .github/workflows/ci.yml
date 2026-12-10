@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 concurrency:
-  # All CI events share one isolated Atlas test database; never run destructive DB tests concurrently.
-  group: mastermind-phase4-atlas-integration
+  # Each integration suite uses unique disposable database names; this group serializes the Phase 9 Atlas restore drill.
+  group: mastermind-phase9-isolated-atlas-tests
   cancel-in-progress: true
 
 permissions:
