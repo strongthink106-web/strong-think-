@@ -89,6 +89,7 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
     const storeId = new ObjectId();
     const createdAt = now();
     const canonicalHost = normalizedSlug + "." + baseDomain;
+    if (canonicalHost.length > 253) throw new TenantError("platform_domain_not_configured", 503);
     const tenant = {
       _id: tenantId,
       name: normalizedName,
