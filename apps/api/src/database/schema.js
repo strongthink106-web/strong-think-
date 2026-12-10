@@ -129,7 +129,13 @@ const definitions = {
   media_assets: {
     ...tenantOwned,
     required: [...tenantOwned.required, "objectKey", "mimeType", "bytes"],
-    properties: { ...tenantOwned.properties, objectKey: string, mimeType: string, bytes: number }
+    properties: {
+      ...tenantOwned.properties,
+      objectKey: string,
+      derivedObjectKeys: { bsonType: "array", maxItems: 100, items: string },
+      mimeType: string,
+      bytes: number
+    }
   },
   audit_logs: {
     bsonType: "object",
