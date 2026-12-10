@@ -870,6 +870,27 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
   try {
     const db = await database.connect();
     await ensureDatabaseSchema(db);
+
+    // Simulate the earlier platform-global indexes and prove the initializer
+    // migrates only those known shapes to tenant-scoped unique indexes.
+    await db.collection("outbox_events").dropIndex("uq_outbox_tenant_dedupe_key");
+    await db.collection("outbox_events").createIndex(
+      { dedupeKey: 1 },
+      { name: "uq_outbox_dedupe_key", unique: true, partialFilterExpression: { dedupeKey: { $type: "string" } } }
+    );
+    await db.collection("background_jobs").dropIndex("uq_background_jobs_tenant_type_idempotency");
+    await db.collection("background_jobs").createIndex(
+      { jobType: 1, idempotencyKey: 1 },
+      { name: "uq_background_jobs_type_idempotency", unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } }
+    );
+    await ensureDatabaseSchema(db);
+    const outboxIndexNames = (await db.collection("outbox_events").listIndexes().toArray()).map((index) => index.name);
+    const jobIndexNames = (await db.collection("background_jobs").listIndexes().toArray()).map((index) => index.name);
+    assert.ok(outboxIndexNames.includes("uq_outbox_tenant_dedupe_key"));
+    assert.ok(!outboxIndexNames.includes("uq_outbox_dedupe_key"));
+    assert.ok(jobIndexNames.includes("uq_background_jobs_tenant_type_idempotency"));
+    assert.ok(!jobIndexNames.includes("uq_background_jobs_type_idempotency"));
+
     const audit = createAuditService({ db, now });
     const queue = createJobQueue({ db, now, leaseMs: 5_000 });
 
@@ -895,16 +916,26 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
       payload: { source: "integration" },
       dedupeKey: "phase8-event-" + tenantId.toHexString()
     });
+    const eventKey = "phase8-event-shared-key";
     const duplicateEvent = await audit.recordEvent({
       eventType: "tenant.audit_test",
       tenantId,
       actorId,
       payload: { source: "integration" },
-      dedupeKey: "phase8-event-" + tenantId.toHexString()
+      dedupeKey: eventKey
+    });
+    const otherTenantEvent = await audit.recordEvent({
+      eventType: "tenant.audit_test",
+      tenantId: new ObjectId(),
+      actorId,
+      payload: { source: "other-tenant" },
+      dedupeKey: eventKey
     });
     assert.equal(event.duplicate, false);
     assert.equal(duplicateEvent.duplicate, true);
-    assert.equal(await db.collection("outbox_events").countDocuments({ eventId: event.eventId }), 1);
+    assert.equal(otherTenantEvent.duplicate, false);
+    assert.notEqual(otherTenantEvent.eventId, event.eventId);
+    assert.equal(await db.collection("outbox_events").countDocuments({ dedupeKey: eventKey }), 2);
     let delivered = 0;
     const outboxWorker = createOutboxWorker({
       db,
@@ -956,8 +987,16 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
       payload: { source: "integration", sequence: 1 },
       idempotencyKey: key
     });
+    const otherTenantJob = await queue.enqueue({
+      jobType: "test.integration",
+      tenantId: new ObjectId(),
+      payload: { source: "other-tenant", sequence: 1 },
+      idempotencyKey: key
+    });
     assert.equal(enqueued.duplicate, false);
     assert.equal(duplicateJob.duplicate, true);
+    assert.equal(otherTenantJob.duplicate, false);
+    assert.notEqual(otherTenantJob.id, enqueued.id);
 
     const [claimA, claimB] = await Promise.all([
       queue.claimNext({ workerId: "phase8-worker-a" }),
