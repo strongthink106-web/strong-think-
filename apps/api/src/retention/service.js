@@ -174,7 +174,13 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           );
           const holdChanged = await cases.updateOne(
             { _id: record._id, tenantId: tenant, state: { $in: ["retaining", "deleting"] } },
-            { $set: { legalHold: held, legalHoldReasonCode: reasonCode, legalHoldUpdatedAt: at, updatedAt: at } },
+            { $set: {
+            legalHold: held,
+            legalHoldReasonCode: reasonCode,
+            legalHoldUpdatedAt: at,
+            updatedAt: at,
+            ...(held ? { legalHoldMarkerPlacedAt: at } : { legalHoldMarkerReleasedAt: at })
+          } },
             { session }
           );
           if (holdChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
