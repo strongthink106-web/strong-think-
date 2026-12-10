@@ -136,7 +136,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ## Next action
 
-Continue Phase 4 authentication and session implementation on `production-foundation-audit`. Do not start Phase 5 until the Phase 4 acceptance gate passes and the owner explicitly authorizes it.
+Finish Phase 4 verification (CI + external recipient SMTP delivery + OTP/session end-to-end checks). Do not start Phase 5 until the Phase 4 acceptance gate passes and the owner explicitly authorizes it.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
@@ -174,4 +174,8 @@ Phase 3 acceptance gate is passed. Do not begin Phase 4 until the owner explicit
 - Corrected the production SESSION_SECRET test expectation to match the current minimum-length validation error.
 - Added a real MongoDB integration assertion that a newly verified session expires exactly 30 days after issuance.
 - CI run #167 exposed the stale test expectation: 46 passed, 1 failed; the failure was an assertion-message mismatch, not a MongoDB/authentication failure. Re-run required on the updated branch head.
-- Email delivery is not yet operational for arbitrary customer addresses: current Resend sandbox sender only supports the account's own verified recipient. A no-domain Gmail SMTP adapter and its deployment-secret setup remain to be implemented and tested. Do not call OTP delivery live until a real external recipient receives the code.
+- Added a Gmail-compatible SMTP provider using Nodemailer over mandatory TLS (default Gmail endpoint: smtp.gmail.com:465). Credentials are injected only from server environment; SMTP errors are redacted; the transport is lazily initialized and reused.
+- Runtime selects exactly one provider (Resend OR SMTP). SMTP requires SMTP_HOST, SMTP_PORT, SMTP_SECURE=true, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM and OTP_PEPPER. No domain/DNS purchase is required for a Gmail sender; the sender address must match the authenticated Gmail account. Use a Google App Password, never the Gmail account password.
+- Added mock-transport tests for TLS configuration, bilingual OTP email payload, transport reuse, recipient validation and error redaction; added configuration tests and .env.example documentation.
+- Real SMTP delivery is NOT VERIFIED: no Gmail App Password is configured in deployment and no independent customer inbox receipt has been confirmed. Do not call OTP delivery live until that external inbox test passes.
+- Latest code commit at this update: 317929da750496e88c4d3ed1c4d771f73404cbae. CI for this commit is pending; Phase 4 acceptance is still blocked on CI and a real external-recipient email test.
