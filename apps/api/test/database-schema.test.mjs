@@ -178,7 +178,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     });
     await purposeQuotaAuth.requestRegistrationOtp("phase4.user@example.test");
     await purposeQuotaAuth.requestLoginOtp("phase4.user@example.test");
-    assert.match(deliveredOtp, /^\\d{6}$/);
+    assert.match(deliveredOtp, /^\d{6}$/);
 
     // Unknown login addresses receive the same accepted response but no email is sent.
     const lastDeliveredOtp = deliveredOtp;
