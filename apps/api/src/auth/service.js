@@ -38,8 +38,13 @@ export function createAuthService({
   const users = db.collection("users");
   const sessions = db.collection("sessions");
 
+  function validatedEmail(email) {
+    try { return normalizeEmail(email); }
+    catch { throw new AuthError("invalid_email", 400); }
+  }
+
   async function requestRegistrationOtp(email, language = "en") {
-    const emailNormalized = normalizeEmail(email);
+    const emailNormalized = validatedEmail(email);
     const issuedAt = now();
     const otp = generateOtp();
     const otpHash = hashOtp({ email: emailNormalized, purpose: "registration", otp, pepper: otpPepper });
@@ -81,8 +86,9 @@ export function createAuthService({
   }
 
   async function verifyRegistrationOtp({ email, otp }) {
-    const emailNormalized = normalizeEmail(email);
+    const emailNormalized = validatedEmail(email);
     const verifiedAt = now();
+    if (!/^\\d{6}$/.test(String(otp ?? ""))) throw new AuthError("invalid_or_expired_otp");
     const record = await otps.findOne({ emailNormalized, purpose: "registration" });
     if (!record || record.consumedAt || record.expiresAt <= verifiedAt || record.attempts >= maxOtpAttempts) {
       throw new AuthError("invalid_or_expired_otp");
@@ -95,14 +101,17 @@ export function createAuthService({
       pepper: otpPepper,
       expectedHash: record.otpHash
     })) {
-      const nextAttempts = record.attempts + 1;
-      await otps.updateOne(
-        { _id: record._id, consumedAt: { $exists: false }, attempts: record.attempts },
-        {
-          $inc: { attempts: 1 },
-          ...(nextAttempts >= maxOtpAttempts ? { $set: { consumedAt: verifiedAt } } : {})
-        }
+      const attempt = await otps.findOneAndUpdate(
+        { _id: record._id, consumedAt: { $exists: false }, attempts: { $lt: maxOtpAttempts } },
+        { $inc: { attempts: 1 } },
+        { returnDocument: "after" }
       );
+      if (attempt && attempt.attempts >= maxOtpAttempts) {
+        await otps.updateOne(
+          { _id: record._id, consumedAt: { $exists: false }, attempts: { $gte: maxOtpAttempts } },
+          { $set: { consumedAt: verifiedAt } }
+        );
+      }
       throw new AuthError("invalid_or_expired_otp");
     }
 
@@ -159,6 +168,7 @@ export function createAuthService({
   }
 
   async function revokeSession(sessionToken) {
+    if (typeof sessionToken !== "string" || sessionToken.length < 32) return false;
     const tokenHash = hashSessionToken(sessionToken, sessionSecret);
     const result = await sessions.updateOne(
       { tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: now() } },
