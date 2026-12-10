@@ -131,3 +131,15 @@ Latest automated branch verification: Run #394 (https://github.com/strongthink10
 - The queue and outbox worker modules are foundations for later registered handlers. No Owner notification recipient/category/severity controls or live incident-email delivery are claimed in Phase 8; those controls are scheduled for Phase 15. Do not enable a worker handler until its idempotency, retry, timeout, tenant scope and side-effect behavior are reviewed.
 - Delivery is not exactly-once. External side effects require provider idempotency keys or a reconciliation strategy. A job handler must be safe to run more than once.
 - Dead-letter records are retained for operator investigation; no automatic destructive cleanup is configured in this phase.
+
+
+## Phase 9 backup, retention and deletion safeguards
+
+- Tenant suspension is a server-side lifecycle operation and requires the grace deadline to have elapsed. Browser-provided tenant status or dates are not authoritative.
+- Retention cases use a tenant-scoped unique lifecycle key. The policy records 30 days of tenant retention after suspension and a further 30 days for associated backup retention.
+- Legal holds are checked before every destructive batch. Purge batches serialize on the retention case so concurrent hold changes conflict rather than silently racing a deletion batch.
+- Purge is bounded (maximum 500 records per collection invocation), resumable, tenant-filtered and restricted to an explicit collection allowlist.
+- The Phase 9 purge allowlist intentionally excludes orders, payment records, audit logs, outbox events, background jobs, media assets, shared themes and user accounts. Financial/legal retention schedules and object-storage deletion require separate implementation and approval.
+- Renewal cancellation is allowed only before the retention deadline and while the case remains in the retaining state; subscription authority must invoke it.
+- Backup manifests track opaque MongoDB Atlas references and separate provider confirmation from isolated restore-verification metadata. The application does not claim to schedule Atlas snapshots, call Atlas APIs, delete provider snapshots or complete a real restore drill.
+- No production purge worker, public deletion endpoint or production backup operation is enabled. Production backup policy, isolated restore drill, legal schedule approval and end-to-end lifecycle integration remain mandatory operational gates.
