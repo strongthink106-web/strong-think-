@@ -837,12 +837,12 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       }
       const jobCleanup = await db.collection("background_jobs").deleteMany({
         tenantId: tenant,
-        jobType: { $regex: /^tenant\\.retention\\./ },
+        jobType: { $regex: /^tenant\.retention\./ },
         state: { $in: ["succeeded", "dead", "cancelled"] }
       });
       const outboxCleanup = await db.collection("outbox_events").deleteMany({
         tenantId: tenant,
-        eventType: { $regex: /^tenant\\.retention\\./ }
+        eventType: { $regex: /^tenant\.retention\./ }
       });
       summary.retentionJobsRemoved += jobCleanup.deletedCount ?? 0;
       summary.retentionOutboxEventsRemoved += outboxCleanup.deletedCount ?? 0;
