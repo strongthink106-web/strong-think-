@@ -1211,6 +1211,10 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt: new Date(at.getTime() + 1), at }),
       /tenant_grace_period_not_finished/
     );
+    await assert.rejects(
+      retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt: new Date(graceEndsAt.getTime() + 1), at }),
+      /tenant_grace_boundary_mismatch/
+    );
     const created = await retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt, at });
     assert.equal(created.state, "retaining");
     assert.equal(created.retentionEndsAt.getTime(), at.getTime() + 30 * 24 * 60 * 60 * 1000);
