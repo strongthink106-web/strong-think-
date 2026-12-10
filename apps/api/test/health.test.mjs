@@ -252,3 +252,46 @@ test("Resend configuration requires a key and sender together", () => {
   assert.equal(configured.emailConfigured, true);
   assert.equal(configured.emailFrom, "verify@example.test");
 });
+
+
+test("Gmail SMTP configuration requires all credentials and a strong OTP pepper", () => {
+  assert.throws(
+    () => loadConfig({ APP_ENV: "test", SMTP_HOST: "smtp.gmail.com", SMTP_USER: "sender@gmail.com" }),
+    /SMTP_HOST, SMTP_USER, SMTP_APP_PASSWORD and EMAIL_FROM/
+  );
+  assert.throws(
+    () => loadConfig({
+      APP_ENV: "test", SMTP_HOST: "smtp.gmail.com", SMTP_USER: "sender@gmail.com",
+      SMTP_APP_PASSWORD: "app-password", EMAIL_FROM: "sender@gmail.com"
+    }),
+    /OTP_PEPPER must contain at least 32 characters/
+  );
+  const configured = loadConfig({
+    APP_ENV: "test",
+    SMTP_HOST: "smtp.gmail.com",
+    SMTP_PORT: "465",
+    SMTP_SECURE: "true",
+    SMTP_USER: "sender@gmail.com",
+    SMTP_APP_PASSWORD: "app-password",
+    EMAIL_FROM: "sender@gmail.com",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  });
+  assert.equal(configured.emailConfigured, true);
+  assert.equal(configured.emailProvider, "smtp");
+  assert.equal(configured.smtpHost, "smtp.gmail.com");
+  assert.equal(configured.smtpPort, 465);
+  assert.equal(configured.smtpSecure, true);
+});
+
+test("email configuration rejects insecure SMTP and simultaneous providers", () => {
+  const base = {
+    APP_ENV: "test",
+    SMTP_HOST: "smtp.gmail.com",
+    SMTP_USER: "sender@gmail.com",
+    SMTP_APP_PASSWORD: "app-password",
+    EMAIL_FROM: "sender@gmail.com",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  };
+  assert.throws(() => loadConfig({ ...base, SMTP_SECURE: "false" }), /SMTP_SECURE must be true/);
+  assert.throws(() => loadConfig({ ...base, RESEND_API_KEY: "re_test" }), /only one email provider/);
+});
