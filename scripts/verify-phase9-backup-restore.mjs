@@ -15,7 +15,7 @@ const targetName = "phase9_restore_dst_" + suffix;
 const tempDir = await mkdtemp(path.join(tmpdir(), "mastermind-phase9-"));
 const archive = path.join(tempDir, "restore-probe.archive.gz");
 const mongoConfigPath = path.join(tempDir, "mongo-tools.yaml");
-await writeFile(mongoConfigPath, "uri: " + JSON.stringify(uri) + "\\n", { flag: "wx", mode: 0o600 });
+await writeFile(mongoConfigPath, "uri: " + JSON.stringify(uri) + "\n", { flag: "wx", mode: 0o600 });
 await chmod(mongoConfigPath, 0o600);
 const client = new MongoClient(uri, { appName: "strong-think-phase9-restore-drill", serverSelectionTimeoutMS: 10_000 });
 
