@@ -21,11 +21,12 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 
 ## Identity and sessions (Phase 4 implemented; live email operation pending)
 
-- Hash passwords with a modern password-hashing algorithm, unique salts and suitable work factors.
-- Hash OTPs and session tokens at rest; enforce expiry, attempt limits, resend cooldown and single-use verification.
-- Use Secure, HttpOnly, SameSite cookies over HTTPS; implement CSRF protection where required.
-- Rate-limit authentication and public write endpoints; monitor abuse and provide safe account recovery.
-- Add session revocation, device/session visibility and safe logout behavior.
+- Customer authentication is email OTP only; no Gmail password or customer account password is collected.
+- OTPs and session tokens are HMAC-hashed at rest with separate secrets; OTP expires after 10 minutes, allows five verification attempts, has a 60-second resend cooldown and is single-use.
+- MongoDB-backed atomic OTP quotas: 5 requests per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day. Rate-limit bucket identifiers are HMAC-derived and expire by TTL. This is not an IP-based rate limiter; trusted-proxy-aware IP controls remain a hardening item.
+- Session tokens contain 256 bits of random entropy, are HMAC-hashed at rest, expire after 30 days, and can be revoked on logout. Browser cookies are Secure, HttpOnly, SameSite=Lax, Path=/ and use the __Host- prefix.
+- CORS rejects unapproved Origin headers; SameSite=Lax is the current CSRF mitigation. A complete deployment-specific CSRF review remains required before production.
+- Session/device management, account recovery and abuse monitoring UI remain future work.
 
 ## Tenant authorization (Phases 5–6 foundation implemented; broader resource enforcement remains)
 
@@ -66,9 +67,13 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 ## Controls implemented in the current rebaseline branch
 
 - .env is ignored by Git while .env.example is allowed.
-- Production configuration fails closed when MongoDB URI or a 32+ character session secret is missing.
+- Production configuration fails closed when MongoDB URI or a 32+ character session secret is missing; any enabled email provider also requires independent SESSION_SECRET and OTP_PEPPER secrets.
 - Production CORS origins must be explicit HTTPS origins; unapproved origins are not reflected.
-- Bootstrap responses include anti-sniffing, framing, referrer, permissions and cross-origin resource headers.\n- Email OTP and 30-day server-side sessions use hashed credentials and secure cookie attributes.\n- Tenant provisioning and owner membership are transactionally created; tenant routes enforce active membership and owner RBAC.
+- Bootstrap responses include anti-sniffing, framing, referrer, permissions and cross-origin resource headers.
+- Email OTP and 30-day server-side sessions use hashed credentials and secure cookie attributes.
+- OTP quotas are enforced atomically in MongoDB with email and platform hourly/daily ceilings.
+- Resend and Gmail-compatible SMTP adapters redact provider failures; SMTP fails closed unless the recipient appears in the provider's accepted list.
+- Tenant provisioning and owner membership are transactionally created; tenant routes enforce active membership and owner RBAC.
 - Readiness is dependency-driven and does not claim ready until all injected checks return `ok`; no production DB check is wired yet.
 - Request/header timeouts and a bounded graceful shutdown are configured.
 - Structured logs redact fields with sensitive names, including credentials, tokens, email, phone and address.
@@ -77,10 +82,9 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 
 ## Critical controls still missing
 
-- Actual MongoDB driver, connection lifecycle, migrations/index management and readiness probe.
-- Authentication, password hashing, OTP delivery/verification, session storage/rotation/revocation and CSRF defenses.
-- Durable distributed rate limiting and abuse controls.
-- Server-side hostname tenant resolution, membership authorization and cross-tenant negative tests.
+- Live external OTP delivery to an independent recipient inbox; provider credentials are not configured in a deployment.
+- Trusted-proxy-aware IP rate limiting, session/device management, account recovery, abuse monitoring and a full deployment-specific CSRF review.
+- Verified-hostname tenant resolution and comprehensive isolation for every future catalog/order/media/job/cache/integration resource.
 - Real commerce routes, transactional stock/order invariants, idempotency and payment/COD lifecycle.
 - Upload scanning/validation, object storage, backup/restore drills, audit trail and browser E2E.
 
