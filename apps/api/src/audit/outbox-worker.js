@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { createAuditService } from "./service.js";
 
 const MAX_BACKOFF_MS = 60 * 60 * 1000;
 
@@ -29,16 +30,46 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
     if (!/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(type) || typeof handler !== "function") throw new TypeError("Invalid outbox handler");
   }
   const events = db.collection("outbox_events");
+  const audit = createAuditService({ db, now });
 
   async function claimNext() {
     const at = now();
-    const exhausted = await events.updateMany(
-      { state: "processing", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
-      { $set: { state: "dead", failedAt: at, lastErrorCode: "outbox_lease_exhausted", updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
-    );
-    if (exhausted.modifiedCount > 0) {
+    let exhaustedCount = 0;
+    for (let processed = 0; processed < 25; processed += 1) {
+      const candidate = await events.findOne(
+        { state: "processing", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
+        { projection: { _id: 1 }, sort: { leaseUntil: 1, createdAt: 1 } }
+      );
+      if (!candidate) break;
+      const session = db.client?.startSession?.();
+      if (!session) throw new Error("outbox_transaction_unavailable");
+      try {
+        await session.withTransaction(async () => {
+          const event = await events.findOneAndUpdate(
+            { _id: candidate._id, state: "processing", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
+            {
+              $set: { state: "dead", failedAt: at, lastErrorCode: "outbox_lease_exhausted", updatedAt: at },
+              $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" }
+            },
+            { returnDocument: "after", session }
+          );
+          if (!event) return;
+          await audit.append({
+            actorType: "system",
+            tenantId: event.tenantId,
+            action: "outbox_event.dead",
+            metadata: { eventType: event.eventType, attempt: event.attempts, errorCode: "outbox_lease_exhausted" },
+            session
+          });
+          exhaustedCount += 1;
+        });
+      } finally {
+        await session.endSession();
+      }
+    }
+    if (exhaustedCount > 0) {
       log.warn("Outbox events moved to dead-letter state after lease exhaustion", {
-        count: exhausted.modifiedCount,
+        count: exhaustedCount,
         reason: "outbox_lease_exhausted"
       });
     }
@@ -81,15 +112,32 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
   async function reject(event, error, retryable = true) {
     const at = now();
     const terminal = retryable !== true || event.attempts >= event.maxAttempts;
+    const errorCode = safeCode(error);
     const delay = Math.min(1_000 * (2 ** Math.max(0, event.attempts - 1)), MAX_BACKOFF_MS);
-    const update = terminal
-      ? { $set: { state: "dead", failedAt: at, lastErrorCode: safeCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
-      : { $set: { state: "pending", availableAt: new Date(at.getTime() + delay), lastErrorCode: safeCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
-    const result = await events.updateOne(
-      { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
-      update
-    );
-    if (result.modifiedCount !== 1) throw new OutboxLeaseError();
+    const nextAvailableAt = terminal ? null : new Date(at.getTime() + delay);
+    const session = db.client?.startSession?.();
+    if (!session) throw new Error("outbox_transaction_unavailable");
+    try {
+      await session.withTransaction(async () => {
+        const result = await events.updateOne(
+          { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
+          terminal
+            ? { $set: { state: "dead", failedAt: at, lastErrorCode: errorCode, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+            : { $set: { state: "pending", availableAt: nextAvailableAt, lastErrorCode: errorCode, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } },
+          { session }
+        );
+        if (result.modifiedCount !== 1) throw new OutboxLeaseError();
+        await audit.append({
+          actorType: "system",
+          tenantId: event.tenantId,
+          action: terminal ? "outbox_event.dead" : "outbox_event.retry_scheduled",
+          metadata: { eventType: event.eventType, attempt: event.attempts, errorCode },
+          session
+        });
+      });
+    } finally {
+      await session.endSession();
+    }
     return terminal ? "dead" : "pending";
   }
 
