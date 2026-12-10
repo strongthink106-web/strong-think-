@@ -52,7 +52,8 @@ export function createLogicalArchiveProvider({
   storage,
   quiesceWrites,
   now = () => new Date(),
-  prefix = "strong-think-mastermind/backups"
+  prefix = "strong-think-mastermind/backups",
+  runCommand = runTool
 }) {
   if (typeof mongoUri !== "string" || !mongoUri.startsWith("mongodb")) throw new TypeError("A MongoDB URI is required");
   if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
@@ -61,6 +62,7 @@ export function createLogicalArchiveProvider({
     throw new TypeError("Backup object storage adapter is incomplete");
   }
   if (typeof quiesceWrites !== "function") throw new Error("backup_write_quiescence_adapter_required");
+  if (typeof runCommand !== "function") throw new TypeError("runCommand must be a function");
   if (typeof prefix !== "string" || !/^[a-z0-9][a-z0-9/-]{2,180}$/i.test(prefix) || prefix.endsWith("/")) throw new TypeError("Invalid backup prefix");
 
   async function createBackup() {
@@ -82,7 +84,7 @@ export function createLogicalArchiveProvider({
         indexNames[row.name] = (await db.collection(row.name).listIndexes().toArray()).map((item) => item.name).sort();
       }
 
-      await runTool("mongodump", ["--uri", mongoUri, "--db", databaseName, "--archive", archivePath, "--gzip"]);
+      await runCommand("mongodump", ["--uri", mongoUri, "--db", databaseName, "--archive", archivePath, "--gzip"]);
       const archiveInfo = await stat(archivePath);
       if (!archiveInfo.size) throw new Error("backup_archive_empty");
       const checksum = await hashFile(archivePath);
@@ -152,7 +154,7 @@ export function createLogicalArchiveProvider({
       const existing = await target.listCollections({}, { nameOnly: true }).toArray();
       if (existing.length) throw new Error("restore_target_not_empty");
       targetCreated = true;
-      await runTool("mongorestore", [
+      await runCommand("mongorestore", [
         "--uri", mongoUri,
         "--archive", archivePath,
         "--gzip",
