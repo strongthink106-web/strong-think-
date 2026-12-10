@@ -238,6 +238,8 @@ test("logical archive provider requires write quiescence and creates a checksumm
   assert.equal(backup.tenantIdsIncluded.length, 1);
   assert.deepEqual(backup.collectionCounts, { products: 2, tenants: 1 });
   assert.deepEqual(backup.indexNames.products, ["_id_", "tenantId_1"]);
+  assert.deepEqual(Object.keys(backup.collectionDigests), ["products", "tenants"]);
+  assert.ok(Object.values(backup.collectionDigests).every((digest) => /^[a-f0-9]{64}$/.test(digest)));
   assert.equal(backup.expiresAt.getTime(), now.getTime() + 30 * 24 * 60 * 60 * 1000);
   assert.deepEqual(await provider.verifyBackup({ backupRef: backup.backupRef, databaseName: backup.databaseName }), {
     exists: true, checksum: backup.checksum
