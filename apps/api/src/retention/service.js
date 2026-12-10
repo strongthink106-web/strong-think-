@@ -241,6 +241,22 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
   async function purgeBatch({ tenantId, lifecycleKey, at = now() }) {
     const tenant = objectId(tenantId);
     validDate(at, "at");
+    if (typeof lifecycleKey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(lifecycleKey)) throw new TypeError("Invalid lifecycleKey");
+    if (typeof tombstoneStore?.listLegalHolds === "function") {
+      const markers = await tombstoneStore.listLegalHolds();
+      if (!Array.isArray(markers)) throw new Error("legal_hold_marker_list_invalid");
+      const marker = markers.find((item) =>
+        String(item.tenantId).toLowerCase() === String(tenant).toLowerCase() && item.lifecycleKey === lifecycleKey
+      );
+      if (marker) {
+        const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey });
+        if (currentCase?.legalHold !== true ||
+            !(currentCase.legalHoldMarkerPlacedAt instanceof Date) ||
+            currentCase.legalHoldMarkerPlacedAt < marker.placedAt) {
+          throw new Error("legal_hold_marker_reconciliation_required");
+        }
+      }
+    }
     const session = db.client.startSession();
     let outcome;
     try {
