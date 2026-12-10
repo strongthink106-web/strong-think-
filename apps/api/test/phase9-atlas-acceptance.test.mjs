@@ -202,7 +202,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await db.collection("tenants").findOne({ _id: cancelTenant })).status, "active");
     assert.equal(await db.collection("audit_logs").countDocuments({ tenantId: cancelTenant, action: "tenant.retention.cancelled" }), 1);
     await assert.rejects(
-      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "duplicate", at: now }),
+      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, renewalSubscriptionId, reasonCode: "duplicate", at: now }),
       /retention_case_not_cancellable/
     );
     await assert.rejects(
