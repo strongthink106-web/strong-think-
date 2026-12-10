@@ -279,10 +279,63 @@ export async function ensureDatabaseSchema(db) {
     }
   }
 
+  // Migrate the original platform-global idempotency indexes to tenant-scoped
+  // keys. These are the only legacy index shapes this phase is authorized to
+  // replace; an unexpected shape fails closed rather than being dropped.
+  const legacyIndexes = [
+    {
+      collectionName: "outbox_events",
+      name: "uq_outbox_dedupe_key",
+      key: { dedupeKey: 1 },
+      partialFilterExpression: { dedupeKey: { $type: "string" } }
+    },
+    {
+      collectionName: "background_jobs",
+      name: "uq_background_jobs_type_idempotency",
+      key: { jobType: 1, idempotencyKey: 1 },
+      partialFilterExpression: { idempotencyKey: { $type: "string" } }
+    }
+  ];
+  for (const legacy of legacyIndexes) {
+    const collection = db.collection(legacy.collectionName);
+    const current = (await collection.listIndexes().toArray()).find((index) => index.name === legacy.name);
+    if (!current) continue;
+    const sameKey = JSON.stringify(current.key) === JSON.stringify(legacy.key);
+    const samePartial = JSON.stringify(current.partialFilterExpression ?? null) === JSON.stringify(legacy.partialFilterExpression);
+    if (!sameKey || current.unique !== true || !samePartial) {
+      throw new Error(`Database index drift detected for ${legacy.collectionName}.${legacy.name}`);
+    }
+    try {
+      await collection.dropIndex(legacy.name);
+    } catch (error) {
+      if (error?.code !== 27 && error?.codeName !== "IndexNotFound") throw error;
+    }
+  }
+
+  const canonical = (value) => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+    }
+    return value;
+  };
   let createdIndexes = 0;
   for (const [collectionName, specs] of Object.entries(indexes)) {
     const collection = db.collection(collectionName);
-    const current = new Set((await collection.listIndexes().toArray()).map((index) => index.name));
+    const currentIndexes = await collection.listIndexes().toArray();
+    const current = new Map(currentIndexes.map((index) => [index.name, index]));
+    for (const spec of specs) {
+      const existingIndex = current.get(spec.name);
+      if (!existingIndex) continue;
+      const sameKey = JSON.stringify(existingIndex.key) === JSON.stringify(spec.key);
+      const options = ["unique", "sparse", "expireAfterSeconds", "partialFilterExpression"];
+      const sameOptions = options.every((option) =>
+        JSON.stringify(canonical(existingIndex[option] ?? null)) === JSON.stringify(canonical(spec[option] ?? null))
+      );
+      if (!sameKey || !sameOptions) {
+        throw new Error(`Database index drift detected for ${collectionName}.${spec.name}`);
+      }
+    }
     const missing = specs.filter((spec) => !current.has(spec.name));
     if (missing.length) {
       await collection.createIndexes(missing);
