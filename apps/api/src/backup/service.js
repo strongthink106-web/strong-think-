@@ -32,7 +32,9 @@ function validateCollectionManifest(collectionCounts = {}, indexNames = {}, coll
     throw new TypeError("Invalid backup collection manifest");
   }
   const names = Object.keys(collectionCounts).sort();
-  if (names.length > 2_000 || names.some((name) => !/^[A-Za-z0-9_-]{1,120}$/.test(name))) throw new TypeError("Invalid backup collection names");
+  if (names.length < 1 || names.length > 2_000 || names.some((name) => !/^[A-Za-z0-9_-]{1,120}$/.test(name))) {
+    throw new TypeError("Backup manifest must describe at least one valid collection");
+  }
   if (JSON.stringify(names) !== JSON.stringify(Object.keys(indexNames).sort())) throw new TypeError("Backup index manifest must match collections");
   if (JSON.stringify(names) !== JSON.stringify(Object.keys(collectionDigests).sort())) throw new TypeError("Backup content digests must match collections");
   for (const name of names) {
