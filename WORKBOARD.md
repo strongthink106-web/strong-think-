@@ -151,7 +151,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Added HTTP negative tests proving tenant creation rejects missing/untrusted browser Origin before session lookup or provisioning.
 - Tenant provisioning remains disabled with HTTP 503 until the platform's shared base hostname is configured. Wildcard DNS/TLS and public store host routing are not yet deployed.
 
-## PHASE 6 — Tenant Isolation & RBAC — HARDENING IN PROGRESS
+## PHASE 6 — Tenant Isolation & RBAC — IMPLEMENTED AND CI-VERIFIED
 
 - Existing RBAC foundation retained and hardened rather than rewritten.
 - Access contexts are minted by the tenant access service and tracked privately; a plain object with a tenantId cannot forge authorization.
@@ -165,11 +165,14 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Product/order/customer/media HTTP resource endpoints do not exist yet. Every future resource API must authorize the relevant permission and use this adapter or an equivalently reviewed scoped repository.
 - Platform Owner Super Admin authentication and operations remain Phase 7, outside tenant RBAC.
 
-### Phase 6 current acceptance state
+### Phase 6 acceptance evidence
 
-- Automated implementation and test additions are committed on `production-foundation-audit`; final CI verification is pending.
-- Acceptance remains OPEN until the final CI run confirms unit tests and the real MongoDB Atlas negative isolation test (not skipped).
-- Manual browser/production tests remain deferred. No production deployment or merge is authorized.
+- GitHub Actions Run #462: https://github.com/strongthink106-web/strong-think-/actions/runs/48521187755
+- Final result: **86 tests passed, 0 failed, 0 skipped** on Node.js 26.13.1.
+- The real MongoDB Atlas integration tests executed (not skipped) against the dedicated `strong_think_mastermind_test` database.
+- Verified cross-tenant product, order and customer isolation; tenant-scoped aggregation; scoped update/delete; role/permission denial; prototype-key hardening; and a persisted `tenant.access.denied` audit event.
+- Syntax checks, foundation policy checks and marketing/storefront verification passed. `npm audit` reported **0 vulnerabilities**.
+- Manual browser/production checks remain deferred. Resource HTTP APIs, public storefront routing, Owner Super Admin and production deployment remain later phases. No production deployment or merge was performed.
 
 ### Phase 4–6 verification evidence
 
