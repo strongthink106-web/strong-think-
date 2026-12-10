@@ -45,6 +45,7 @@ All persisted lifecycle timestamps are UTC instants. A delayed deletion job does
 - Backup manifests now require non-empty tenant coverage, matching collection counts, index names and per-collection canonical Extended JSON SHA-256 content digests. Restore verification compares document content digests as well as counts and index names.
 - Tombstones are eligible for cleanup only after their 30-day post-deletion deadline, the tenant and retention case are both confirmed deleted, all backup manifests covering that tenant are confirmed deleted, and no legal hold remains. Cleanup is idempotent and runs during runtime reconciliation and scheduled retention sweeps.
 - Completed/terminal retention worker records are sanitized so they no longer carry tenant IDs or lifecycle payloads; tenant-scoped retention outbox events and terminal job rows are removed only after the backup-retention deadline and confirmed backup deletion. Tombstones remain while any tenant retention job is still queued/running.
+- Released legal-hold markers are retained as minimal control-plane ordering evidence. Automatic deletion of these markers is deliberately disabled because deleting an old release marker can expose an older active marker or race a new hold; a versioned/conditional marker-GC protocol is still needed before claiming complete metadata minimization.
 - These are code changes and test additions only. They do not constitute a real R2 round-trip, production write-quiescence proof, tenant-partitioned archive proof, or completed CI run.
 
 - The current Atlas cluster is FREE and the existing shared test database was not used or modified by this work. The acceptance test uses a newly generated database name and drops only that exact database in its `finally` cleanup.
@@ -161,7 +162,7 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Requirement | Status | Evidence / blocker |
 |---|---|---|
 | Retention timer and state transitions | Code implemented; latest Atlas CI result pending | Exact subscription-expiry + 7-day grace gate; actual deletion deadline and retry-stable backup expiry |
-| Legal hold and renewal safety | Code hardening implemented; latest Atlas CI result pending | Transactional hold fence against backup deletion; in-flight media/finalization boundaries explicitly fail closed |
+| Legal hold and renewal safety | Code hardening implemented; latest Atlas CI result pending | Durable R2 active/released markers survive database restore; transactional hold fence and in-flight media/backup deletion conflicts fail closed; renewal requires payment-approved renewedAt |
 | Resumable bounded tenant purge | Code hardening implemented; latest Atlas CI result pending | Sequential transaction operations, persisted cursor, idempotent completion and two-phase media deletion intent |
 | Business record deletion | Code implemented; latest Atlas CI result pending | Tenant-scoped collection allowlist; outbox/background retention evidence excluded from remaining-data checks |
 | Minimal accounting retention | Code implemented; latest Atlas CI result pending | Explicit legal-retention flag, unsanitized-record detection and minimal allowlisted replacement |
