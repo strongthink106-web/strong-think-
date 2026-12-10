@@ -305,15 +305,43 @@ Phase 8 is explicitly authorized by the owner on 2026-12-10. Work remains confin
 
 ## PHASE 8 — Audit Log, Background Jobs & Automation Foundation — IMPLEMENTATION RECORD
 
-**Status: IN PROGRESS — implementation pushed to the draft branch; final CI acceptance pending.**
+**Status: IMPLEMENTATION HARDENED — final CI and Atlas acceptance pending.**
 
-- Added a centralized audit service with validated actor/action fields, bounded scalar metadata, prohibited sensitive-key rejection, and insert-only application API. It deliberately exposes no audit update/delete operation; this is application-level append-only behavior, not a claim of database-admin tamper-proof immutability.
-- Added a durable MongoDB outbox event writer. Events have unique event IDs, optional deduplication keys, bounded payload metadata, availability time, retry ceiling and persistent state. Event creation can participate in the caller's MongoDB transaction.
-- Tenant provisioning now records its audit entry and `tenant.created` outbox event in the same transaction as tenant/store/membership/settings creation.
-- Owner MFA enrollment, MFA enablement, Owner session issue and revocation now use the central audit service and write corresponding outbox events in the same transaction as the security state change.
-- Added a durable MongoDB background-job queue with required idempotency keys, bounded payloads, scheduling, atomic claim, lease owner/token/expiry, lease renewal, stale-lease recovery, completion, exponential retry and terminal dead-letter state. The queue does not execute browser-supplied or arbitrary code.
-- Added an allowlisted job worker. Unknown job types are terminally rejected; handler failures are retried only within the configured attempt ceiling. Multiple worker processes coordinate through MongoDB atomic claims.
-- Added an outbox worker with atomic leases, at-least-once delivery semantics, bounded retry and dead-letter state. Event handlers must be explicitly registered; no email/alert delivery is claimed until notification handlers and Owner preferences are implemented.
-- Added indexes for outbox deduplication/claim/lease scans and background-job idempotency/claim/lease scans. Existing collection validators were not rewritten, avoiding an unsafe silent schema migration.
-- Real Atlas integration tests cover audit metadata rejection, event deduplication, outbox delivery/retry, concurrent job claim, job idempotency, lease loss/reclaim, retry/dead-letter and worker execution.
-- Remaining Phase 8 checks: full CI result, inspect logs for all steps, verify latest branch/PR state, and update the final acceptance evidence. Alert recipient/category/severity UI remains Phase 15; live email delivery and production worker deployment remain operational gates.
+### Central audit and outbox
+- Central audit service validates actor type, action names, ObjectId references, request identifiers, reason codes and metadata field counts.
+- Audit metadata and outbox payloads accept bounded scalar machine-safe values only; PII-like keys, email/phone/URL/token-like values, long digit-only strings, nested objects and unbounded values are rejected.
+- Audit service exposes insert-only writes and no update/delete method. This is application-level append-only behavior; MongoDB administrators can still alter records unless separate database-level controls are configured.
+- Outbox records have unique event IDs, tenant-scoped deduplication keys, bounded retry ceilings, scheduling timestamps, persistent state, and atomic lease claim/acknowledgement.
+- Outbox handler delivery is **at-least-once**, not exactly-once. External handlers must be idempotent.
+- Retry scheduling and dead-letter transitions are transactionally coupled with audit records. Expired final-attempt leases are reaped in bounded batches and audited.
+
+### Transactional business/security events
+- Tenant provisioning writes its audit record and `tenant.created` outbox event in the same transaction as tenant/store/membership/settings creation.
+- Owner MFA enrollment, MFA enablement, Owner session issue and revocation write central audit and outbox records in the same transaction as the relevant security state change.
+- Background-job retry, dead-letter, expired-final-lease and successful-completion transitions write audit records; retry/dead-letter/success transitions also write corresponding outbox events in the same transaction as the job state change.
+
+### Durable background jobs
+- MongoDB queue requires tenant-aware idempotency keys and bounded machine-safe payloads; it supports scheduled execution, atomic claims, worker-specific lease tokens, lease renewal, stale-lease recovery, bounded exponential retry and terminal dead-letter state.
+- Every successful completion and retry/dead-letter transition is transactionally audited; retry/dead-letter/success transitions emit outbox events.
+- Worker registry is explicit and allowlisted. Unknown job types are terminally rejected; arbitrary browser-supplied code is never executed.
+- Multiple worker processes coordinate using MongoDB atomic claims and per-claim lease tokens.
+- Lease-exhausted jobs are moved to dead-letter state with audit and outbox records in one transaction. Cleanup is bounded per poll to avoid starving runnable work.
+
+### Database and operational boundaries
+- Outbox and job claim/deduplication/lease indexes are installed by the existing idempotent schema initializer. Only the two explicitly recognized legacy global idempotency indexes are migrated; unexpected schema/index drift fails closed.
+- No production worker process is enabled by this phase. Notification handlers, owner alert preferences, dashboards and operator controls remain later-phase scope.
+- No external email, WhatsApp, SMS, payment, or other side-effect handler is registered or claimed as operational.
+- Delivery remains at-least-once; handlers must implement idempotency and honor abort signals. Worker process supervision, metrics/alerting, retention policy and operator dead-letter replay controls remain production operations work.
+
+### Phase 8 tests and acceptance
+- Unit tests cover audit identifier/metadata validation and rejection of PII-like keys/values, unsafe URLs/tokens, invalid outbox deduplication keys and invalid scheduling dates.
+- Real MongoDB Atlas integration tests cover known legacy index migration, audit persistence, event deduplication across tenants, outbox delivery/retry/dead-letter lease recovery, concurrent job claims, tenant-scoped job idempotency, lease loss/reclaim, retry/dead-letter, successful job audit/outbox events, and expired final-attempt lease recovery.
+- Final acceptance requires the latest CI run to complete with zero failed or skipped tests, real Atlas integration enabled, syntax/policy/storefront checks green, and dependency audit clear. Record exact run URL and test totals here after CI completes.
+
+### Remaining operational gates (not Phase 8 code acceptance)
+- Production worker deployment, monitoring/alerting, external notification handlers and delivery verification.
+- Live email and authenticator/HTTPS checks from prior phases.
+- Database-level audit immutability/retention policy and independent operational security review.
+- Main branch remains untouched; PR #1 remains draft/unmerged; no production deployment occurred.
+
+Phase 8 is explicitly authorized by the owner on 2026-12-10. Work remains confined to `production-foundation-audit`; no merge or production deployment is authorized.
