@@ -23,7 +23,7 @@ let retentionRuntime = null;
 let retentionReady = false;
 const readiness = async () => {
   const checks = await database.readiness();
-  checks.retention = retentionReady ? "ok" : "unavailable";
+  if (config.appEnv === "production") checks.retention = retentionReady ? "ok" : "unavailable";
   return checks;
 };
 const authUnavailable = () => new AuthError("authentication_unavailable", 503);
