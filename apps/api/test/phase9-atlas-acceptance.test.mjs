@@ -181,17 +181,17 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, renewalSubscriptionId: new ObjectId(), reasonCode: "renewal-paid", at: now }),
       /verified_renewal_subscription_required/
     );
-    const renewalSubscriptionId = new ObjectId();
-    await db.collection("subscriptions").insertOne({
-      _id: renewalSubscriptionId,
-      tenantId: cancelTenant,
-      plan: "standard",
-      status: "active",
-      expiresAt: new Date(now.getTime() + 30 * DAY),
-      createdAt: now,
-      updatedAt: now,
-      schemaVersion: 1
-    });
+    const expiredSubscription = await db.collection("subscriptions").findOne({ tenantId: cancelTenant });
+    const renewalSubscriptionId = expiredSubscription._id;
+    await db.collection("subscriptions").updateOne(
+      { _id: renewalSubscriptionId, tenantId: cancelTenant },
+      { $set: {
+        status: "active",
+        expiresAt: new Date(now.getTime() + 30 * DAY),
+        renewedAt: now,
+        updatedAt: now
+      } }
+    );
     assert.equal((await retention.cancelForRenewal({
       tenantId: cancelTenant,
       lifecycleKey: cancelKey,
