@@ -97,7 +97,10 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     const manifest = await manifests.findOne({ backupRef, state: "registered" });
     if (!manifest) {
       const existing = await manifests.findOne({ backupRef });
-      if (existing?.state === "provider_confirmed" && existing.checksum === checksum.toLowerCase()) return { state: "provider_confirmed", duplicate: true };
+      if (existing && ["provider_confirmed", "restore_verified", "expiry_eligible", "deletion_in_progress", "deleted"].includes(existing.state) &&
+          existing.checksum === checksum.toLowerCase()) {
+        return { state: existing.state, duplicate: true };
+      }
       throw new Error("backup_manifest_not_confirmable");
     }
     const evidence = await verifyBackup({ provider: manifest.provider, backupRef, databaseName: manifest.databaseName, expectedChecksum: checksum.toLowerCase() });
@@ -120,7 +123,14 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (typeof isolatedDatabaseName !== "string" || !SAFE_DB.test(isolatedDatabaseName)) throw new TypeError("Invalid isolatedDatabaseName");
     if (typeof verifyRestore !== "function") throw new Error("restore_verifier_not_configured");
     const manifest = await manifests.findOne({ backupRef, state: "provider_confirmed" });
-    if (!manifest) throw new Error("provider_confirmed_backup_required");
+    if (!manifest) {
+      const existing = await manifests.findOne({ backupRef });
+      if (existing && ["restore_verified", "expiry_eligible", "deletion_in_progress", "deleted"].includes(existing.state) &&
+          existing.restoreCheckId === restoreCheckId && existing.isolatedDatabaseName === isolatedDatabaseName) {
+        return { state: existing.state, duplicate: true };
+      }
+      throw new Error("provider_confirmed_backup_required");
+    }
     if (isolatedDatabaseName === manifest.databaseName) throw new Error("restore_must_use_isolated_database");
     const evidence = await verifyRestore({
       backupRef,
