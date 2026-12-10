@@ -217,6 +217,25 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_service_rate_limited" && error.statusCode === 429
     );
 
+    let dailyClock = new Date("2026-01-06T00:00:00.000Z");
+    const dailyLimitedAuth = createAuthService({
+      db,
+      mailer: rateMailer,
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(dailyClock),
+      maxOtpRequestsPerEmailPerHour: 10,
+      maxOtpRequestsPerEmailPerDay: 10,
+      maxOtpRequestsPerHour: 10,
+      maxOtpRequestsPerDay: 2
+    });
+    await dailyLimitedAuth.requestRegistrationOtp("daily.one@example.test");
+    await dailyLimitedAuth.requestRegistrationOtp("daily.two@example.test");
+    await assert.rejects(
+      dailyLimitedAuth.requestRegistrationOtp("daily.three@example.test"),
+      (error) => error instanceof AuthError && error.code === "otp_service_daily_rate_limited" && error.statusCode === 429
+    );
+
     // Failed provider delivery must invalidate the issued OTP immediately.
     const failedDeliveryAuth = createAuthService({
       db,
