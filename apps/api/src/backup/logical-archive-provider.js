@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -72,6 +72,9 @@ export function createLogicalArchiveProvider({
     try {
       directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
       const archivePath = path.join(directory, "mastermind.archive.gz");
+      const mongoConfigPath = path.join(directory, "mongo-tools.yaml");
+      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\\n", { flag: "wx", mode: 0o600 });
+      await chmod(mongoConfigPath, 0o600);
       const createdAt = now();
       if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
       const tenantRows = await db.collection("tenants").find({ status: { $ne: "deleted" } }, { projection: { _id: 1 } }).toArray();
@@ -84,7 +87,7 @@ export function createLogicalArchiveProvider({
         indexNames[row.name] = (await db.collection(row.name).listIndexes().toArray()).map((item) => item.name).sort();
       }
 
-      await runCommand("mongodump", ["--uri", mongoUri, "--db", databaseName, "--archive", archivePath, "--gzip"]);
+      await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, "--archive", archivePath, "--gzip"]);
       const archiveInfo = await stat(archivePath);
       if (!archiveInfo.size) throw new Error("backup_archive_empty");
       const checksum = await hashFile(archivePath);
@@ -155,7 +158,7 @@ export function createLogicalArchiveProvider({
       if (existing.length) throw new Error("restore_target_not_empty");
       targetCreated = true;
       await runCommand("mongorestore", [
-        "--uri", mongoUri,
+        "--config", mongoConfigPath,
         "--archive", archivePath,
         "--gzip",
         "--nsFrom", sourceDatabaseName + ".*",
