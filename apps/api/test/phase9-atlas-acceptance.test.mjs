@@ -26,9 +26,14 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
   let mediaDeleteMode = "success";
   let backupDeleteCalls = 0;
   let failBackupDeleteOnce = true;
+  let holdRaceChecked = false;
 
   const tombstoneStore = {
     async write(entry) {
+      const committedCase = await db.collection("retention_cases").findOne({ tenantId: new ObjectId(entry.tenantId), lifecycleKey: entry.lifecycleKey });
+      const committedTenant = await db.collection("tenants").findOne({ _id: new ObjectId(entry.tenantId) });
+      assert.equal(committedCase?.state, "finalizing", "R2 tombstone must only be written after MongoDB finalization intent commits");
+      assert.equal(committedTenant?.status, "suspended", "tenant must remain suspended until tombstone confirmation");
       const existing = tombstones.get(entry.tenantId);
       if (existing && existing.lifecycleKey !== entry.lifecycleKey) {
         throw new Error("tombstone_conflict");
@@ -179,7 +184,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       /retention_case_not_cancellable/
     );
 
-    const purgeAt = started.retentionEndsAt;
+    const purgeAt = new Date(started.retentionEndsAt.getTime() + 2 * DAY);
     const firstBatch = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
     assert.equal(firstBatch.collection, "products");
     await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "mid-purge-hold", at: purgeAt });
@@ -234,6 +239,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.ok(await db.collection("audit_logs").countDocuments({ tenantId: tenantA, action: "tenant.retention.completed" }));
     assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * DAY);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
+    assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 1);
     assert.equal((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).state, "deleted");
 
     // A backup restore can resurrect stale tenant rows. The external tombstone must force a second purge.
@@ -246,6 +252,8 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(reconciliation.reconciled, 1);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "deleted");
     assert.equal(await db.collection("products").countDocuments({ tenantId: tenantA }), 0);
+    const repeatReconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 2), maxBatchesPerTenant: 200 });
+    assert.ok(repeatReconciliation.alreadyConsistent >= 1, "retention completion outbox events must not trigger endless purge reconciliation");
 
     // Backup manifest lifecycle uses real Atlas collections and transaction-capable DB,
     // while provider verification/deletion are explicit test adapters.
@@ -270,6 +278,13 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       }),
       deleteProviderBackup: async () => {
         backupDeleteCalls += 1;
+        if (!holdRaceChecked) {
+          holdRaceChecked = true;
+          await assert.rejects(
+            retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold-race", at: expiresAt }),
+            /backup_deletion_in_progress_legal_hold_rejected/
+          );
+        }
         if (failBackupDeleteOnce) {
           failBackupDeleteOnce = false;
           throw new Error("simulated_provider_delete_failure");
@@ -318,11 +333,14 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     );
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold", at: expiresAt });
+    await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "late-hold-released", at: expiresAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /simulated_provider_delete_failure/);
-    assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "expiry_eligible");
-    assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).state, "deleted");
-    assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).duplicate, true);
-    assert.equal(backupDeleteCalls, 2, "provider delete should be retried once, then idempotently stop");
+    assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "deletion_in_progress");
+    assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(expiresAt.getTime() + 5 * 60 * 1000 + 1) })).state, "deleted");
+    assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(expiresAt.getTime() + 6 * 60 * 1000) })).duplicate, true);
+    assert.equal(backupDeleteCalls, 2, "provider delete should be retried once after its lease expires, then idempotently stop");
 
     assert.ok(batches > 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
