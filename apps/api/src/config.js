@@ -80,6 +80,9 @@ export function loadConfig(env = process.env) {
   const otpPepper = emailConfigured
     ? requiredSecret(env.OTP_PEPPER, "OTP_PEPPER")
     : String(env.OTP_PEPPER ?? "");
+  if (emailConfigured && sessionSecret === otpPepper) {
+    throw new Error("SESSION_SECRET and OTP_PEPPER must be different secrets");
+  }
 
   if (appEnv === "production" && !mongodbUri) {
     throw new Error("MONGODB_URI is required in production; refusing to start without persistence");
