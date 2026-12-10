@@ -1234,6 +1234,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     if (db) {
       await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
       await db.collection("backup_manifests").deleteMany({ backupRef });
+      await db.collection("audit_logs").deleteMany({ "metadata.backupRef": backupRef });
       await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId] } });
       for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "audit_logs", "outbox_events"]) {
         await db.collection(name).deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
