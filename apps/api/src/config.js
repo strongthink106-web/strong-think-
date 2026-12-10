@@ -24,6 +24,15 @@ export function loadConfig(env = process.env) {
 
   const mongodbUri = String(env.MONGODB_URI ?? "").trim();
   const databaseName = String(env.MONGODB_DB_NAME ?? (appEnv === "production" ? "" : "strong_think_mastermind_dev")).trim();
+  const platformBaseDomain = String(env.PLATFORM_BASE_DOMAIN ?? "").trim().toLowerCase();
+  if (platformBaseDomain) {
+    let parsedDomain;
+    try { parsedDomain = new URL("https://" + platformBaseDomain); }
+    catch { throw new Error("PLATFORM_BASE_DOMAIN must be a valid hostname"); }
+    if (parsedDomain.hostname !== platformBaseDomain || parsedDomain.pathname !== "/" || parsedDomain.port || parsedDomain.username || parsedDomain.password) {
+      throw new Error("PLATFORM_BASE_DOMAIN must be a hostname only, without protocol, path or port");
+    }
+  }
   const sessionSecret = appEnv === "production"
     ? requiredSecret(env.SESSION_SECRET, "SESSION_SECRET")
     : String(env.SESSION_SECRET ?? "");
@@ -88,6 +97,7 @@ export function loadConfig(env = process.env) {
     port,
     mongodbUri,
     databaseName,
+    platformBaseDomain,
     sessionSecret,
     otpPepper,
     resendApiKey,
