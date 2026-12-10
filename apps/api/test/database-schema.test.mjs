@@ -1029,6 +1029,18 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     });
     assert.equal(terminal.state, "dead");
     assert.equal(await queue.claimNext({ workerId: "phase8-worker-d" }), null);
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId, action: "background_job.retry_scheduled"
+    }), 1);
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId, action: "background_job.dead"
+    }), 1);
+    assert.equal(await db.collection("outbox_events").countDocuments({
+      tenantId, eventType: "background_job.retry_scheduled"
+    }), 1);
+    assert.equal(await db.collection("outbox_events").countDocuments({
+      tenantId, eventType: "background_job.dead"
+    }), 1);
 
     const leaseJob = await queue.enqueue({
       jobType: "test.lease",
@@ -1066,6 +1078,7 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     const db = database.getDb();
     if (db) {
       await db.collection("audit_logs").deleteMany({ actorId });
+      await db.collection("audit_logs").deleteMany({ tenantId, action: /^background_job\\./ });
       await db.collection("outbox_events").deleteMany({ actorId });
       await db.collection("outbox_events").deleteMany({ dedupeKey: { $regex: "^phase8-" } });
       await db.collection("background_jobs").deleteMany({ tenantId });
