@@ -126,6 +126,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       await session.withTransaction(async () => {
         const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
         if (!record) throw new Error("retention_case_not_found");
+        if (held && record.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
         if (held) {
           const deletionInProgress = await backupManifests.findOne(
             { tenantIdsIncluded: tenant, state: "deletion_in_progress" },
@@ -187,6 +188,10 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (record.retentionEndsAt > at) throw new Error("tenant_retention_period_active");
         const current = await tenants.findOne({ _id: tenant, status: "suspended" }, { session });
         if (!current) throw new Error("suspended_tenant_required");
+        if (record.mediaDeletionPending) {
+          outcome = { state: "deleting", collection: "media_assets", completed: false, resumeMediaDeletion: record.mediaDeletionPending };
+          return;
+        }
 
         const index = record.collectionIndex ?? 0;
         if (index >= PURGE_COLLECTIONS.length) {
@@ -242,15 +247,23 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (typeof deleteMediaObjects !== "function") throw new Error("media_deletion_adapter_required");
           const assets = await collection.find({ tenantId: tenant, _id: { $in: batchIds.map((item) => item._id) } }, { session }).toArray();
           const objectKeys = [...new Set(assets.flatMap(mediaKeys))];
-          const deletion = await deleteMediaObjects({
-            tenantId: String(tenant),
+          if (objectKeys.length > 1_000) throw new Error("media_deletion_batch_object_limit_exceeded");
+          const pending = {
+            assetIds: assets.map((asset) => asset._id),
             assets: assets.map((asset) => ({ id: String(asset._id), objectKey: asset.objectKey, derivedObjectKeys: asset.derivedObjectKeys ?? [] })),
             objectKeys,
-            idempotencyKey: lifecycleKey + ":media:" + index + ":" + String(ids[0]._id)
-          });
-          if (!deletion || !Array.isArray(deletion.deletedObjectKeys) || objectKeys.some((key) => !deletion.deletedObjectKeys.includes(key))) {
-            throw new Error("media_deletion_incomplete");
-          }
+            idempotencyKey: lifecycleKey + ":media:" + index + ":" + String(ids[0]._id),
+            hasMore,
+            startedAt: at
+          };
+          const marked = await cases.updateOne(
+            { _id: record._id, state: "deleting", legalHold: false, collectionIndex: index, mediaDeletionPending: { $exists: false } },
+            { $set: { mediaDeletionPending: pending, updatedAt: at } },
+            { session }
+          );
+          if (marked.modifiedCount !== 1) throw new Error("media_deletion_state_changed");
+          outcome = { state: "deleting", collection: "media_assets", completed: false, resumeMediaDeletion: pending };
+          return;
         }
 
         if (collectionName === "payment_records") {
@@ -299,6 +312,63 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         outcome = { state: "deleting", collection: collectionName, deletedCount: deleted.deletedCount, completed: false };
       });
     } finally { await session.endSession(); }
+
+    if (outcome?.resumeMediaDeletion) {
+      const pending = outcome.resumeMediaDeletion;
+      if (!Array.isArray(pending.assetIds) || !Array.isArray(pending.objectKeys) || !Array.isArray(pending.assets) ||
+          typeof pending.idempotencyKey !== "string" || typeof pending.hasMore !== "boolean") {
+        throw new Error("media_deletion_pending_record_invalid");
+      }
+      const deletion = await deleteMediaObjects({
+        tenantId: String(tenant),
+        assets: pending.assets,
+        objectKeys: pending.objectKeys,
+        idempotencyKey: pending.idempotencyKey
+      });
+      if (!deletion || !Array.isArray(deletion.deletedObjectKeys) || pending.objectKeys.some((key) => !deletion.deletedObjectKeys.includes(key))) {
+        throw new Error("media_deletion_incomplete");
+      }
+      const mediaSession = db.client.startSession();
+      try {
+        await mediaSession.withTransaction(async () => {
+          const currentCase = await cases.findOne({
+            tenantId: tenant,
+            lifecycleKey,
+            state: "deleting",
+            legalHold: false,
+            "mediaDeletionPending.idempotencyKey": pending.idempotencyKey
+          }, { session: mediaSession });
+          if (!currentCase) throw new Error("media_deletion_state_changed");
+          const removed = await db.collection("media_assets").deleteMany(
+            { tenantId: tenant, _id: { $in: pending.assetIds } },
+            { session: mediaSession }
+          );
+          const stillPresent = await db.collection("media_assets").countDocuments(
+            { tenantId: tenant, _id: { $in: pending.assetIds } },
+            { session: mediaSession }
+          );
+          if (stillPresent !== 0) throw new Error("media_metadata_deletion_incomplete");
+          const update = { $unset: { mediaDeletionPending: "" }, $set: { updatedAt: at } };
+          if (!pending.hasMore) update.$inc = { collectionIndex: 1 };
+          const changed = await cases.updateOne(
+            { _id: currentCase._id, state: "deleting", legalHold: false, "mediaDeletionPending.idempotencyKey": pending.idempotencyKey },
+            update,
+            { session: mediaSession }
+          );
+          if (changed.modifiedCount !== 1) throw new Error("media_deletion_state_changed");
+          await audit.append({
+            actorType: "system",
+            tenantId: tenant,
+            action: "tenant.retention.batch_deleted",
+            metadata: { lifecycleKey, collectionIndex: PURGE_COLLECTIONS.indexOf("media_assets"), deletedCount: removed.deletedCount },
+            session: mediaSession
+          });
+          outcome = { state: "deleting", collection: "media_assets", deletedCount: removed.deletedCount, completed: false };
+        });
+      } finally {
+        await mediaSession.endSession();
+      }
+    }
 
     if (outcome?.finalizeDeletion) {
       if (!tombstoneStore || typeof tombstoneStore.write !== "function") throw new Error("deletion_tombstone_store_not_configured");
