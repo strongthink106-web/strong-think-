@@ -164,6 +164,22 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(loginVerified.user.id, verified.user.id);
     assert.ok(await auth.findActiveSession(loginVerified.sessionToken));
 
+    // Signup requests for an existing address must not consume its login OTP quota.
+    const purposeQuotaAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { deliveredOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date("2027-01-09T00:00:00.000Z"),
+      maxOtpRequestsPerEmailPerHour: 1,
+      maxOtpRequestsPerEmailPerDay: 1,
+      maxOtpRequestsPerHour: 100,
+      maxOtpRequestsPerDay: 100
+    });
+    await purposeQuotaAuth.requestRegistrationOtp("phase4.user@example.test");
+    await purposeQuotaAuth.requestLoginOtp("phase4.user@example.test");
+    assert.match(deliveredOtp, /^\\d{6}$/);
+
     // Unknown login addresses receive the same accepted response but no email is sent.
     const lastDeliveredOtp = deliveredOtp;
     const unknownLogin = await auth.requestLoginOtp("unknown.account@example.test");
@@ -192,6 +208,36 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     }
     await assert.rejects(
       limitedAuth.verifyRegistrationOtp({ email: "attempt.limit@example.test", otp: limitedOtp }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
+
+    // Concurrent invalid guesses must never exceed the atomic five-attempt ceiling.
+    const concurrentAttemptAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { deliveredOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date("2027-01-06T00:00:00.000Z"),
+      maxOtpAttempts: 5
+    });
+    await concurrentAttemptAuth.requestRegistrationOtp("concurrent.attempt@example.test");
+    const concurrentGoodOtp = deliveredOtp;
+    const concurrentWrongOtp = concurrentGoodOtp === "000000" ? "000001" : "000000";
+    const concurrentGuesses = await Promise.allSettled(
+      Array.from({ length: 30 }, () => concurrentAttemptAuth.verifyRegistrationOtp({
+        email: "concurrent.attempt@example.test",
+        otp: concurrentWrongOtp
+      }))
+    );
+    assert.equal(concurrentGuesses.filter((result) => result.status === "fulfilled").length, 0);
+    const lockedRecord = await db.collection("email_otps").findOne({
+      emailNormalized: "concurrent.attempt@example.test",
+      purpose: "registration"
+    });
+    assert.equal(lockedRecord.attempts, 5);
+    assert.ok(lockedRecord.consumedAt);
+    await assert.rejects(
+      concurrentAttemptAuth.verifyRegistrationOtp({ email: "concurrent.attempt@example.test", otp: concurrentGoodOtp }),
       (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
     );
 
