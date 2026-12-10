@@ -5,6 +5,7 @@ import { createDatabase } from "./database/client.js";
 import { ensureDatabaseSchema } from "./database/schema.js";
 import { createAuthService, AuthError } from "./auth/service.js";
 import { createResendMailer } from "./auth/resend-mailer.js";
+import { createSmtpMailer } from "./auth/smtp-mailer.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -47,13 +48,15 @@ server.listen(config.port, config.host, () => {
         if (config.emailConfigured) {
           authService = createAuthService({
             db,
-            mailer: createResendMailer({ apiKey: config.resendApiKey, from: config.emailFrom }),
+            mailer: config.emailProvider === "smtp"
+              ? createSmtpMailer({ host: config.smtpHost, port: config.smtpPort, secure: config.smtpSecure, user: config.smtpUser, appPassword: config.smtpAppPassword, from: config.emailFrom })
+              : createResendMailer({ apiKey: config.resendApiKey, from: config.emailFrom }),
             otpPepper: config.otpPepper,
             sessionSecret: config.sessionSecret
           });
-          logger.info("Email OTP authentication is configured", { provider: "resend" });
+          logger.info("Email OTP authentication is configured", { provider: config.emailProvider });
         } else {
-          logger.warn("Email OTP authentication is disabled; configure RESEND_API_KEY and EMAIL_FROM");
+          logger.warn("Email OTP authentication is disabled; configure either Resend or secure SMTP email settings");
         }
         logger.info("MongoDB schema is ready", result);
       })
