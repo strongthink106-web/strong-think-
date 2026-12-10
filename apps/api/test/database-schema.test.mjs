@@ -606,8 +606,8 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
     const tenantA = new ObjectId(), tenantB = new ObjectId(), userA = new ObjectId(), userB = new ObjectId();
     const now = new Date();
     await db.collection("tenants").insertMany([
-      { _id: tenantA, slug: "isolation-a", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 },
-      { _id: tenantB, slug: "isolation-b", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 }
+      { _id: tenantA, slug: "isolation-a-" + tenantA.toHexString(), status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 },
+      { _id: tenantB, slug: "isolation-b-" + tenantB.toHexString(), status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 }
     ]);
     await db.collection("memberships").insertMany([
       { tenantId: tenantA, userId: userA, role: "owner", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 },
