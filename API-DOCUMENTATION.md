@@ -84,7 +84,7 @@ Tenant authority is derived from the authenticated server-side session user plus
 
 The access service issues a server-minted context for one explicit permission. Tenant-owned collections are accessed through `collectionForAccess(context, collectionName)`; the adapter scopes reads, counts, aggregations, inserts, updates and deletes to the authorized tenant, prepends a tenant match to aggregation pipelines, blocks cross-collection join/union and write-out stages, and maps each resource collection to its allowed permissions. Do not call raw tenant-owned collections from request handlers.
 
-Read permissions and data-export permission cannot mutate. Suspended tenants retain only tenant-status read and customer data export during retention. Denied membership, role/permission and suspended-tenant access attempts create a `tenant.access.denied` audit record. Audit-write failure never changes the authorization denial; centralized durable audit and alerting are Phase 8. Platform Owner Super Admin permissions are separate and are not granted by tenant membership. Future resource APIs must use the scoped adapter; product, order, customer and media routes are not yet implemented.
+Read permissions and data-export permission cannot mutate. Suspended tenants retain only tenant-status read and customer data export during retention. Denied membership, role/permission and suspended-tenant access attempts create a `tenant.access.denied` audit record. Audit-write failure never changes the authorization denial; centralized durable audit is provided by Phase 8. Live alert delivery is not enabled in this phase. Platform Owner Super Admin permissions are separate and are not granted by tenant membership. Future resource APIs must use the scoped adapter; product, order, customer and media routes are not yet implemented.
 
 
 ## Owner Super Admin security foundation (Phase 7)
@@ -130,3 +130,14 @@ Revokes the current owner session and clears the owner cookie. Requires exact Or
 Generate and store these only in the hosting secret manager. Never paste the values into chat, source control, or logs. Do not configure the owner allowlist until the correct owner account has been verified.
 
 These endpoints are a security foundation, not the Owner Panel business API. Tenant management, payment approval, subscription operations, emergency controls and the Owner UI remain later work.
+
+
+## Audit, outbox and background job foundation (Phase 8)
+
+There are no public HTTP endpoints for arbitrary job creation or audit retrieval in this phase. Server-side services create audit records, transactional outbox events and scheduled background jobs.
+
+- Audit metadata and outbox/job payloads are bounded machine-safe scalar fields. Do not put customer PII, free-form text, URLs, credentials, OTPs, tokens or full customer records in these records.
+- Outbox delivery is at-least-once. Registered handlers must be idempotent and use provider idempotency/reconciliation for external side effects.
+- Background job handlers are registered in server code; job payloads cannot specify executable code or select an unregistered handler.
+- Retry and terminal dead-letter transitions are audited. Successful background-job completion is also audited and emits an outbox event.
+- Worker processes are not enabled in production by Phase 8. No live email, WhatsApp, SMS or alert delivery is claimed.
