@@ -6,6 +6,11 @@ const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
 const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_BACKUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
+function validDate(value, name) {
+  if (!(value instanceof Date) || !Number.isFinite(value.getTime())) throw new TypeError(name + " must be a valid Date");
+  return value;
+}
+
 function normalizeTenantIds(values) {
   if (!Array.isArray(values) || values.length > 50_000) {
     throw new TypeError("tenantIdsIncluded must be a bounded array");
@@ -82,6 +87,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   }
 
   async function confirmProviderBackup({ backupRef, checksum, at = now() }) {
+    validDate(at, "at");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof checksum !== "string" || !/^[a-f0-9]{64}$/i.test(checksum)) throw new TypeError("checksum must be a SHA-256 hex digest");
     if (typeof verifyBackup !== "function") throw new Error("backup_verifier_not_configured");
@@ -105,6 +111,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   }
 
   async function recordRestoreVerification({ backupRef, restoreCheckId, isolatedDatabaseName, at = now() }) {
+    validDate(at, "at");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof restoreCheckId !== "string" || !SAFE_REF.test(restoreCheckId)) throw new TypeError("Invalid restoreCheckId");
     if (typeof isolatedDatabaseName !== "string" || !SAFE_DB.test(isolatedDatabaseName)) throw new TypeError("Invalid isolatedDatabaseName");
