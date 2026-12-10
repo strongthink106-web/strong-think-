@@ -1,6 +1,6 @@
 # Phase 9 — Backup, Data Retention & Deletion
 
-Status: IN PROGRESS — code hardening and isolated Atlas verification underway. This document is the Phase 9 execution record, not a production-readiness declaration.
+Status: IN PROGRESS — Phase 9 Atlas acceptance coverage added; CI execution and external backup-provider gates remain unverified. This document is the Phase 9 execution record, not a production-readiness declaration.
 
 ## Scope lock
 
@@ -26,6 +26,17 @@ Phase 10 media upload, compression, quota enforcement and general media manageme
 - The former 44-day statement is inconsistent with 7 + 30 = 37 days after subscription expiry and is not implemented as a separate timer.
 
 All persisted lifecycle timestamps are UTC instants. A delayed deletion job does not shorten the post-deletion backup expiry window: the deadline is based on actual deletion completion, not the originally scheduled retention deadline.
+
+
+## Additional hardening and acceptance coverage — 2026-12-10
+
+- Fixed the missing `ObjectId` import in `apps/api/src/backup/service.js`; backup manifest registration previously referenced an undefined identifier at runtime.
+- Added `apps/api/test/phase9-atlas-acceptance.test.mjs`. It creates a fresh, random, disposable Atlas database and runs real MongoDB transactions against the retention and backup-manifest services. It covers grace and retention boundaries, duplicate lifecycle creation, legal-hold blocking/release, renewal cancellation, bounded batch purge, object deletion acknowledgement, tenant-A purge versus tenant-B preservation, minimal legal/accounting payment sanitization, restore-tombstone reconciliation, backup registration/checksum/restore evidence/expiry/provider deletion and idempotent repeated deletion.
+- Added the new test to the syntax-check gate. The existing CI workflow requires `MONGODB_TEST_URI`, so the Atlas acceptance test cannot silently skip in CI.
+- The new test has been committed to `production-foundation-audit`; no successful CI result for this new test is claimed until the matching workflow run completes and its logs are inspected.
+- The current Atlas cluster is FREE and the existing shared test database was not used or modified by this work. The acceptance test uses a newly generated database name and drops only that exact database in its `finally` cleanup.
+- The real R2 provider, bucket credentials, multi-instance write-quiescence, production backup scheduling and tenant-partitioned backup archives remain unconfigured. A mocked provider test is not evidence of a real R2 round-trip or production-consistent backup.
+- Phase 10 remains untouched.
 
 ## Implemented code
 
