@@ -1,0 +1,133 @@
+import { randomBytes } from "node:crypto";
+import { ObjectId } from "mongodb";
+import { sanitizeAuditMetadata } from "../audit/service.js";
+
+const JOB_TYPE = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
+const DEFAULT_MAX_ATTEMPTS = 8;
+const MAX_BACKOFF_MS = 60 * 60 * 1000;
+
+export class JobLeaseError extends Error {
+  constructor(code = "job_lease_lost") {
+    super(code);
+    this.name = "JobLeaseError";
+    this.code = code;
+  }
+}
+
+function asObjectId(value) {
+  if (value === undefined || value === null) return undefined;
+  if (value instanceof ObjectId) return value;
+  if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) throw new TypeError("Invalid tenantId");
+  return new ObjectId(value);
+}
+
+function safeErrorCode(error) {
+  const code = typeof error?.code === "string" ? error.code : "job_handler_failed";
+  return /^[a-z0-9_.-]{1,80}$/i.test(code) ? code : "job_handler_failed";
+}
+
+export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 }) {
+  if (!db || typeof db.collection !== "function") throw new TypeError("Job queue requires MongoDB");
+  if (!Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 300_000) throw new TypeError("leaseMs must be 5s–5m");
+  const jobs = db.collection("background_jobs");
+
+  async function enqueue({ jobType, payload = {}, tenantId, idempotencyKey, runAt = now(), maxAttempts = DEFAULT_MAX_ATTEMPTS }) {
+    if (typeof jobType !== "string" || !JOB_TYPE.test(jobType) || jobType.length > 100) throw new TypeError("Invalid jobType");
+    if (typeof idempotencyKey !== "string" || idempotencyKey.length < 8 || idempotencyKey.length > 160) {
+      throw new TypeError("A bounded idempotencyKey is required");
+    }
+    if (!(runAt instanceof Date) || !Number.isFinite(runAt.getTime())) throw new TypeError("runAt must be a valid Date");
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) throw new TypeError("maxAttempts must be 1–20");
+    const createdAt = now();
+    const tenant = asObjectId(tenantId);
+    const document = {
+      jobType,
+      payload: sanitizeAuditMetadata(payload),
+      idempotencyKey,
+      state: "queued",
+      attempts: 0,
+      maxAttempts,
+      runAt,
+      createdAt,
+      updatedAt: createdAt,
+      schemaVersion: 1
+    };
+    if (tenant) document.tenantId = tenant;
+    try {
+      const result = await jobs.insertOne(document);
+      return { id: String(result.insertedId), duplicate: false };
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      const existing = await jobs.findOne({ jobType, idempotencyKey });
+      if (!existing) throw error;
+      return { id: String(existing._id), duplicate: true };
+    }
+  }
+
+  async function claimNext({ workerId, at = now() }) {
+    if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) throw new TypeError("Invalid workerId");
+    await jobs.updateMany(
+      { state: "running", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
+      { $set: { state: "dead", failedAt: at, lastErrorCode: "job_lease_exhausted", updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+    );
+    const leaseToken = randomBytes(24).toString("base64url");
+    const job = await jobs.findOneAndUpdate(
+      {
+        runAt: { $lte: at },
+        $expr: { $lt: ["$attempts", "$maxAttempts"] },
+        $or: [
+          { state: "queued" },
+          { state: "running", leaseUntil: { $lte: at } }
+        ]
+      },
+      {
+        $set: {
+          state: "running",
+          leaseOwner: workerId,
+          leaseToken,
+          leaseUntil: new Date(at.getTime() + leaseMs),
+          updatedAt: at
+        },
+        $inc: { attempts: 1 }
+      },
+      { sort: { runAt: 1, createdAt: 1 }, returnDocument: "after" }
+    );
+    return job ?? null;
+  }
+
+  async function heartbeat({ jobId, leaseToken, at = now() }) {
+    const id = asObjectId(jobId);
+    const result = await jobs.updateOne(
+      { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
+      { $set: { leaseUntil: new Date(at.getTime() + leaseMs), updatedAt: at } }
+    );
+    if (result.modifiedCount !== 1) throw new JobLeaseError();
+    return true;
+  }
+
+  async function complete({ jobId, leaseToken, at = now() }) {
+    const id = asObjectId(jobId);
+    const result = await jobs.updateOne(
+      { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
+      { $set: { state: "succeeded", completedAt: at, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+    );
+    if (result.modifiedCount !== 1) throw new JobLeaseError();
+    return true;
+  }
+
+  async function fail({ jobId, leaseToken, error, retryable = true, at = now() }) {
+    const id = asObjectId(jobId);
+    const job = await jobs.findOne({ _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } });
+    if (!job) throw new JobLeaseError();
+    const terminal = retryable !== true || job.attempts >= job.maxAttempts;
+    const delay = Math.min(1_000 * (2 ** Math.max(0, job.attempts - 1)), MAX_BACKOFF_MS);
+    const update = terminal
+      ? { $set: { state: "dead", failedAt: at, lastErrorCode: safeErrorCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+      : { $set: { state: "queued", runAt: new Date(at.getTime() + delay), lastErrorCode: safeErrorCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
+    const result = await jobs.updateOne({ _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } }, update);
+    if (result.modifiedCount !== 1) throw new JobLeaseError();
+    return { state: terminal ? "dead" : "queued", retryAt: terminal ? null : new Date(at.getTime() + delay) };
+  }
+
+  return Object.freeze({ enqueue, claimNext, heartbeat, complete, fail });
+}
