@@ -158,20 +158,21 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 
 | Requirement | Status | Evidence / blocker |
 |---|---|---|
-| Retention timer and state transitions | Implemented; Atlas integration re-run pending | retention/service.js; exact subscription-expiry + 7-day grace gate |
-| Legal hold and renewal safety | Implemented; Atlas integration re-run pending | Tenant-scoped transactional case operations |
-| Resumable bounded tenant purge | Implemented; expanded negative tests pending | Persisted collection cursor and batch limit |
-| Business record deletion | Implemented in code; expanded Atlas evidence pending | Includes orders/subscriptions and tenant-scoped operational records |
-| Minimal accounting retention | Implemented in code; expanded Atlas evidence pending | Explicit legal-retention flag and allowlisted replacement |
-| Media binary deletion contract | Implemented as adapter; production integration not verified | R2 delete adapter exists; requires bucket credentials and real object test |
-| Backup manifest and 30-day expiry | Implemented in code; Atlas integration re-run pending | Tenant coverage and maximum expiry validation |
-| Restore verifier | Implemented as an injected evidence contract | Isolated Atlas mongodump/mongorestore CI drill must pass; production R2 archive restore remains pending |
-| Provider backup deletion | Implemented as an injected provider contract | Provider credentials and real storage are not configured |
+| Retention timer and state transitions | Code implemented; latest Atlas CI result pending | Exact subscription-expiry + 7-day grace gate; actual deletion deadline and retry-stable backup expiry |
+| Legal hold and renewal safety | Code hardening implemented; latest Atlas CI result pending | Transactional hold fence against backup deletion; in-flight media/finalization boundaries explicitly fail closed |
+| Resumable bounded tenant purge | Code hardening implemented; latest Atlas CI result pending | Sequential transaction operations, persisted cursor, idempotent completion and two-phase media deletion intent |
+| Business record deletion | Code implemented; latest Atlas CI result pending | Tenant-scoped collection allowlist; outbox/background retention evidence excluded from remaining-data checks |
+| Minimal accounting retention | Code implemented; latest Atlas CI result pending | Explicit legal-retention flag, unsanitized-record detection and minimal allowlisted replacement |
+| Media binary deletion contract | Code hardening implemented; real R2 verification pending | Durable deletion intent and retry-safe external deletion; production bucket credentials and object test unavailable |
+| Backup manifest and 30-day expiry | Code hardening implemented; latest Atlas CI result pending | Non-empty tenant scope, collection counts/indexes/content digests, deletion lease and legal-hold fence |
+| Restore verifier | Code hardening implemented; CI restore drill pending | Exact collection counts, index names and per-collection SHA-256 content digests; production R2 restore remains pending |
+| Provider backup deletion | Code hardening implemented; real provider verification pending | Transactional deletion claim, lease-based retry and provider-confirmed completion |
+| Tombstone expiry cleanup | Code implemented; Atlas test pending | Removes only after post-deletion deadline, tenant/case deletion and all covered backups confirmed deleted |
 | Atlas-managed backup policy | Blocked | Current cluster is FREE; no backup policy is enabled/available |
-| Production backup/restore drill | Not Verified | Requires approved R2 bucket/credentials, write-quiescence gate, tenant-partitioned archives and real provider round-trip |
-| Legal-hold backup isolation | Blocked | Current full-database archive lets one tenant's legal hold retain unrelated tenant data; per-tenant archive partitioning is required |
+| Production backup/restore drill | NOT VERIFIED | Requires approved R2 bucket/credentials, all-instance write-quiescence, tenant-partitioned archives and real provider round-trip |
+| Legal-hold backup isolation | Blocked | Current full-database archive lets one tenant's legal hold retain unrelated tenants' data; per-tenant archive partitioning is required |
 | RPO/RTO | Blocked on owner decision | No approved targets |
-| Backup restore reconciliation | Implemented in code; external provider verification pending | R2 tombstones and restore-reconciliation path are implemented; real R2 test remains pending |
+| Backup restore reconciliation | Code hardening implemented; external provider verification pending | Tombstones reconcile restored tenant rows; real R2 marker/restore verification remains pending |
 | Phase 9 Acceptance Gate | NOT PASSED | Do not begin Phase 10 |
 
 ## Safety rules
