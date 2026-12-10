@@ -1,96 +1,124 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
-import {
-  createTenantAccessService,
-  TenantAccessError,
-  tenantScopedFilter
-} from "../src/authorization/tenant-access.js";
+import { createTenantAccessService, TenantAccessError, tenantScopedFilter } from "../src/authorization/tenant-access.js";
 
-function fakeDb({ membership, tenant }) {
-  return {
-    collection(name) {
-      if (name === "memberships") {
-        return {
-          async findOne(query) {
-            return membership && String(membership.tenantId) === String(query.tenantId)
-              && String(membership.userId) === String(query.userId)
-              && membership.status === query.status ? membership : null;
-          }
-        };
-      }
-      if (name === "tenants") {
-        return {
-          async findOne(query) {
-            return tenant && String(tenant._id) === String(query._id)
-              && tenant.status !== "deleted" ? tenant : null;
-          }
-        };
-      }
-      throw new Error("unexpected collection");
-    }
-  };
+function fakeDb({ membership, tenant, collection = {} }) {
+  return { collection(name) {
+    if (name === "memberships") return { async findOne(query) {
+      return membership && String(membership.tenantId) === String(query.tenantId) &&
+        String(membership.userId) === String(query.userId) && membership.status === query.status ? membership : null;
+    }};
+    if (name === "tenants") return { async findOne(query) {
+      return tenant && String(tenant._id) === String(query._id) && tenant.status !== "deleted" ? tenant : null;
+    }};
+    return collection;
+  }};
 }
-
 test("active tenant owner receives only explicitly granted permissions", async () => {
-  const userId = new ObjectId();
-  const tenantId = new ObjectId();
-  const access = createTenantAccessService({
-    db: fakeDb({
-      membership: { userId, tenantId, role: "owner", status: "active" },
-      tenant: { _id: tenantId, status: "active" }
-    })
-  });
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" }, tenant: { _id: tenantId, status: "active" }
+  })});
   const result = await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "catalog:write" });
   assert.equal(result.role, "owner");
   assert.equal(String(result.tenantId), String(tenantId));
-  await assert.rejects(
-    access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "platform:admin" }),
-    (error) => error instanceof TenantAccessError && error.statusCode === 403
-  );
+  await assert.rejects(access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "platform:admin" }),
+    (e) => e instanceof TenantAccessError && e.statusCode === 403);
 });
-
 test("tenant access denies foreign users, revoked memberships and unknown roles", async () => {
-  const userId = new ObjectId();
-  const tenantId = new ObjectId();
-  const access = createTenantAccessService({
-    db: fakeDb({
-      membership: { userId, tenantId, role: "unrecognized", status: "active" },
-      tenant: { _id: tenantId, status: "active" }
-    })
-  });
-  await assert.rejects(
-    access.authorizeTenantAccess({ userId: String(new ObjectId()), tenantId: String(tenantId), permission: "tenant:read" }),
-    (error) => error instanceof TenantAccessError && error.statusCode === 404
-  );
-  await assert.rejects(
-    access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "tenant:read" }),
-    (error) => error instanceof TenantAccessError && error.statusCode === 403
-  );
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "unrecognized", status: "active" }, tenant: { _id: tenantId, status: "active" }
+  })});
+  await assert.rejects(access.authorizeTenantAccess({ userId: String(new ObjectId()), tenantId: String(tenantId), permission: "tenant:read" }),
+    (e) => e instanceof TenantAccessError && e.statusCode === 404);
+  await assert.rejects(access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "tenant:read" }),
+    (e) => e instanceof TenantAccessError && e.statusCode === 403);
 });
-
-test("suspended tenants are readable for account status but cannot be modified", async () => {
-  const userId = new ObjectId();
-  const tenantId = new ObjectId();
-  const access = createTenantAccessService({
-    db: fakeDb({
-      membership: { userId, tenantId, role: "owner", status: "active" },
-      tenant: { _id: tenantId, status: "suspended" }
-    })
-  });
-  const result = await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "tenant:read" });
-  assert.equal(result.tenantStatus, "suspended");
-  await assert.rejects(
-    access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "store:update" }),
-    (error) => error instanceof TenantAccessError && error.code === "tenant_suspended" && error.statusCode === 423
-  );
+test("suspended tenants allow only status read and data export", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" }, tenant: { _id: tenantId, status: "suspended" }
+  })});
+  assert.equal((await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "tenant:read" })).tenantStatus, "suspended");
+  assert.equal((await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "data:export" })).tenantStatus, "suspended");
+  for (const permission of ["catalog:read", "catalog:write", "orders:read", "orders:manage", "store:update"]) {
+    await assert.rejects(access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission }),
+      (e) => e instanceof TenantAccessError && e.code === "tenant_suspended" && e.statusCode === 423);
+  }
 });
-
-test("tenant-scoped filters always bind a server-resolved ObjectId and reject override attempts", () => {
+test("tenant-scoped filters reject tenant scope at every nested depth", () => {
   const tenantId = new ObjectId();
-  const filter = tenantScopedFilter(String(tenantId), { status: "active" });
+  const filter = tenantScopedFilter(String(tenantId), { status: "active", $or: [{ sku: "a" }, { sku: "b" }] });
   assert.equal(String(filter.tenantId), String(tenantId));
-  assert.equal(filter.status, "active");
-  assert.throws(() => tenantScopedFilter(String(tenantId), { tenantId: new ObjectId() }), /cannot be overridden/);
+  assert.throws(() => tenantScopedFilter(String(tenantId), { tenantId: new ObjectId() }), /server-controlled/);
+  assert.throws(() => tenantScopedFilter(String(tenantId), { $or: [{ tenantId: new ObjectId() }] }), /server-controlled/);
   assert.throws(() => tenantScopedFilter("invalid", {}), TenantAccessError);
+  assert.throws(() => tenantScopedFilter(String(tenantId), []), /criteria must be an object/);
+});
+test("scoped collection enforces tenant filters for reads, inserts, updates and deletes", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId(), calls = [];
+  const collection = {
+    find: (f) => { calls.push(["find", f]); return "cursor"; },
+    findOne: async (f) => { calls.push(["findOne", f]); return null; },
+    countDocuments: async (f) => { calls.push(["count", f]); return 0; },
+    distinct: async (field, f) => { calls.push(["distinct", field, f]); return []; },
+    insertOne: async (doc) => { calls.push(["insertOne", doc]); return {}; },
+    insertMany: async (docs) => { calls.push(["insertMany", docs]); return {}; },
+    updateOne: async (f, u) => { calls.push(["updateOne", f, u]); return {}; },
+    updateMany: async (f, u) => { calls.push(["updateMany", f, u]); return {}; },
+    deleteOne: async (f) => { calls.push(["deleteOne", f]); return {}; },
+    deleteMany: async (f) => { calls.push(["deleteMany", f]); return {}; }
+  };
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" }, tenant: { _id: tenantId, status: "active" }, collection
+  })});
+  const context = await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "catalog:write" });
+  const scoped = access.collectionForAccess(context, "products");
+  await scoped.find({ status: "active" });
+  await scoped.findOne({ productKey: "a" });
+  await scoped.countDocuments({});
+  await scoped.distinct("categoryId", {});
+  await scoped.insertOne({ productKey: "b", title: "Scoped" });
+  await scoped.insertMany([{ productKey: "c" }, { productKey: "d" }]);
+  await scoped.updateOne({ productKey: "a" }, { $set: { title: "Updated" } });
+  await scoped.updateMany({}, { $set: { active: true } });
+  await scoped.deleteOne({ productKey: "c" });
+  await scoped.deleteMany({ active: false });
+  for (const call of calls) {
+    const filter = ["insertOne", "insertMany"].includes(call[0]) ? call[1] : call[1];
+    if (call[0] === "insertOne") assert.equal(String(filter.tenantId), String(tenantId));
+    else if (call[0] === "insertMany") for (const doc of filter) assert.equal(String(doc.tenantId), String(tenantId));
+    else if (call[0] === "distinct") assert.equal(String(call[2].tenantId), String(tenantId));
+    else assert.equal(String(filter.tenantId), String(tenantId));
+  }
+});
+test("scoped collection rejects forged contexts, protected collections and tenant-changing writes", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" }, tenant: { _id: tenantId, status: "active" }
+  })});
+  assert.throws(() => access.collectionForAccess({ tenantId, userId, role: "owner" }, "products"),
+    (e) => e instanceof TenantAccessError && e.code === "tenant_access_context_required");
+  const context = await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "catalog:write" });
+  assert.throws(() => access.collectionForAccess(context, "memberships"), TenantAccessError);
+  const scoped = access.collectionForAccess(context, "products");
+  await assert.rejects(scoped.insertOne({ tenantId, title: "forged" }), /server-controlled/);
+  await assert.rejects(scoped.updateOne({}, { $set: { tenantId: new ObjectId() } }), /server-controlled/);
+  await assert.rejects(scoped.updateOne({}, { title: "replacement" }), /operator update/);
+  await assert.rejects(scoped.updateOne({}, { $rename: { title: "tenantId" } }), /renamed/);
+  await assert.rejects(scoped.findOne({ $or: [{ tenantId: new ObjectId() }] }), /server-controlled/);
+  assert.throws(() => access.collectionForAccess(context, "products", "orders:manage"),
+    (e) => e instanceof TenantAccessError && e.code === "tenant_permission_mismatch");
+});
+test("tenant roles cannot acquire platform-owner permissions", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" }, tenant: { _id: tenantId, status: "active" }
+  })});
+  for (const permission of ["platform:admin", "owner:manage", "billing:approve", "tenant:impersonate"]) {
+    await assert.rejects(access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission }),
+      (e) => e instanceof TenantAccessError && e.statusCode === 403);
+  }
 });
