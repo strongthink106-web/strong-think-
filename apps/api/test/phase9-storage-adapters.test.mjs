@@ -103,6 +103,8 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
   })).released, true);
   assert.equal((await tombstones.listLegalHolds()).length, 0);
   assert.equal((await tombstones.listLegalHoldMarkers())[0].state, "released");
+  assert.equal((await tombstones.deleteLegalHoldMarker({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).deleted, true);
+  assert.equal((await tombstones.listLegalHoldMarkers()).length, 0);
 });
 
 test("R2 media deletion adapter is bounded and treats already-absent objects as deleted", async () => {
