@@ -597,6 +597,11 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       try {
         await holdSession.withTransaction(async () => {
           const currentTenant = await tenants.findOne({ _id: tenant }, { session: holdSession });
+          const record = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey }, { session: holdSession });
+          if (record?.legalHoldMarkerReleasedAt instanceof Date && record.legalHoldMarkerReleasedAt >= marker.placedAt) {
+            staleMarker = true;
+            return;
+          }
           if (!currentTenant) {
             await tenants.insertOne({
               _id: tenant,
@@ -615,11 +620,6 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               { $set: { status: "suspended", suspendedAt: marker.suspendedAt, retentionEndsAt: marker.retentionEndsAt, backupRetentionEndsAt: marker.backupRetentionEndsAt, updatedAt: at } },
               { session: holdSession }
             );
-          }
-          const record = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey }, { session: holdSession });
-          if (record?.legalHoldMarkerReleasedAt instanceof Date && record.legalHoldMarkerReleasedAt >= marker.placedAt) {
-            staleMarker = true;
-            return;
           }
           let needsRestore = false;
           if (!record) {
