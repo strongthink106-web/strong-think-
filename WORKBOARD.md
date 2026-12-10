@@ -158,7 +158,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Explicit tenant permissions remain separate from platform-owner permissions. Unknown roles and permissions fail closed.
 - Suspended tenants retain tenant-status read and customer data export during the approved retention window; commerce/configuration operations are denied.
 - Added a scoped collection adapter for tenant-owned reads, counts, inserts, updates and deletes. It binds the server-authorized tenant ObjectId to every filter and insert.
-- The adapter rejects nested client tenantId predicates, tenantId inserts/updates/renames, replacement writes, forged contexts and access to platform/security collections.
+- The adapter rejects nested client tenantId predicates, tenantId inserts/updates/renames, replacement writes, forged contexts and access to platform/security collections. Aggregations receive a server-injected leading tenant match; cross-collection escape and write stages are blocked.
 - RBAC permissions are bound to resource-specific collection allowlists; read-only permissions cannot mutate, and order permission cannot be used to access product collections.
 - Added unit tests for CRUD scoping, read-only enforcement, collection-level RBAC and platform-owner boundary. Added real Atlas cross-tenant CRUD test with same-SKU records in separate tenants.
 - Product/order/customer/media HTTP resource endpoints do not exist yet. Every future resource API must authorize the relevant permission and use this adapter or an equivalently reviewed scoped repository.
