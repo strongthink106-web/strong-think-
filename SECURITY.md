@@ -93,3 +93,13 @@ Status: Production rebaseline in progress. MongoDB Atlas integration, email-OTP/
 - Upload scanning/validation, object storage, backup/restore drills, audit trail and browser E2E.
 
 Latest automated branch verification: Run #394 (https://github.com/strongthink106-web/strong-think-/actions/runs/48514211956) passed 76 tests, including real MongoDB Atlas tenant transaction, concurrency and rollback tests; npm audit reported zero vulnerabilities. This validates only the code and checks in that branch. It is not a production security certification or proof that the missing controls exist.
+
+## Phase 6 tenant isolation hardening
+
+- Tenant authorization contexts are minted by the access service and cannot be forged by constructing an object containing a tenantId.
+- Tenant-owned collection access is restricted to an explicit collection allowlist and resource-specific permission mapping.
+- The scoped adapter binds the authorized tenantId to every read/count/write/delete filter and stamps inserts with that server-owned tenantId.
+- Nested tenantId query predicates, tenantId insert/update/rename, and replacement updates are rejected.
+- Read-only permissions cannot perform mutations. Suspended tenant access is limited to tenant status and data export during the approved retention window.
+- Tenant membership does not grant platform-owner permissions. Owner Super Admin authorization is a separate Phase 7 boundary.
+- Product/order/customer/media HTTP resource endpoints are not implemented yet; each future endpoint must use the scoped adapter or an equivalently reviewed repository.
