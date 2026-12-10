@@ -78,13 +78,16 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
   async function sweepRetention() {
     const at = now();
     const scheduled = await scheduleDueRetentionCases(at);
+    const tombstoneCleanup = typeof retention.cleanupExpiredTombstones === "function"
+      ? await retention.cleanupExpiredTombstones({ at })
+      : { examined: 0, removed: 0, skipped: true };
     const nextRun = new Date(at.getTime() + DAY_MS);
     await queue.enqueue({
       jobType: "tenant.retention.sweep",
       idempotencyKey: "retention-sweep:" + nextRun.toISOString().slice(0, 10),
       runAt: nextRun
     });
-    return scheduled;
+    return { ...scheduled, tombstoneCleanup };
   }
 
   return Object.freeze({
@@ -113,6 +116,7 @@ export function createRetentionRuntime({ db, r2Config, log, workerId, now = () =
     const restoreReconciliation = await retention.reconcileRestoredTenants({ at: now() });
     const unsafePending = restoreReconciliation.pending.filter((item) => item.reason !== "legal_hold");
     if (unsafePending.length) throw new Error("restore_reconciliation_incomplete");
+    const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: now() });
     if (enablePurge) {
       await queue.enqueue({
         jobType: "tenant.retention.sweep",
@@ -123,7 +127,7 @@ export function createRetentionRuntime({ db, r2Config, log, workerId, now = () =
       workerStarted = true;
     }
     started = true;
-    return { started: true, purgeEnabled: workerStarted, restoreReconciliation };
+    return { started: true, purgeEnabled: workerStarted, restoreReconciliation, tombstoneCleanup };
   }
 
   async function stop() {
