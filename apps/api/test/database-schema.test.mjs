@@ -200,6 +200,27 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_rate_limited" && error.statusCode === 429
     );
 
+    let emailDailyClock = new Date("2026-01-01T00:00:00.000Z");
+    const emailDailyLimitedAuth = createAuthService({
+      db,
+      mailer: rateMailer,
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(emailDailyClock),
+      maxOtpRequestsPerEmailPerHour: 10,
+      maxOtpRequestsPerEmailPerDay: 2,
+      maxOtpRequestsPerHour: 10,
+      maxOtpRequestsPerDay: 10
+    });
+    await emailDailyLimitedAuth.requestRegistrationOtp("email.daily@example.test");
+    emailDailyClock = new Date(emailDailyClock.getTime() + 61_000);
+    await emailDailyLimitedAuth.requestRegistrationOtp("email.daily@example.test");
+    emailDailyClock = new Date(emailDailyClock.getTime() + 61_000);
+    await assert.rejects(
+      emailDailyLimitedAuth.requestRegistrationOtp("email.daily@example.test"),
+      (error) => error instanceof AuthError && error.code === "otp_daily_rate_limited" && error.statusCode === 429
+    );
+
     let globalClock = new Date("2026-01-02T00:00:00.000Z");
     const globalLimitedAuth = createAuthService({
       db,
