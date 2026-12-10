@@ -140,7 +140,8 @@ export function createTenantAccessService({ db }) {
       tenants.findOne({ _id: targetTenantId, status: { $ne: "deleted" } })
     ]);
     if (!membership || !tenant) throw new TenantAccessError("tenant_not_found", 404);
-    const allowed = typeof membership.role === "string" && Object.hasOwn(ROLE_PERMISSIONS, membership.role)\n      ? ROLE_PERMISSIONS[membership.role] : null;
+    const allowed = typeof membership.role === "string" && Object.hasOwn(ROLE_PERMISSIONS, membership.role)
+      ? ROLE_PERMISSIONS[membership.role] : null;
     if (!allowed || !allowed.has(permission)) throw new TenantAccessError();
     if (tenant.status !== "active" && !SUSPENDED_READ_PERMISSIONS.has(permission)) {
       throw new TenantAccessError("tenant_suspended", 423);
@@ -151,7 +152,8 @@ export function createTenantAccessService({ db }) {
   }
   function collectionForAccess(context, collectionName, requiredPermission) {
     if (!context || !contexts.has(context)) throw new TenantAccessError("tenant_access_context_required", 403);
-    const allowedPermissions = typeof collectionName === "string" && Object.hasOwn(COLLECTION_PERMISSIONS, collectionName)\n      ? COLLECTION_PERMISSIONS[collectionName] : null;
+    const allowedPermissions = typeof collectionName === "string" && Object.hasOwn(COLLECTION_PERMISSIONS, collectionName)
+      ? COLLECTION_PERMISSIONS[collectionName] : null;
     if (!allowedPermissions) throw new TenantAccessError("tenant_collection_not_allowed", 403);
     if (!allowedPermissions.has(context.permission) ||
         (requiredPermission && context.permission !== requiredPermission)) {
