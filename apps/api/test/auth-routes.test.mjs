@@ -12,8 +12,8 @@ const config = loadConfig({
 });
 const logger = { info() {}, warn() {}, error() {} };
 
-async function withAuthServer(auth, run) {
-  const server = createApp({ config, log: logger, auth });
+async function withAuthServer(auth, run, tenants) {
+  const server = createApp({ config, log: logger, auth, tenants });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -107,4 +107,61 @@ test("invalid JSON is rejected on authentication endpoints", async () => {
     assert.equal(response.status, 400);
     assert.equal((await response.json()).error, "invalid_json");
   });
+});
+
+
+test("tenant listing is derived from the authenticated session, not a browser user id", async () => {
+  let requestedUserId;
+  const auth = { findActiveSession: async (token) => token === "s".repeat(43) ? { userId: "user-server-1" } : null };
+  const tenants = {
+    listTenantsForUser: async (userId) => {
+      requestedUserId = userId;
+      return [{ id: "tenant-1", slug: "shop-one" }];
+    }
+  };
+  await withAuthServer(auth, async (base) => {
+    const unauthenticated = await fetch(base + "/tenants");
+    assert.equal(unauthenticated.status, 401);
+    const response = await fetch(base + "/tenants?userId=attacker", {
+      headers: { cookie: "__Host-stm_session=" + "s".repeat(43) }
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).items, [{ id: "tenant-1", slug: "shop-one" }]);
+    assert.equal(requestedUserId, "user-server-1");
+  }, tenants);
+});
+
+test("tenant creation ignores owner ids supplied by the browser", async () => {
+  let input;
+  const auth = { findActiveSession: async () => ({ userId: "verified-owner-id" }) };
+  const tenants = {
+    createTenant: async (value) => { input = value; return { id: "tenant-2", slug: value.slug }; }
+  };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/tenants", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: "__Host-stm_session=" + "s".repeat(43) },
+      body: JSON.stringify({
+        ownerUserId: "attacker-id",
+        name: "My Fashion Shop",
+        slug: "my-fashion-shop",
+        category: "fashion"
+      })
+    });
+    assert.equal(response.status, 201);
+    assert.equal(input.ownerUserId, "verified-owner-id");
+    assert.equal(input.slug, "my-fashion-shop");
+  }, tenants);
+});
+
+test("tenant detail endpoint returns not found for non-members", async () => {
+  const auth = { findActiveSession: async () => ({ userId: "other-user" }) };
+  const tenants = { getTenantForUser: async () => null };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/tenants/0123456789abcdef01234567", {
+      headers: { cookie: "__Host-stm_session=" + "s".repeat(43) }
+    });
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).error, "tenant_not_found");
+  }, tenants);
 });
