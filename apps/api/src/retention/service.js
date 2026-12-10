@@ -199,6 +199,8 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (record.state === "deleted") {
           const deletedTenant = await tenants.findOne({ _id: tenant, status: "deleted" }, { session });
           if (!deletedTenant) throw new Error("retention_case_state_inconsistent");
+          const remaining = await countRemainingTenantRecords(db, tenant, session);
+          if (remaining !== 0) throw new Error("restore_reconciliation_required");
           outcome = { state: "deleted", deletedCount: 0, completed: true, duplicate: true, backupRetentionEndsAt: deletedTenant.backupRetentionEndsAt };
           return;
         }
