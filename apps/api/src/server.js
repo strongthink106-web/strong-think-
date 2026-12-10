@@ -112,12 +112,14 @@ server.listen(config.port, config.host, () => {
             log: logger,
             workerId: "stm-retention-" + process.pid
           });
-          const retentionStart = await retentionRuntime.start();
+          const retentionStart = await retentionRuntime.start({ enablePurge: config.retentionPurgeEnabled });
           retentionReady = true;
-          logger.info("Phase 9 retention and restore-reconciliation worker started", {
+          logger.info("Phase 9 retention tombstone reconciliation initialized", {
             restoredTenantsReconciled: retentionStart.restoreReconciliation.reconciled,
-            restoredTenantsPending: retentionStart.restoreReconciliation.pending.length
+            restoredTenantsPending: retentionStart.restoreReconciliation.pending.length,
+            purgeWorkerEnabled: retentionStart.purgeEnabled
           });
+          if (!retentionStart.purgeEnabled) logger.warn("Phase 9 destructive purge worker is disabled by default; set RETENTION_PURGE_ENABLED=true only after operational acceptance");
           logger.warn("Phase 9 backup runtime remains unavailable until a verified write-quiescence gate and backup schedule are configured");
         } else {
           logger.warn("Phase 9 retention worker is disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
