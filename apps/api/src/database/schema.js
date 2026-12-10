@@ -19,7 +19,7 @@ const tenantOwned = {
 const definitions = {
   users: {
     required: ["emailNormalized", "status", "createdAt", "updatedAt", "schemaVersion"],
-    properties: { emailNormalized: string, status: string, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
+    properties: { emailNormalized: string, status: string, emailVerifiedAt: date, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
   },
   sessions: {
     required: ["userId", "tokenHash", "expiresAt", "createdAt", "schemaVersion"],
