@@ -3,7 +3,7 @@ const ALLOWED_ENVIRONMENTS = new Set(["development", "test", "production"]);
 function requiredSecret(value, name, minimumLength = 32) {
   const secret = String(value ?? "");
   if (secret.length < minimumLength) {
-    throw new Error(`${name} must be configured with at least ${minimumLength} characters`);
+    throw new Error(`${name} must contain at least ${minimumLength} characters`);
   }
   return secret;
 }
