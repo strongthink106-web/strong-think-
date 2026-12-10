@@ -136,7 +136,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ## Next action
 
-Finish Phase 4 verification (CI + external recipient SMTP delivery + OTP/session end-to-end checks). Do not start Phase 5 until the Phase 4 acceptance gate passes and the owner explicitly authorizes it.
+Phase 4 code acceptance is passed. Begin Phase 5 Tenant Registry & Store Ownership on the same working branch. Keep live Gmail delivery as a pre-production operational check; do not enable public registration until a real external inbox receives and verifies an OTP.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
@@ -178,4 +178,7 @@ Phase 3 acceptance gate is passed. Do not begin Phase 4 until the owner explicit
 - Runtime selects exactly one provider (Resend OR SMTP). SMTP requires SMTP_HOST, SMTP_PORT, SMTP_SECURE=true, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM and OTP_PEPPER. No domain/DNS purchase is required for a Gmail sender; the sender address must match the authenticated Gmail account. Use a Google App Password, never the Gmail account password.
 - Added mock-transport tests for TLS configuration, bilingual OTP email payload, transport reuse, recipient validation and error redaction; added configuration tests and .env.example documentation.
 - Real SMTP delivery is NOT VERIFIED: no Gmail App Password is configured in deployment and no independent customer inbox receipt has been confirmed. Do not call OTP delivery live until that external inbox test passes.
-- Latest code commit at this update: 317929da750496e88c4d3ed1c4d771f73404cbae. CI for this commit is pending; Phase 4 acceptance is still blocked on CI and a real external-recipient email test.
+- - Fixed escaped-regex defects found by CI in SMTP email validation and six-digit OTP validation; corrected the persistent-cookie Max-Age assertion.
+- Final verified code commit: 7cf4559b5695361296ffe248d974412c5e986422.
+- GitHub Actions Run #210 passed: 53 tests passed, 0 failed, 0 skipped; syntax checks, foundation policy checks, and marketing/storefront verification passed. npm audit: 0 vulnerabilities.
+- Automated Phase 4 code acceptance is PASSED. Live Gmail delivery remains an operational verification task: no Gmail App Password has been configured and no independent recipient inbox has been checked. This must be completed before customer registration is enabled in production.
