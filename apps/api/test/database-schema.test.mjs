@@ -929,7 +929,8 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
       tenantId: new ObjectId(),
       actorId,
       payload: { source: "other-tenant" },
-      dedupeKey: eventKey
+      dedupeKey: eventKey,
+      availableAt: new Date(clock.value.getTime() + 60_000)
     });
     assert.equal(event.duplicate, false);
     assert.equal(duplicateEvent.duplicate, true);
@@ -991,7 +992,8 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
       jobType: "test.integration",
       tenantId: new ObjectId(),
       payload: { source: "other-tenant", sequence: 1 },
-      idempotencyKey: key
+      idempotencyKey: key,
+      runAt: new Date(clock.value.getTime() + 60_000)
     });
     assert.equal(enqueued.duplicate, false);
     assert.equal(duplicateJob.duplicate, true);
