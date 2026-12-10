@@ -20,22 +20,31 @@ function normalizeTenantIds(values) {
   return ids;
 }
 
-function validateCollectionManifest(collectionCounts = {}, indexNames = {}) {
+function validateCollectionManifest(collectionCounts = {}, indexNames = {}, collectionDigests = {}) {
   if (!collectionCounts || typeof collectionCounts !== "object" || Array.isArray(collectionCounts) ||
-      !indexNames || typeof indexNames !== "object" || Array.isArray(indexNames)) {
+      !indexNames || typeof indexNames !== "object" || Array.isArray(indexNames) ||
+      !collectionDigests || typeof collectionDigests !== "object" || Array.isArray(collectionDigests)) {
     throw new TypeError("Invalid backup collection manifest");
   }
   const names = Object.keys(collectionCounts).sort();
   if (names.length > 2_000 || names.some((name) => !/^[A-Za-z0-9_-]{1,120}$/.test(name))) throw new TypeError("Invalid backup collection names");
   if (JSON.stringify(names) !== JSON.stringify(Object.keys(indexNames).sort())) throw new TypeError("Backup index manifest must match collections");
+  if (JSON.stringify(names) !== JSON.stringify(Object.keys(collectionDigests).sort())) throw new TypeError("Backup content digests must match collections");
   for (const name of names) {
     if (!Number.isSafeInteger(collectionCounts[name]) || collectionCounts[name] < 0) throw new TypeError("Invalid backup collection count");
     if (!Array.isArray(indexNames[name]) || indexNames[name].length < 1 || indexNames[name].length > 100 ||
         indexNames[name].some((index) => typeof index !== "string" || index.length > 128)) {
       throw new TypeError("Invalid backup index names");
     }
+    if (typeof collectionDigests[name] !== "string" || !/^[a-f0-9]{64}$/i.test(collectionDigests[name])) {
+      throw new TypeError("Invalid backup collection content digest");
+    }
   }
-  return { collectionCounts: structuredClone(collectionCounts), indexNames: structuredClone(indexNames) };
+  return {
+    collectionCounts: structuredClone(collectionCounts),
+    indexNames: structuredClone(indexNames),
+    collectionDigests: structuredClone(collectionDigests)
+  };
 }
 
 export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup }) {
@@ -47,7 +56,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   const retentionCases = db.collection("retention_cases");
   const audit = createAuditService({ db, now });
 
-  async function register({ provider, backupRef, databaseName, tenantIdsIncluded, collectionCounts = {}, indexNames = {}, createdAt = now(), expiresAt }) {
+  async function register({ provider, backupRef, databaseName, tenantIdsIncluded, collectionCounts = {}, indexNames = {}, collectionDigests = {}, createdAt = now(), expiresAt }) {
     if (provider !== "mongodb-atlas" && provider !== "logical-archive") throw new TypeError("Unsupported backup provider");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("backupRef must be an opaque provider reference");
     if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
@@ -55,7 +64,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (expiresAt <= createdAt || expiresAt.getTime() > createdAt.getTime() + MAX_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must not exceed 30 days");
     const tenantIds = normalizeTenantIds(tenantIdsIncluded);
     if (tenantIds.length === 0) throw new TypeError("A backup manifest must include at least one tenant");
-    const collectionManifest = validateCollectionManifest(collectionCounts, indexNames);
+    const collectionManifest = validateCollectionManifest(collectionCounts, indexNames, collectionDigests);
     const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, ...collectionManifest, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
     try {
       const inserted = await manifests.insertOne(document);
@@ -65,7 +74,8 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       const existing = await manifests.findOne({ provider, backupRef });
       const sameTenants = existing && existing.tenantIdsIncluded?.map(String).sort().join(",") === tenantIds.map(String).sort().join(",");
       const sameCollections = existing && JSON.stringify(existing.collectionCounts ?? {}) === JSON.stringify(collectionManifest.collectionCounts) &&
-        JSON.stringify(existing.indexNames ?? {}) === JSON.stringify(collectionManifest.indexNames);
+        JSON.stringify(existing.indexNames ?? {}) === JSON.stringify(collectionManifest.indexNames) &&
+        JSON.stringify(existing.collectionDigests ?? {}) === JSON.stringify(collectionManifest.collectionDigests);
       if (!existing || existing.databaseName !== databaseName || !sameTenants || !sameCollections || existing.createdAt.getTime() !== createdAt.getTime() || existing.expiresAt.getTime() !== expiresAt.getTime()) throw new Error("backup_manifest_conflict");
       return { id: String(existing._id), state: existing.state, duplicate: true };
     }
@@ -109,7 +119,8 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       tenantIdsIncluded: manifest.tenantIdsIncluded.map(String),
       expectedChecksum: manifest.checksum,
       expectedCollectionCounts: manifest.collectionCounts ?? {},
-      expectedIndexes: manifest.indexNames ?? {}
+      expectedIndexes: manifest.indexNames ?? {},
+      expectedCollectionDigests: manifest.collectionDigests ?? {}
     });
     if (!evidence || evidence.passed !== true || evidence.sourceBackupRef !== backupRef || evidence.targetDatabaseName !== isolatedDatabaseName || !Number.isInteger(evidence.collectionCount) || evidence.collectionCount < 1 || typeof evidence.integrityDigest !== "string" || !/^[a-f0-9]{64}$/i.test(evidence.integrityDigest)) {
       throw new Error("restore_integrity_check_failed");
