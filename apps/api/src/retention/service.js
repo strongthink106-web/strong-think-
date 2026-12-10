@@ -375,7 +375,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             await tenants.updateOne(
               { _id: tenant },
               { $set: { status: "suspended", suspendedAt: tombstone.deletedAt, backupRetentionEndsAt: tombstone.backupRetentionEndsAt, updatedAt: at } },
-              { session: holdSession }
+              { session: holdSession, upsert: true }
             );
           });
         } finally { await holdSession.endSession(); }
