@@ -77,7 +77,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_resend_cooldown"
     );
     await assert.rejects(
-      auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: "000000" }),
+      auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: deliveredOtp === "000000" ? "000001" : "000000" }),
       (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
     );
     const verified = await auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: deliveredOtp });
