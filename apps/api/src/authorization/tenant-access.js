@@ -10,6 +10,7 @@ const ROLE_PERMISSIONS = Object.freeze({
   ])
 });
 const SUSPENDED_READ_PERMISSIONS = new Set(["tenant:read", "data:export"]);
+const BLOCKED_QUERY_OPERATORS = new Set(["$where", "$function", "$accumulator"]);
 const COLLECTION_PERMISSIONS = Object.freeze({
   stores: new Set(["store:read", "store:update", "data:export"]),
   store_settings: new Set(["settings:read", "settings:write", "data:export"]),
@@ -43,6 +44,7 @@ function assertNoTenantScope(value, path = "filter") {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) { for (let i = 0; i < value.length; i += 1) assertNoTenantScope(value[i], path + "[" + i + "]"); return; }
   for (const [key, child] of Object.entries(value)) {
+    if (BLOCKED_QUERY_OPERATORS.has(key)) throw new TypeError("Server-side query code is not allowed in tenant-scoped operations");
     if (key === "tenantId" || key.startsWith("tenantId.")) throw new TypeError("Tenant scope is server-controlled and cannot appear in " + path);
     assertNoTenantScope(child, path + "." + key);
   }
