@@ -970,10 +970,45 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     assert.equal(await retryWorker.runOne(), true);
     const pendingRetry = await db.collection("outbox_events").findOne({ eventId: retryEvent.eventId });
     assert.equal(pendingRetry.state, "pending");
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId: { $exists: false }, action: "outbox_event.retry_scheduled", "metadata.eventType": "tenant.audit_retry"
+    }), 1);
     clock.value = new Date(pendingRetry.availableAt.getTime() + 1);
     assert.equal(await retryWorker.runOne(), true);
     assert.equal(deliveryAttempts, 2);
     assert.equal((await db.collection("outbox_events").findOne({ eventId: retryEvent.eventId })).state, "delivered");
+
+    const exhaustedOutbox = await audit.recordEvent({
+      eventType: "tenant.audit_lease_exhausted",
+      payload: { source: "lease-test" },
+      dedupeKey: "phase8-outbox-exhausted-" + tenantId.toHexString()
+    });
+    await db.collection("outbox_events").updateOne(
+      { eventId: exhaustedOutbox.eventId },
+      {
+        $set: {
+          state: "processing",
+          attempts: 1,
+          maxAttempts: 1,
+          leaseOwner: "phase8-crashed-outbox-worker",
+          leaseToken: "expired-test-lease",
+          leaseUntil: new Date(clock.value.getTime() - 1)
+        }
+      }
+    );
+    const leaseReaper = createOutboxWorker({
+      db,
+      workerId: "phase8-outbox-lease-reaper",
+      handlers: { "tenant.audit_lease_exhausted": async () => { throw new Error("must not run"); } },
+      log: { info() {}, warn() {} },
+      now,
+      leaseMs: 5_000
+    });
+    assert.equal(await leaseReaper.runOne(), false);
+    assert.equal((await db.collection("outbox_events").findOne({ eventId: exhaustedOutbox.eventId })).state, "dead");
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId: { $exists: false }, action: "outbox_event.dead", "metadata.errorCode": "outbox_lease_exhausted"
+    }), 1);
 
     const key = "phase8-job-" + tenantId.toHexString();
     const enqueued = await queue.enqueue({
