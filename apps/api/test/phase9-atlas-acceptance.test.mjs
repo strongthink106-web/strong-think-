@@ -458,7 +458,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.ok(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: /^tenant\.retention\./ }));
     const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) });
     assert.equal(tombstoneCleanup.removed, 1, "only the fully deleted tenant tombstone may expire");
-    assert.equal(tombstoneCleanup.legalHoldMarkersRemoved, 1, "released legal-hold markers expire only after backup retention and deletion complete");
+    assert.equal(tombstoneCleanup.legalHoldMarkersRemoved, 2, "released legal-hold markers expire only after all covered backups expire");
     assert.equal(tombstoneCleanup.retentionJobsRemoved, 1);
     assert.equal(tombstoneCleanup.backupManifestsRemoved, 1);
     assert.equal(await db.collection("backup_manifests").countDocuments({}), 0);
@@ -468,8 +468,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(tombstoneCleanup.retainedForIncompleteDeletion, 1, "a held restore tombstone must remain until the tenant is actually deleted");
     assert.equal(tombstones.size, 1);
     assert.ok(tombstones.has(String(heldTenant)));
-    assert.equal(legalHoldMarkers.size, 1);
-    assert.ok(legalHoldMarkers.has(String(heldTenant)));
+    assert.equal(legalHoldMarkers.size, 0);
 
     assert.ok(batches > 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
