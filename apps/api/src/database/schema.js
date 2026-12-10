@@ -245,7 +245,7 @@ const indexes = {
     { key: { state: 1, runAt: 1 }, name: "ix_background_jobs_state_runat" },
     { key: { state: 1, runAt: 1, createdAt: 1 }, name: "ix_background_jobs_claim" },
     { key: { state: 1, leaseUntil: 1 }, name: "ix_background_jobs_lease" },
-    { key: { jobType: 1, idempotencyKey: 1 }, name: "uq_background_jobs_type_idempotency", unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } },
+    { key: { tenantId: 1, jobType: 1, idempotencyKey: 1 }, name: "uq_background_jobs_tenant_type_idempotency", unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } },
     { key: { tenantId: 1, jobType: 1, createdAt: -1 }, name: "ix_background_jobs_tenant_type" }
   ]
 };
