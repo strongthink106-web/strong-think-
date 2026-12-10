@@ -1,0 +1,98 @@
+export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000 }) {
+  if (!queue || !handlers || typeof handlers !== "object" || Array.isArray(handlers)) {
+    throw new TypeError("Job worker requires a queue and handler registry");
+  }
+  if (!log || typeof log.info !== "function" || typeof log.warn !== "function") {
+    throw new TypeError("Job worker requires a logger");
+  }
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) {
+    throw new TypeError("pollIntervalMs must be 100ms–60s");
+  }
+  const registry = new Map(Object.entries(handlers));
+  for (const [type, handler] of registry) {
+    if (!/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(type) || typeof handler !== "function") {
+      throw new TypeError("Job handlers must be named functions");
+    }
+  }
+  let timer = null;
+  let running = false;
+  let stopping = false;
+  let inFlight = Promise.resolve();
+
+  async function runOne() {
+    const job = await queue.claimNext({ workerId });
+    if (!job) return false;
+    const handler = registry.get(job.jobType);
+    if (!handler) {
+      await queue.fail({
+        jobId: job._id,
+        leaseToken: job.leaseToken,
+        error: { code: "job_handler_not_registered" },
+        retryable: false
+      });
+      log.warn("Background job moved to dead-letter state", { jobType: job.jobType, reason: "handler_not_registered" });
+      return true;
+    }
+    try {
+      await handler(job.payload, Object.freeze({
+        jobId: String(job._id),
+        tenantId: job.tenantId ? String(job.tenantId) : null,
+        attempt: job.attempts,
+        maxAttempts: job.maxAttempts
+      }));
+      await queue.complete({ jobId: job._id, leaseToken: job.leaseToken });
+      log.info("Background job completed", { jobType: job.jobType, attempt: job.attempts });
+    } catch (error) {
+      const retryable = error?.retryable !== false;
+      const result = await queue.fail({
+        jobId: job._id,
+        leaseToken: job.leaseToken,
+        error,
+        retryable
+      });
+      log.warn("Background job failed", {
+        jobType: job.jobType,
+        attempt: job.attempts,
+        state: result.state,
+        errorCode: typeof error?.code === "string" ? error.code.slice(0, 80) : "job_handler_failed"
+      });
+    }
+    return true;
+  }
+
+  function schedule() {
+    if (stopping || !running) return;
+    timer = setTimeout(() => {
+      inFlight = runOne()
+        .catch((error) => {
+          log.error("Background worker cycle failed", {
+            errorCode: typeof error?.code === "string" ? error.code.slice(0, 80) : "worker_cycle_failed"
+          });
+          return false;
+        })
+        .finally(() => schedule());
+    }, pollIntervalMs);
+    timer.unref?.();
+  }
+
+  function start() {
+    if (running) return false;
+    if (registry.size === 0) return false;
+    stopping = false;
+    running = true;
+    schedule();
+    log.info("Background job worker started", { workerId, handlerCount: registry.size });
+    return true;
+  }
+
+  async function stop() {
+    stopping = true;
+    running = false;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    await inFlight;
+    log.info("Background job worker stopped", { workerId });
+  }
+
+  return Object.freeze({ start, stop, runOne });
+}
