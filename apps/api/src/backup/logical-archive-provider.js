@@ -73,7 +73,7 @@ export function createLogicalArchiveProvider({
       directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
       const archivePath = path.join(directory, "mastermind.archive.gz");
       const mongoConfigPath = path.join(directory, "mongo-tools.yaml");
-      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\\n", { flag: "wx", mode: 0o600 });
+      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\n", { flag: "wx", mode: 0o600 });
       await chmod(mongoConfigPath, 0o600);
       const createdAt = now();
       if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
@@ -144,6 +144,9 @@ export function createLogicalArchiveProvider({
     if (!object?.found || !object.body) throw new Error("backup_archive_not_found");
     const directory = await mkdtemp(path.join(tmpdir(), "strong-think-restore-"));
     const archivePath = path.join(directory, "restore.archive.gz");
+    const mongoConfigPath = path.join(directory, "mongo-tools.yaml");
+    await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\n", { flag: "wx", mode: 0o600 });
+    await chmod(mongoConfigPath, 0o600);
     const client = new MongoClient(mongoUri, { appName: "strong-think-phase9-restore-verifier", serverSelectionTimeoutMS: 10_000 });
     let connected = false;
     let targetCreated = false;
