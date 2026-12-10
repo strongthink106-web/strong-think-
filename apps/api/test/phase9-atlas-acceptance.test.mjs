@@ -206,7 +206,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       /retention_case_not_cancellable/
     );
     await assert.rejects(
-      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "too-late", at: cancelCase.retentionEndsAt }),
+      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, renewalSubscriptionId, reasonCode: "too-late", at: cancelCase.retentionEndsAt }),
       /retention_case_not_cancellable/
     );
 
