@@ -62,7 +62,7 @@ Path: apps/api/src/retention/service.js
 - Suspends only an active tenant.
 - Supports idempotent suspension-case creation.
 - Supports legal holds with reason codes and audit events.
-- Allows renewal cancellation only before the retention deadline, only when no legal hold exists, and only when the caller supplies a tenant-owned active renewal subscription whose expiry is still in the future and whose creation is not earlier than suspension.
+- Allows renewal cancellation only before the retention deadline, only when no legal hold exists, and only when the caller supplies a tenant-owned active renewal subscription whose expiry is still in the future and whose payment-approved `renewedAt` timestamp is not earlier than suspension.
 - Purges in bounded batches with a persisted collection cursor.
 - Every delete filter is tenant-scoped.
 - Purges products, categories, inventory, stock movements, orders, customers, subscriptions, integrations, sync jobs, theme configuration, store settings, stores, memberships, media metadata, operational outbox events, non-retention background jobs and non-retention audit logs.
