@@ -55,7 +55,7 @@ function validateCollectionManifest(collectionCounts = {}, indexNames = {}, coll
   };
 }
 
-export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup }) {
+export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup, listLegalHolds }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup service requires transactional MongoDB");
   if (verifyBackup !== undefined && typeof verifyBackup !== "function") throw new TypeError("verifyBackup must be a function");
   if (verifyRestore !== undefined && typeof verifyRestore !== "function") throw new TypeError("verifyRestore must be a function");
@@ -63,6 +63,15 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   const manifests = db.collection("backup_manifests");
   const retentionCases = db.collection("retention_cases");
   const audit = createAuditService({ db, now });
+
+  async function assertNoActiveLegalHold(tenantIds) {
+    if (typeof listLegalHolds !== "function") throw new Error("legal_hold_marker_store_not_configured");
+    const markers = await listLegalHolds();
+    if (!Array.isArray(markers)) throw new Error("legal_hold_marker_list_invalid");
+    const tenantSet = new Set((tenantIds ?? []).map((value) => String(value).toLowerCase()));
+    const marker = markers.find((item) => tenantSet.has(String(item.tenantId).toLowerCase()));
+    if (marker) throw new Error("legal_hold_marker_reconciliation_required");
+  }
 
   async function register({ provider, backupRef, databaseName, tenantIdsIncluded, collectionCounts = {}, indexNames = {}, collectionDigests = {}, createdAt = now(), expiresAt }) {
     if (provider !== "mongodb-atlas" && provider !== "logical-archive") throw new TypeError("Unsupported backup provider");
@@ -158,6 +167,11 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new TypeError("at must be a valid Date");
     let duplicate = false;
+    const initialManifest = await manifests.findOne({ backupRef });
+    if (!initialManifest) throw new Error("backup_manifest_not_found");
+    if (["provider_confirmed", "restore_verified"].includes(initialManifest.state)) {
+      await assertNoActiveLegalHold(initialManifest.tenantIdsIncluded);
+    }
     const session = db.client.startSession();
     try {
       await session.withTransaction(async () => {
@@ -204,6 +218,10 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (typeof deleteProviderBackup !== "function") throw new Error("backup_deletion_adapter_not_configured");
     if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new TypeError("at must be a valid Date");
 
+    const initialManifest = await manifests.findOne({ backupRef });
+    if (initialManifest && initialManifest.state !== "deleted") {
+      await assertNoActiveLegalHold(initialManifest.tenantIdsIncluded);
+    }
     const claimToken = randomUUID();
     const leaseUntil = new Date(at.getTime() + 5 * 60 * 1000);
     let claimedManifest;
@@ -261,6 +279,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     // The manifest is leased before the external call. Legal-hold placement updates
     // the same manifest documents in its MongoDB transaction, so it either wins
     // before this claim or is rejected while provider deletion is in progress.
+    await assertNoActiveLegalHold(claimedManifest.tenantIdsIncluded);
     const providerResult = await deleteProviderBackup({
       provider: claimedManifest.provider,
       backupRef,
