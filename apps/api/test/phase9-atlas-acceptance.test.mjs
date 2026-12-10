@@ -352,6 +352,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const backupRef = "phase9-backup-" + suffix;
     const checksum = "a".repeat(64);
     const expiresAt = new Date(now.getTime() + 30 * DAY);
+    const lateHoldAt = new Date(expiresAt.getTime() + 1);
+    const lateHoldReleaseAt = new Date(expiresAt.getTime() + 2);
+    const lateHoldRaceAt = new Date(expiresAt.getTime() + 5 * 60 * 1000 + 2);
     const backup = createBackupService({
       db,
       now: () => now,
@@ -372,7 +375,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
         if (!holdRaceChecked) {
           holdRaceChecked = true;
           await assert.rejects(
-            retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold-race", at: expiresAt }),
+            retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold-race", at: lateHoldRaceAt }),
             /backup_deletion_in_progress_legal_hold_rejected/
           );
         }
@@ -435,9 +438,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).duplicate, true);
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold", at: expiresAt });
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold", at: lateHoldAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /legal_hold_marker_reconciliation_required/);
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "late-hold-released", at: expiresAt });
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "late-hold-released", at: lateHoldReleaseAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /simulated_provider_delete_failure/);
     assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "deletion_in_progress");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(expiresAt.getTime() + 5 * 60 * 1000 + 1) })).state, "deleted");
