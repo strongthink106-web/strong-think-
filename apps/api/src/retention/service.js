@@ -187,7 +187,12 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
           : collectionName === "background_jobs"
             ? { tenantId: tenant, jobType: { $not: /^tenant\\.retention\\./ } }
-            : { tenantId: tenant };
+            : collectionName === "payment_records"
+              ? { tenantId: tenant, $or: [
+                  { legalRetentionRequired: { $ne: true } },
+                  { legalRetentionRequired: true, accountingSanitizedAt: { $exists: false } }
+                ] }
+              : { tenantId: tenant };
         const ids = await collection.find(batchFilter, { session, projection: { _id: 1 }, sort: { _id: 1 }, limit: batchSize }).toArray();
         if (!ids.length) {
           await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
@@ -228,6 +233,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
                 approvedAt: payment.approvedAt,
                 retentionReasonCode: payment.legalRetentionReasonCode,
                 legalRetentionRequired: true,
+                accountingSanitizedAt: at,
                 schemaVersion: payment.schemaVersion ?? 1
               };
               await collection.replaceOne({ _id: payment._id, tenantId: tenant }, minimal, { session });
