@@ -64,3 +64,18 @@ test("SMTP provider errors are redacted from callers", async () => {
     (error) => error.message === "SMTP email delivery failed" && !error.message.includes("secret-app-password")
   );
 });
+
+
+test("SMTP mailer fails closed when the provider does not accept the recipient", async () => {
+  const mailer = createSmtpMailer({
+    host: "smtp.gmail.com",
+    user: "sender@gmail.com",
+    appPassword: "app-password",
+    from: "sender@gmail.com",
+    createTransport: () => ({ async sendMail() { return { accepted: [], rejected: [] }; } })
+  });
+  await assert.rejects(
+    mailer.sendVerification({ to: "customer@example.com", otp: "123456" }),
+    (error) => error.message === "SMTP email delivery failed"
+  );
+});
