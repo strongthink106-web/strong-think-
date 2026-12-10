@@ -39,7 +39,7 @@ export function loadConfig(env = process.env) {
   const smtpUser = String(env.SMTP_USER ?? "").trim();
   const rawSmtpAppPassword = String(env.SMTP_APP_PASSWORD ?? "").trim();
   const smtpAppPassword = smtpHost.toLowerCase() === "smtp.gmail.com"
-    ? rawSmtpAppPassword.replace(/\\s+/g, "")
+    ? rawSmtpAppPassword.replace(/\s+/g, "")
     : rawSmtpAppPassword;
   const smtpPort = Number(env.SMTP_PORT ?? 465);
   const smtpSecure = String(env.SMTP_SECURE ?? "true").toLowerCase() === "true";
@@ -68,7 +68,7 @@ export function loadConfig(env = process.env) {
   const sessionSecret = appEnv === "production" || emailConfigured
     ? requiredSecret(sessionSecretValue, "SESSION_SECRET")
     : sessionSecretValue;
-  if (emailConfigured && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(emailFrom)) {
+  if (emailConfigured && !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(emailFrom)) {
     throw new Error("EMAIL_FROM must be a valid sender email address");
   }
   if (resendConfigured && !resendApiKey.startsWith("re_")) {
