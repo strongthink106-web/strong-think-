@@ -1,28 +1,48 @@
+import { ObjectId } from "mongodb";
 import { createAuditService } from "../audit/service.js";
 
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
 const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
-const MIN_BACKUP_RETENTION_MS = 60 * 24 * 60 * 60 * 1000;
+const MAX_BACKUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function createBackupService({ db, now = () => new Date() }) {
+function normalizeTenantIds(values) {
+  if (!Array.isArray(values) || values.length === 0 || values.length > 50_000) {
+    throw new TypeError("tenantIdsIncluded must be a non-empty bounded array");
+  }
+  const ids = values.map((value) => {
+    if (value instanceof ObjectId) return value;
+    if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) throw new TypeError("Invalid tenantIdsIncluded entry");
+    return new ObjectId(value);
+  });
+  const unique = new Map(ids.map((id) => [id.toHexString(), id]));
+  if (unique.size !== ids.length) throw new TypeError("tenantIdsIncluded must not contain duplicates");
+  return ids;
+}
+
+export function createBackupService({ db, now = () => new Date(), verifyRestore, deleteProviderBackup }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup service requires transactional MongoDB");
+  if (verifyRestore !== undefined && typeof verifyRestore !== "function") throw new TypeError("verifyRestore must be a function");
+  if (deleteProviderBackup !== undefined && typeof deleteProviderBackup !== "function") throw new TypeError("deleteProviderBackup must be a function");
   const manifests = db.collection("backup_manifests");
   const retentionCases = db.collection("retention_cases");
   const audit = createAuditService({ db, now });
 
-  async function register({ provider, backupRef, databaseName, createdAt = now(), expiresAt }) {
-    if (provider !== "mongodb-atlas") throw new TypeError("Unsupported backup provider");
+  async function register({ provider, backupRef, databaseName, tenantIdsIncluded, createdAt = now(), expiresAt }) {
+    if (provider !== "mongodb-atlas" && provider !== "logical-archive") throw new TypeError("Unsupported backup provider");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("backupRef must be an opaque provider reference");
     if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
-    if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() < createdAt.getTime() + MIN_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must be at least 60 days");
-    const document = { provider, backupRef, databaseName, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
+    if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime())) throw new TypeError("Backup timestamps must be valid Dates");
+    if (expiresAt <= createdAt || expiresAt.getTime() > createdAt.getTime() + MAX_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must not exceed 30 days");
+    const tenantIds = normalizeTenantIds(tenantIdsIncluded);
+    const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
     try {
       const inserted = await manifests.insertOne(document);
       return { id: String(inserted.insertedId), state: document.state, duplicate: false };
     } catch (error) {
       if (error?.code !== 11000) throw error;
       const existing = await manifests.findOne({ provider, backupRef });
-      if (!existing || existing.databaseName !== databaseName || existing.createdAt.getTime() !== createdAt.getTime() || existing.expiresAt.getTime() !== expiresAt.getTime()) throw new Error("backup_manifest_conflict");
+      const sameTenants = existing && existing.tenantIdsIncluded?.map(String).sort().join(",") === tenantIds.map(String).sort().join(",");
+      if (!existing || existing.databaseName !== databaseName || !sameTenants || existing.createdAt.getTime() !== createdAt.getTime() || existing.expiresAt.getTime() !== expiresAt.getTime()) throw new Error("backup_manifest_conflict");
       return { id: String(existing._id), state: existing.state, duplicate: true };
     }
   }
@@ -30,38 +50,85 @@ export function createBackupService({ db, now = () => new Date() }) {
   async function confirmProviderBackup({ backupRef, checksum, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof checksum !== "string" || !/^[a-f0-9]{64}$/i.test(checksum)) throw new TypeError("checksum must be a SHA-256 hex digest");
-    const result = await manifests.updateOne({ provider: "mongodb-atlas", backupRef, state: "registered" }, { $set: { state: "provider_confirmed", checksum: checksum.toLowerCase(), providerConfirmedAt: at } });
-    if (result.matchedCount !== 1) throw new Error("backup_manifest_not_confirmable");
-    await audit.append({ actorType: "system", action: "backup.provider_confirmed", metadata: { provider: "mongodb-atlas", backupRef } });
-    return { state: "provider_confirmed" };
+    const result = await manifests.updateOne(
+      { provider: { $in: ["mongodb-atlas", "logical-archive"] }, backupRef, state: "registered" },
+      { $set: { state: "provider_confirmed", checksum: checksum.toLowerCase(), providerConfirmedAt: at } }
+    );
+    if (result.matchedCount !== 1) {
+      const existing = await manifests.findOne({ backupRef });
+      if (existing?.state === "provider_confirmed" && existing.checksum === checksum.toLowerCase()) return { state: "provider_confirmed", duplicate: true };
+      throw new Error("backup_manifest_not_confirmable");
+    }
+    await audit.append({ actorType: "system", action: "backup.provider_confirmed", metadata: { provider: "backup", backupRef } });
+    return { state: "provider_confirmed", duplicate: false };
   }
 
-  async function recordRestoreVerification({ backupRef, restoreCheckId, isolatedDatabaseName, dataIntegrityPassed, at = now() }) {
+  async function recordRestoreVerification({ backupRef, restoreCheckId, isolatedDatabaseName, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof restoreCheckId !== "string" || !SAFE_REF.test(restoreCheckId)) throw new TypeError("Invalid restoreCheckId");
     if (typeof isolatedDatabaseName !== "string" || !SAFE_DB.test(isolatedDatabaseName)) throw new TypeError("Invalid isolatedDatabaseName");
-    if (typeof dataIntegrityPassed !== "boolean") throw new TypeError("dataIntegrityPassed must be boolean");
-    const manifest = await manifests.findOne({ provider: "mongodb-atlas", backupRef, state: "provider_confirmed" });
+    if (typeof verifyRestore !== "function") throw new Error("restore_verifier_not_configured");
+    const manifest = await manifests.findOne({ backupRef, state: "provider_confirmed" });
     if (!manifest) throw new Error("provider_confirmed_backup_required");
     if (isolatedDatabaseName === manifest.databaseName) throw new Error("restore_must_use_isolated_database");
-    if (!dataIntegrityPassed) throw new Error("restore_integrity_check_failed");
-    const result = await manifests.updateOne({ _id: manifest._id, state: "provider_confirmed" }, { $set: { state: "restore_verified", restoreVerifiedAt: at, restoreCheckId, isolatedDatabaseName } });
+    const evidence = await verifyRestore({ backupRef, sourceDatabaseName: manifest.databaseName, targetDatabaseName: isolatedDatabaseName, tenantIdsIncluded: manifest.tenantIdsIncluded.map(String) });
+    if (!evidence || evidence.passed !== true || evidence.sourceBackupRef !== backupRef || evidence.targetDatabaseName !== isolatedDatabaseName || !Number.isInteger(evidence.collectionCount) || evidence.collectionCount < 1 || typeof evidence.integrityDigest !== "string" || !/^[a-f0-9]{64}$/i.test(evidence.integrityDigest)) {
+      throw new Error("restore_integrity_check_failed");
+    }
+    const result = await manifests.updateOne(
+      { _id: manifest._id, state: "provider_confirmed" },
+      { $set: { state: "restore_verified", restoreVerifiedAt: at, restoreCheckId, isolatedDatabaseName, restoreEvidence: { collectionCount: evidence.collectionCount, integrityDigest: evidence.integrityDigest.toLowerCase() } } }
+    );
     if (result.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
-    await audit.append({ actorType: "system", action: "backup.restore_verified", metadata: { provider: "mongodb-atlas" } });
+    await audit.append({ actorType: "system", action: "backup.restore_verified", metadata: { provider: "backup", restoreCheckId } });
     return { state: "restore_verified" };
   }
 
   async function markExpiryEligible({ backupRef, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
-    const manifest = await manifests.findOne({ provider: "mongodb-atlas", backupRef, state: { $in: ["provider_confirmed", "restore_verified"] }, expiresAt: { $lte: at } });
+    if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new TypeError("at must be a valid Date");
+    const manifest = await manifests.findOne({ backupRef, state: { $in: ["provider_confirmed", "restore_verified"] }, expiresAt: { $lte: at } });
     if (!manifest) throw new Error("backup_not_expired_or_not_confirmed");
-    const held = await retentionCases.findOne({ legalHold: true, state: { $in: ["retaining", "deleting"] } }, { projection: { _id: 1 } });
+    if (!Array.isArray(manifest.tenantIdsIncluded) || manifest.tenantIdsIncluded.length === 0) throw new Error("backup_manifest_tenant_scope_missing");
+    const held = await retentionCases.findOne({
+      tenantId: { $in: manifest.tenantIdsIncluded },
+      legalHold: true,
+      state: { $in: ["retaining", "deleting"] }
+    }, { projection: { _id: 1, tenantId: 1 } });
     if (held) throw new Error("legal_hold_blocks_backup_expiry");
-    const result = await manifests.updateOne({ _id: manifest._id, state: manifest.state, expiresAt: { $lte: at } }, { $set: { state: "expiry_eligible", expiryEligibleAt: at } });
+    const result = await manifests.updateOne(
+      { _id: manifest._id, state: manifest.state, expiresAt: { $lte: at } },
+      { $set: { state: "expiry_eligible", expiryEligibleAt: at } }
+    );
     if (result.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
-    await audit.append({ actorType: "system", action: "backup.expiry_eligible", metadata: { provider: "mongodb-atlas" } });
+    await audit.append({ actorType: "system", action: "backup.expiry_eligible", metadata: { provider: "backup", backupRef } });
     return { state: "expiry_eligible" };
   }
 
-  return Object.freeze({ register, confirmProviderBackup, recordRestoreVerification, markExpiryEligible });
+  async function deleteExpiredBackup({ backupRef, at = now() }) {
+    if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
+    if (typeof deleteProviderBackup !== "function") throw new Error("backup_deletion_adapter_not_configured");
+    const manifest = await manifests.findOne({ backupRef, state: "expiry_eligible", expiresAt: { $lte: at } });
+    if (!manifest) {
+      const existing = await manifests.findOne({ backupRef, state: "deleted" });
+      if (existing) return { state: "deleted", duplicate: true };
+      throw new Error("backup_not_expiry_eligible");
+    }
+    const result = await deleteProviderBackup({
+      provider: manifest.provider,
+      backupRef,
+      databaseName: manifest.databaseName,
+      idempotencyKey: "backup-delete:" + backupRef
+    });
+    if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) throw new Error("provider_backup_deletion_unconfirmed");
+    const changed = await manifests.updateOne(
+      { _id: manifest._id, state: "expiry_eligible" },
+      { $set: { state: "deleted", deletedAt: at } }
+    );
+    if (changed.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
+    await audit.append({ actorType: "system", action: "backup.deleted", metadata: { provider: "backup", backupRef } });
+    return { state: "deleted", duplicate: false };
+  }
+
+  return Object.freeze({ register, confirmProviderBackup, recordRestoreVerification, markExpiryEligible, deleteExpiredBackup });
 }
