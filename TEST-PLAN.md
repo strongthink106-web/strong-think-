@@ -126,3 +126,23 @@ Final Phase 8 GitHub Actions Run #663: https://github.com/strongthink106-web/str
 - Dependency audit gate reported **0 vulnerabilities**.
 - Syntax checks, foundation policy checks and marketing/storefront verification passed.
 - This verifies the backend code against the dedicated test database. It does not claim production worker deployment, external notification delivery, live hosting/browser verification, database-admin tamper-proof audit immutability or production readiness.
+
+
+## Phase 9 — Backup, retention and deletion tests
+
+| Test | Expected behavior | Status |
+|---|---|---|
+| Grace-period guard | Suspension case rejected before grace deadline | Implemented; Atlas CI pending |
+| Suspension and deadlines | Tenant becomes suspended; 30-day retention and 60-day backup-retention deadlines recorded | Implemented; Atlas CI pending |
+| Lifecycle idempotency | Same tenant/lifecycle key returns existing case | Implemented; Atlas CI pending |
+| Legal hold | Purge blocked while legal hold is active | Implemented; Atlas CI pending |
+| Renewal cancellation | Retaining case can be cancelled before deadline and tenant reactivated by internal authority | Implemented; Atlas CI pending |
+| Bounded resumable purge | Each invocation deletes at most configured batch size from one allowlisted collection | Implemented; Atlas CI pending |
+| Financial/audit exclusion | Orders, payment records and audit evidence remain | Implemented; Atlas CI pending |
+| Backup manifest | Duplicate registration is idempotent; provider confirmation requires SHA-256 metadata | Implemented; Atlas CI pending |
+| Restore verification | Requires provider-confirmed backup, isolated database name and passing integrity assertion | Implemented; Atlas CI pending |
+| Backup expiry/legal hold | Expiry eligibility is blocked when an active legal hold exists | Implemented; Atlas CI pending |
+| Real provider restore | Restore an Atlas backup into an isolated database and validate real data | NOT VERIFIED — manual production-readiness gate |
+| Provider snapshot expiry | Confirm actual Atlas snapshot retention/deletion in provider control plane | NOT VERIFIED — manual operational gate |
+
+A passing manifest-state test is not a real Atlas backup or restore drill. Never report those operational gates as passed based only on application tests.
