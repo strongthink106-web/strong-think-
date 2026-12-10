@@ -35,7 +35,7 @@ test("SMTP mailer lazily creates one transport and reuses it", async () => {
     from: "sender@gmail.com",
     createTransport() {
       count += 1;
-      return { async sendMail() { return { accepted: ["a@example.com"] }; } };
+      return { async sendMail() { return { accepted: [value.to] }; } };
     }
   });
   await mailer.sendVerification({ to: "a@example.com", otp: "111111" });
