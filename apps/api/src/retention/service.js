@@ -438,13 +438,19 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         continue;
       }
 
+      const slug = current?.slug ?? tombstone.tenantSlug;
+      if (typeof slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error("deletion_tombstone_slug_invalid");
+
       if (record?.legalHold === true) {
         const holdSession = db.client.startSession();
         try {
           await holdSession.withTransaction(async () => {
             await tenants.updateOne(
               { _id: tenant },
-              { $set: { status: "suspended", suspendedAt: tombstone.deletedAt, backupRetentionEndsAt: tombstone.backupRetentionEndsAt, updatedAt: at } },
+              {
+                $set: { status: "suspended", suspendedAt: tombstone.deletedAt, backupRetentionEndsAt: tombstone.backupRetentionEndsAt, updatedAt: at },
+                $setOnInsert: { slug, createdAt: tombstone.deletedAt, schemaVersion: 1 }
+              },
               { session: holdSession, upsert: true }
             );
           });
@@ -452,9 +458,6 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         summary.pending.push({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey, reason: "legal_hold" });
         continue;
       }
-
-      const slug = current?.slug ?? tombstone.tenantSlug;
-      if (typeof slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error("deletion_tombstone_slug_invalid");
       const session = db.client.startSession();
       try {
         await session.withTransaction(async () => {
