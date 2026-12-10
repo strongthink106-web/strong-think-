@@ -795,6 +795,8 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       examined: tombstones.length,
       removed: 0,
       legalHoldMarkersRemoved: 0,
+      retentionJobsRemoved: 0,
+      retentionOutboxEventsRemoved: 0,
       retainedForBackup: 0,
       retainedForLegalHold: 0,
       retainedForIncompleteDeletion: 0
@@ -833,6 +835,17 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         summary.retainedForBackup += 1;
         continue;
       }
+      const jobCleanup = await db.collection("background_jobs").deleteMany({
+        tenantId: tenant,
+        jobType: { $regex: /^tenant\\.retention\\./ },
+        state: { $in: ["succeeded", "dead", "cancelled"] }
+      });
+      const outboxCleanup = await db.collection("outbox_events").deleteMany({
+        tenantId: tenant,
+        eventType: { $regex: /^tenant\\.retention\\./ }
+      });
+      summary.retentionJobsRemoved += jobCleanup.deletedCount ?? 0;
+      summary.retentionOutboxEventsRemoved += outboxCleanup.deletedCount ?? 0;
       const result = await tombstoneStore.remove({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey });
       if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) {
         throw new Error("deletion_tombstone_removal_unconfirmed");
