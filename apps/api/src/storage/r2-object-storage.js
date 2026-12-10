@@ -77,6 +77,7 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
     const payloadHash = sha256 ?? (body === undefined ? EMPTY_SHA256 : Buffer.isBuffer(body) || typeof body === "string" ? digest(body) : null);
     if (!payloadHash || !/^[a-f0-9]{64}$/i.test(payloadHash)) throw new TypeError("A SHA-256 payload digest is required");
     const headers = signedHeaders(method, key, query, payloadHash, extraHeaders);
+    delete headers.host; // Fetch supplies Host from the signed URL; do not set a forbidden header manually.
     if (contentLength !== undefined) headers["content-length"] = String(contentLength);
     const url = "https://" + host + objectPath(key) + (query ? "?" + query : "");
     const init = { method, headers, body };
