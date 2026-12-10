@@ -162,6 +162,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (!held && record.legalHoldMarkerPlacedAt instanceof Date && record.legalHoldMarkerPlacedAt > at) {
             throw new Error("newer_legal_hold_exists");
           }
+          if (held && record.legalHoldMarkerReleasedAt instanceof Date && record.legalHoldMarkerReleasedAt >= at) {
+            throw new Error("stale_legal_hold_request");
+          }
           if (held && record.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
           if (held) {
             const deletionInProgress = await backupManifests.findOne(
