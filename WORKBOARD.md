@@ -27,7 +27,7 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 |---:|---|---|
 | 1 | Repository Audit & Baseline Verification | COMPLETED — audit evidence recorded |
 | 2 | API Foundation & Request Security | COMPLETED — CI run #76/#77 passed |
-| 3 | Database Engine & Data Model | PENDING — owner approval required |
+| 3 | Database Engine & Data Model | COMPLETED — real Atlas integration acceptance passed (Run #116) |
 | 4 | Email OTP Authentication & Sessions | PENDING |
 | 5 | Tenant Registry & Store Ownership | PENDING |
 | 6 | Tenant Isolation & RBAC | PENDING |
@@ -122,19 +122,30 @@ A later phase must not begin until the previous phase's acceptance gate passes a
 Implement and verify Gate 1 from PRODUCTION-READINESS-PLAN.md. Do not treat the static storefront demo as a customer store, and do not start Gate 2 or the later integrations phase until the foundation acceptance evidence exists. Do not claim production readiness until real database, auth, tenant-isolation, browser E2E and backup-restore tests have passed in an isolated test environment.
 
 
-## PHASE 3 — Database Engine & Data Model — IN PROGRESS
+## PHASE 3 — Database Engine & Data Model — COMPLETED
 
 | Task | Status | Evidence / notes |
 |---|---|---|
-| Add official MongoDB Node.js driver | IMPLEMENTED | Added MongoDB Node.js driver 7.10.x; CI install succeeds; npm audit reports 0 vulnerabilities |
-| Build reusable MongoDB client lifecycle | IMPLEMENTED — NOT REAL-DB VERIFIED | Single reusable client, bounded pool/timeouts, ping readiness, close lifecycle |
-| Require explicit production database name | IMPLEMENTED | `MONGODB_DB_NAME` required in production; development default is `strong_think_mastermind_dev` |
-| Define database collections and BSON validators | IMPLEMENTED — NOT REAL-DB VERIFIED | 22 collections defined in `apps/api/src/database/schema.js`; validators are applied idempotently |
-| Define tenant-scoped and unique indexes | IMPLEMENTED — NOT REAL-DB VERIFIED | Index definitions included; real index creation and duplicate rejection still require test URI |
-| Connect API readiness to MongoDB | IMPLEMENTED — NOT REAL-DB VERIFIED | `/readyz` stays unavailable until connection ping and schema initialization both succeed |
-| Add real MongoDB integration tests | IMPLEMENTED — BLOCKED | Test verifies all 22 collections, every declared index, validators, tenant-scoped uniqueness, idempotent setup and readiness; isolated run-specific database only; GitHub Actions secret `MONGODB_TEST_URI` is not yet configured, so real integration test is skipped |
-| GitHub Actions static/unit verification | DONE | Run #105 passed: syntax, 30 tests passed, 0 failed, 1 real-DB test skipped because secret is missing; npm audit found 0 vulnerabilities. Run: https://github.com/strongthink106-web/strong-think-/actions/runs/48306827983 |
-| Verify real Atlas connection, validators, indexes, unique constraints and readiness | BLOCKED | Waiting for owner to add test-only MongoDB URI and allow GitHub Actions network access |
-| Production DB URI configuration | PENDING | Not needed for Phase 3 CI test; will be set on the actual app host when deployment is authorized |
+| Add official MongoDB Node.js driver | DONE | MongoDB Node.js driver 7.10.x; CI install succeeds; npm audit reports 0 vulnerabilities |
+| Build reusable MongoDB client lifecycle | DONE | Reusable client, bounded pool/timeouts, connect/ping, readiness ping, close lifecycle; verified against real Atlas |
+| Require explicit production database name | DONE | `MONGODB_DB_NAME` required in production; development default is `strong_think_mastermind_dev` |
+| Define database collections and BSON validators | DONE | 22 collections defined and created/verified in isolated test database `strong_think_mastermind_test`; validator rejects invalid documents |
+| Define tenant-scoped and unique indexes | DONE | Every declared index verified; duplicate unique keys rejected; same product key permitted across different tenant IDs |
+| Idempotent schema initialization | DONE | Second schema initialization created 0 collections and 0 indexes |
+| Connect API readiness to MongoDB | DONE | API injects MongoDB readiness; readiness requires successful ping and schema initialization; unavailable DB state returns not-ready |
+| Verify DB-unavailable readiness behavior | DONE | Real integration test confirms readiness is unavailable without URI and after closing a successfully connected MongoDB client; API readiness tests verify 503 on unavailable/failed dependency checks |
+| Real MongoDB Atlas integration test | DONE | GitHub Actions Run #116 executed real test using repository Actions secret `MONGODB_TEST_URI`; 31 passed, 0 failed, 0 skipped |
+| Static/unit, policy and storefront verification | DONE | Run #116: syntax checks, foundation policy checks and marketing/storefront verification all passed; npm audit 0 vulnerabilities |
 
-Phase 3 is NOT complete until the real MongoDB integration test executes successfully. No authentication, tenant authorization, job processing, backup, media, commerce or hosting deployment work is included in this phase.
+### Phase 3 acceptance evidence
+
+- GitHub Actions Run #116: https://github.com/strongthink106-web/strong-think-/actions/runs/48455945944
+- Verified branch: `production-foundation-audit`
+- Verified commit: `6b0d60e5447988ba5ced61197f2d24149ca048fc`
+- Real MongoDB integration test ran against the dedicated database `strong_think_mastermind_test`; it was not skipped.
+- Verified 22 declared collections, all declared indexes, schema validation rejection, unique constraint rejection, tenant-scoped uniqueness, idempotent initialization, successful ping readiness and unavailable readiness after client shutdown.
+- Test cleanup drops only collections in `strong_think_mastermind_test`. Existing databases including `fashion_house_mastermind` were not used or modified.
+- Production runtime environment variables `MONGODB_URI` and `MONGODB_DB_NAME` remain deployment configuration; no production deployment or live customer database was changed.
+- Main branch remains untouched; PR #1 remains unmerged.
+
+Phase 3 acceptance gate is passed. Do not begin Phase 4 until the owner explicitly authorizes it.
