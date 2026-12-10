@@ -160,6 +160,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Added a scoped collection adapter for tenant-owned reads, counts, inserts, updates and deletes. It binds the server-authorized tenant ObjectId to every filter and insert.
 - The adapter rejects nested client tenantId predicates, tenantId inserts/updates/renames, replacement writes, forged contexts and access to platform/security collections. Aggregations receive a server-injected leading tenant match; cross-collection escape and write stages are blocked.
 - RBAC permissions are bound to resource-specific collection allowlists; read-only permissions cannot mutate, and order permission cannot be used to access product collections.
+- Denied cross-tenant membership, role/permission and suspended-tenant access attempts create a `tenant.access.denied` audit event with actor, tenant, permission, reason and timestamp. Audit-store failure does not turn a denied request into an allowed request; centralized audit durability/alerting is Phase 8.
 - Added unit tests for CRUD scoping, read-only enforcement, collection-level RBAC and platform-owner boundary. Added real Atlas cross-tenant CRUD test with same-SKU records in separate tenants.
 - Product/order/customer/media HTTP resource endpoints do not exist yet. Every future resource API must authorize the relevant permission and use this adapter or an equivalently reviewed scoped repository.
 - Platform Owner Super Admin authentication and operations remain Phase 7, outside tenant RBAC.
@@ -181,7 +182,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ## Next action
 
-Phase 5 automated code work is complete for the current authorized scope. Manual operational checks (live Gmail OTP, deployment secrets, production HTTPS/session behavior, trusted proxy, platform base hostname, wildcard DNS/TLS and public host routing) are deferred to the owner. Tenant provisioning remains fail-closed until `PLATFORM_BASE_DOMAIN` is configured. Do not start Phase 6 or Phase 7 until separately authorized.
+Phase 5 automated code work is complete for the current authorized scope. Manual operational checks (live Gmail OTP, deployment secrets, production HTTPS/session behavior, trusted proxy, platform base hostname, wildcard DNS/TLS and public host routing) are deferred to the owner. Tenant provisioning remains fail-closed until `PLATFORM_BASE_DOMAIN` is configured. Phase 6 is now authorized and under active implementation in the current work cycle. Phase 7 remains not started and requires separate authorization.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
