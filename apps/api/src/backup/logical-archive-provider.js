@@ -158,12 +158,27 @@ export function createLogicalArchiveProvider({
   }
 
   async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedChecksum, expectedCollectionCounts, expectedIndexes, expectedCollectionDigests }) {
-    if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" || !/^phase9_restore_[a-z0-9_-]{1,48}$/i.test(targetDatabaseName)) {
+    if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" ||
+        !/^phase9_restore_[a-z0-9_-]{1,48}$/i.test(targetDatabaseName) || targetDatabaseName === sourceDatabaseName) {
       throw new Error("restore_target_must_be_isolated");
     }
+    if (typeof backupRef !== "string" || !/^logical-archive-[A-Za-z0-9._:-]{8,180}$/.test(backupRef) ||
+        typeof expectedChecksum !== "string" || !/^[a-f0-9]{64}$/i.test(expectedChecksum)) {
+      throw new Error("backup_restore_reference_invalid");
+    }
     if (!expectedCollectionCounts || !expectedIndexes || !expectedCollectionDigests ||
-        typeof expectedCollectionCounts !== "object" || typeof expectedIndexes !== "object" || typeof expectedCollectionDigests !== "object") {
+        typeof expectedCollectionCounts !== "object" || Array.isArray(expectedCollectionCounts) ||
+        typeof expectedIndexes !== "object" || Array.isArray(expectedIndexes) ||
+        typeof expectedCollectionDigests !== "object" || Array.isArray(expectedCollectionDigests)) {
       throw new Error("backup_restore_manifest_incomplete");
+    }
+    const expectedNames = Object.keys(expectedCollectionCounts).sort();
+    if (expectedNames.length < 1 || JSON.stringify(expectedNames) !== JSON.stringify(Object.keys(expectedIndexes).sort()) ||
+        JSON.stringify(expectedNames) !== JSON.stringify(Object.keys(expectedCollectionDigests).sort()) ||
+        expectedNames.some((name) => !Number.isSafeInteger(expectedCollectionCounts[name]) || expectedCollectionCounts[name] < 0 ||
+          !Array.isArray(expectedIndexes[name]) || typeof expectedCollectionDigests[name] !== "string" ||
+          !/^[a-f0-9]{64}$/i.test(expectedCollectionDigests[name]))) {
+      throw new Error("backup_restore_manifest_invalid");
     }
     const object = await storage.getObject({ key: objectKey(prefix, databaseName, backupRef) });
     if (!object?.found || !object.body) throw new Error("backup_archive_not_found");
