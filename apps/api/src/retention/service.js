@@ -14,7 +14,8 @@ const PRESERVED_AUDIT_ACTIONS = Object.freeze([
   "tenant.retention.completed",
   "tenant.retention.cancelled",
   "tenant.legal_hold.placed",
-  "tenant.legal_hold.released"
+  "tenant.legal_hold.released",
+  "tenant.legal_hold.reconciled"
 ]);
 
 function purgeFilter(collectionName, tenant) {
