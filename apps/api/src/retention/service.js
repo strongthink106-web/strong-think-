@@ -126,6 +126,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     if (typeof held !== "boolean") throw new TypeError("held must be boolean");
     if (typeof reasonCode !== "string" || !/^[a-z0-9_.-]{3,80}$/i.test(reasonCode)) throw new TypeError("Invalid reasonCode");
 
+    if (!held && typeof tombstoneStore?.removeLegalHold !== "function") {
+      throw new Error("legal_hold_marker_store_not_configured");
+    }
     let markerWritten = false;
     let markerWasAlreadyHeld = false;
     if (held) {
