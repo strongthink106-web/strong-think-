@@ -146,13 +146,13 @@ export function createAuthService({
       expectedHash: record.otpHash
     })) {
       const attempt = await otps.findOneAndUpdate(
-        { _id: record._id, consumedAt: { $exists: false }, attempts: { $lt: maxOtpAttempts } },
+        { _id: record._id, otpHash: record.otpHash, consumedAt: { $exists: false }, attempts: { $lt: maxOtpAttempts } },
         { $inc: { attempts: 1 } },
         { returnDocument: "after" }
       );
       if (attempt && attempt.attempts >= maxOtpAttempts) {
         await otps.updateOne(
-          { _id: record._id, consumedAt: { $exists: false }, attempts: { $gte: maxOtpAttempts } },
+          { _id: record._id, otpHash: record.otpHash, consumedAt: { $exists: false }, attempts: { $gte: maxOtpAttempts } },
           { $set: { consumedAt: verifiedAt } }
         );
       }
