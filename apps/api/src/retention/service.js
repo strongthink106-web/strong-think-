@@ -125,33 +125,71 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     validDate(at, "at");
     if (typeof held !== "boolean") throw new TypeError("held must be boolean");
     if (typeof reasonCode !== "string" || !/^[a-z0-9_.-]{3,80}$/i.test(reasonCode)) throw new TypeError("Invalid reasonCode");
-    const session = db.client.startSession();
-    try {
-      await session.withTransaction(async () => {
-        const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
-        if (!record) throw new Error("retention_case_not_found");
-        if (held && record.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
-        if (held) {
-          const deletionInProgress = await backupManifests.findOne(
-            { tenantIdsIncluded: tenant, state: "deletion_in_progress" },
-            { session, projection: { _id: 1 } }
-          );
-          if (deletionInProgress) throw new Error("backup_deletion_in_progress_legal_hold_rejected");
-        }
-        await backupManifests.updateMany(
-          { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
-          { $inc: { legalHoldFence: 1 }, $set: { legalHoldUpdatedAt: at } },
-          { session }
-        );
-        const holdChanged = await cases.updateOne(
-          { _id: record._id, tenantId: tenant, state: { $in: ["retaining", "deleting"] } },
-          { $set: { legalHold: held, legalHoldReasonCode: reasonCode, legalHoldUpdatedAt: at, updatedAt: at } },
-          { session }
-        );
-        if (holdChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
-        await audit.append({ actorType: "system", tenantId: tenant, action: held ? "tenant.legal_hold.placed" : "tenant.legal_hold.released", metadata: { reasonCode, lifecycleKey }, session });
+
+    let markerWritten = false;
+    let markerWasAlreadyHeld = false;
+    if (held) {
+      if (typeof tombstoneStore?.writeLegalHold !== "function") throw new Error("legal_hold_marker_store_not_configured");
+      const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } });
+      if (!currentCase) throw new Error("retention_case_not_found");
+      if (currentCase.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
+      const currentTenant = await tenants.findOne({ _id: tenant });
+      if (!currentTenant?.slug) throw new Error("legal_hold_tenant_not_found");
+      markerWasAlreadyHeld = currentCase.legalHold === true;
+      await tombstoneStore.writeLegalHold({
+        tenantId: String(tenant),
+        tenantSlug: currentTenant.slug,
+        lifecycleKey,
+        reasonCode,
+        suspendedAt: currentCase.suspendedAt,
+        retentionEndsAt: currentCase.retentionEndsAt,
+        backupRetentionEndsAt: currentCase.backupRetentionEndsAt,
+        placedAt: at
       });
-    } finally { await session.endSession(); }
+      markerWritten = true;
+    }
+
+    try {
+      const session = db.client.startSession();
+      try {
+        await session.withTransaction(async () => {
+          const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
+          if (!record) throw new Error("retention_case_not_found");
+          if (held && record.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
+          if (held) {
+            const deletionInProgress = await backupManifests.findOne(
+              { tenantIdsIncluded: tenant, state: "deletion_in_progress" },
+              { session, projection: { _id: 1 } }
+            );
+            if (deletionInProgress) throw new Error("backup_deletion_in_progress_legal_hold_rejected");
+          }
+          await backupManifests.updateMany(
+            { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
+            { $inc: { legalHoldFence: 1 }, $set: { legalHoldUpdatedAt: at } },
+            { session }
+          );
+          const holdChanged = await cases.updateOne(
+            { _id: record._id, tenantId: tenant, state: { $in: ["retaining", "deleting"] } },
+            { $set: { legalHold: held, legalHoldReasonCode: reasonCode, legalHoldUpdatedAt: at, updatedAt: at } },
+            { session }
+          );
+          if (holdChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
+          await audit.append({ actorType: "system", tenantId: tenant, action: held ? "tenant.legal_hold.placed" : "tenant.legal_hold.released", metadata: { reasonCode, lifecycleKey }, session });
+        });
+      } finally { await session.endSession(); }
+    } catch (error) {
+      if (markerWritten && !markerWasAlreadyHeld) {
+        try { await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey }); }
+        catch { throw new Error("legal_hold_marker_cleanup_failed"); }
+      }
+      throw error;
+    }
+
+    if (!held) {
+      if (typeof tombstoneStore?.removeLegalHold !== "function") throw new Error("legal_hold_marker_store_not_configured");
+      const removed = await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey });
+      if (!removed || (removed.deleted !== true && removed.alreadyAbsent !== true)) throw new Error("legal_hold_marker_release_failed");
+    }
     return { legalHold: held };
   }
 
