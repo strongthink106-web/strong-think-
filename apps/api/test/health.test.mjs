@@ -106,7 +106,7 @@ test("invalid port values are rejected", () => {
 test("production refuses to start without MongoDB and a strong session secret", () => {
   assert.throws(
     () => loadConfig({ APP_ENV: "production", PORT: "3000" }),
-    /SESSION_SECRET must be configured/
+    /SESSION_SECRET must contain at least 32 characters/
   );
   assert.throws(
     () => loadConfig({ APP_ENV: "production", PORT: "3000", SESSION_SECRET: "x".repeat(40) }),
