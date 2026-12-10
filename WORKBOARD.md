@@ -1,10 +1,10 @@
 # Workboard — Strong Think Mastermind
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current execution — PHASE 3: DATABASE ENGINE & DATA MODEL — IN PROGRESS
+## Current execution — PHASE 4: EMAIL OTP AUTHENTICATION & SESSION SYSTEM — IN PROGRESS
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -28,7 +28,7 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 1 | Repository Audit & Baseline Verification | COMPLETED — audit evidence recorded |
 | 2 | API Foundation & Request Security | COMPLETED — CI run #76/#77 passed |
 | 3 | Database Engine & Data Model | COMPLETED — real Atlas integration acceptance passed (Run #116) |
-| 4 | Email OTP Authentication & Sessions | PENDING |
+| 4 | Email OTP Authentication & Sessions | IN PROGRESS — owner authorized 2026-12-10 |
 | 5 | Tenant Registry & Store Ownership | PENDING |
 | 6 | Tenant Isolation & RBAC | PENDING |
 | 7 | Owner Super Admin Security & Control Foundation | PENDING |
@@ -44,6 +44,18 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 
 A later phase must not begin until the previous phase's acceptance gate passes and the owner explicitly approves the next phase.
 
+## Newly approved operational email requirement (cross-phase)
+
+The owner requires important platform incidents and system updates (MongoDB/database failures, API/site health failures, integration failures, background-job failures, security events, and recovery notices) to be delivered to the Owner by email. This is distinct from customer OTP/verification email. Phase 4 implements customer identity verification email only; the durable event/audit/job foundation belongs in Phase 8, and Owner Panel notification recipient/category/severity controls belong in Phase 15. Do not claim global alerting exists until event capture, durable delivery/retry, owner recipient configuration, redaction, deduplication, and end-to-end delivery are implemented and tested. The Owner Panel must allow authorized changes to notification recipients and alert categories without source-code edits. Never email secrets, OTPs, credentials, access tokens, or raw sensitive customer records. Classify and deduplicate alerts to prevent notification floods; provide critical alerts promptly and configurable warning/recovery summaries.
+
+### Phase 4 scope and current findings
+
+- Owner explicitly authorized Phase 4 on 2026-12-10.
+- Repository currently has `users` and `sessions` collections but no OTP collection, auth routes, OTP service, mail transport, or session middleware.
+- Existing `SESSION_SECRET` is only required in production config; session lifecycle and token hashing are not implemented.
+- Email provider credentials/configuration are not yet present in the repository. Use a provider-neutral adapter and never commit credentials. Real outbound delivery remains blocked until the Owner supplies/configures an approved SMTP or email API provider through deployment secrets.
+- Do not implement tenant ownership/RBAC (Phases 5–6), Owner Panel (Phase 15), or global incident alert delivery (Phase 8/15) as part of Phase 4.
+
 ## Existing static marketing/demo baseline (not production Gate 2 completion)
 
 | Task | Status | Evidence / notes |
@@ -51,7 +63,7 @@ A later phase must not begin until the previous phase's acceptance gate passes a
 | Create responsive marketing page structure | DONE | apps/web/index.html |
 | Implement premium responsive visual system | DONE | apps/web/styles.css |
 | Add mobile navigation and theme preview interactions | DONE | apps/web/app.js |
-| Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full production themes remain Phase 4 |
+| Add ten distinct theme concept previews | DONE | Ten category-specific preview compositions; full production themes remain Phase 11 |
 | Build interactive sample-data storefront preview for all ten categories | DONE | apps/web/store-preview.html, store-preview.css, store-preview.js; demo cart and checkout only |
 | Link each theme card to its interactive preview | DONE | apps/web/app.js adds category-specific preview links |
 | Automated storefront preview checks | DONE | GitHub Actions run #51 passed: syntax, 15 automated tests, foundation policy and website verification |
@@ -62,7 +74,7 @@ A later phase must not begin until the previous phase's acceptance gate passes a
 | CI website verification step | DONE | Workflow now runs npm run verify:web; GitHub Actions run #51 passed |
 | Security scope review | DONE | Current static-demo/API-bootstrap boundary and production launch blockers documented in SECURITY.md |
 | Browser/device visual QA | PENDING | Requires real browser review on mobile/desktop; not available in this automated GitHub runner |
-| Owner acceptance of main website | PENDING | Await user review before Phase 3 |
+| Owner acceptance of main website | PENDING | Await user review before Phase 4 |
 
 ## Approved business rules (source: owner's Final System Specification)
 
@@ -119,7 +131,7 @@ A later phase must not begin until the previous phase's acceptance gate passes a
 
 ## Next action
 
-Implement and verify Gate 1 from PRODUCTION-READINESS-PLAN.md. Do not treat the static storefront demo as a customer store, and do not start Gate 2 or the later integrations phase until the foundation acceptance evidence exists. Do not claim production readiness until real database, auth, tenant-isolation, browser E2E and backup-restore tests have passed in an isolated test environment.
+Continue Phase 4 authentication and session implementation on `production-foundation-audit`. Do not start Phase 5 until the Phase 4 acceptance gate passes and the owner explicitly authorizes it.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
