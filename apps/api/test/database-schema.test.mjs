@@ -179,6 +179,99 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
     );
 
+    // Phase 4 abuse controls: per-email and platform-wide hourly request ceilings.
+    let rateClock = new Date("2026-01-01T00:00:00.000Z");
+    const rateMailer = { sendVerification: async ({ otp }) => { deliveredOtp = otp; } };
+    const rateLimitedAuth = createAuthService({
+      db,
+      mailer: rateMailer,
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(rateClock),
+      maxOtpRequestsPerEmailPerHour: 2,
+      maxOtpRequestsPerHour: 10
+    });
+    await rateLimitedAuth.requestRegistrationOtp("rate.limit@example.test");
+    rateClock = new Date(rateClock.getTime() + 61_000);
+    await rateLimitedAuth.requestRegistrationOtp("rate.limit@example.test");
+    rateClock = new Date(rateClock.getTime() + 61_000);
+    await assert.rejects(
+      rateLimitedAuth.requestRegistrationOtp("rate.limit@example.test"),
+      (error) => error instanceof AuthError && error.code === "otp_rate_limited" && error.statusCode === 429
+    );
+
+    let globalClock = new Date("2026-01-02T00:00:00.000Z");
+    const globalLimitedAuth = createAuthService({
+      db,
+      mailer: rateMailer,
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(globalClock),
+      maxOtpRequestsPerEmailPerHour: 10,
+      maxOtpRequestsPerHour: 2
+    });
+    await globalLimitedAuth.requestRegistrationOtp("global.one@example.test");
+    await globalLimitedAuth.requestRegistrationOtp("global.two@example.test");
+    await assert.rejects(
+      globalLimitedAuth.requestRegistrationOtp("global.three@example.test"),
+      (error) => error instanceof AuthError && error.code === "otp_service_rate_limited" && error.statusCode === 429
+    );
+
+    // Failed provider delivery must invalidate the issued OTP immediately.
+    const failedDeliveryAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async () => { throw new Error("private SMTP credential detail"); } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date("2026-01-03T00:00:00.000Z")
+    });
+    await assert.rejects(
+      failedDeliveryAuth.requestRegistrationOtp("delivery.failure@example.test"),
+      (error) => error instanceof AuthError && error.code === "verification_email_unavailable" && error.statusCode === 503
+    );
+    const failedDeliveryOtp = await db.collection("email_otps").findOne({ emailNormalized: "delivery.failure@example.test" });
+    assert.ok(failedDeliveryOtp.consumedAt instanceof Date);
+    await assert.rejects(
+      failedDeliveryAuth.verifyRegistrationOtp({ email: "delivery.failure@example.test", otp: "123456" }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
+
+    // Concurrent verification requests may create exactly one session.
+    let raceOtp;
+    const raceAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { raceOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date("2026-01-04T00:00:00.000Z")
+    });
+    await raceAuth.requestRegistrationOtp("concurrent.verify@example.test");
+    const raceResults = await Promise.allSettled([
+      raceAuth.verifyRegistrationOtp({ email: "concurrent.verify@example.test", otp: raceOtp }),
+      raceAuth.verifyRegistrationOtp({ email: "concurrent.verify@example.test", otp: raceOtp })
+    ]);
+    assert.equal(raceResults.filter((result) => result.status === "fulfilled").length, 1);
+    assert.equal(raceResults.filter((result) => result.status === "rejected").length, 1);
+    const raceUser = await db.collection("users").findOne({ emailNormalized: "concurrent.verify@example.test" });
+    assert.equal(await db.collection("sessions").countDocuments({ userId: raceUser._id }), 1);
+
+    // Server-side session expiry is enforced even before the TTL monitor deletes the record.
+    let shortSessionClock = new Date("2026-01-05T00:00:00.000Z");
+    let shortSessionOtp;
+    const shortSessionAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { shortSessionOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(shortSessionClock),
+      sessionTtlMs: 1_000
+    });
+    await shortSessionAuth.requestRegistrationOtp("session.expiry@example.test");
+    const shortSession = await shortSessionAuth.verifyRegistrationOtp({ email: "session.expiry@example.test", otp: shortSessionOtp });
+    assert.ok(await shortSessionAuth.findActiveSession(shortSession.sessionToken));
+    shortSessionClock = new Date(shortSessionClock.getTime() + 1_001);
+    assert.equal(await shortSessionAuth.findActiveSession(shortSession.sessionToken), null);
+
     const repeated = await ensureDatabaseSchema(db);
     assert.equal(repeated.collections, collectionNames.length);
     assert.equal(repeated.createdCollections, 0);
