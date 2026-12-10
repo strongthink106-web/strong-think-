@@ -51,8 +51,14 @@ export function createAuditService({ db, now = () => new Date() }) {
     if (typeof action !== "string" || !ACTION_PATTERN.test(action) || action.length > 100) {
       throw new TypeError("Invalid audit action");
     }
+    const safeTopLevel = {
+      targetType: (value) => /^[a-z][a-z0-9_.-]{0,49}$/.test(value),
+      targetId: (value) => /^[a-f0-9]{24}$/i.test(value),
+      reason: (value) => /^[a-z][a-z0-9_.-]{0,119}$/.test(value),
+      requestId: (value) => /^[a-zA-Z0-9._:-]{1,100}$/.test(value)
+    };
     for (const [field, value] of Object.entries({ targetType, targetId, reason, requestId })) {
-      if (value !== undefined && (typeof value !== "string" || value.length > (field === "reason" ? 160 : 120))) {
+      if (value !== undefined && (typeof value !== "string" || !safeTopLevel[field](value))) {
         throw new TypeError("Invalid audit " + field);
       }
     }
