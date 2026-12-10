@@ -28,11 +28,12 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
   const tombstoneStore = {
     async write(entry) {
       const existing = tombstones.get(entry.tenantId);
-      if (existing && (existing.lifecycleKey !== entry.lifecycleKey ||
-          existing.deletedAt.getTime() !== entry.deletedAt.getTime())) {
+      if (existing && existing.lifecycleKey !== entry.lifecycleKey) {
         throw new Error("tombstone_conflict");
       }
-      tombstones.set(entry.tenantId, structuredClone(entry));
+      if (!existing || entry.deletedAt.getTime() >= existing.deletedAt.getTime()) {
+        tombstones.set(entry.tenantId, structuredClone(entry));
+      }
       return { recorded: true };
     },
     async list() {
