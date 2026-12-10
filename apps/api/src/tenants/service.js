@@ -1,5 +1,6 @@
 import { ObjectId } from "mongodb";
 import { createTenantAccessService, tenantScopedFilter } from "../authorization/tenant-access.js";
+import { createAuditService } from "../audit/service.js";
 
 const ALLOWED_CATEGORIES = new Set([
   "fashion", "cosmetics", "electronics", "restaurant", "grocery",
@@ -76,7 +77,7 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
   const memberships = db.collection("memberships");
   const stores = db.collection("stores");
   const settings = db.collection("store_settings");
-  const auditLogs = db.collection("audit_logs");
+  const audit = createAuditService({ db, now });
   const tenantAccess = createTenantAccessService({ db });
 
   async function createTenant({ ownerUserId, name, slug, category }) {
@@ -137,14 +138,22 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
         await memberships.insertOne(membership, { session });
         await stores.insertOne(store, { session });
         await settings.insertOne(storeSettings, { session });
-        await auditLogs.insertOne({
+        await audit.append({
+          actorType: "user",
           tenantId,
           actorId: userId,
           action: "tenant.created",
-          createdAt,
-          schemaVersion: 1,
-          metadata: { slug: normalizedSlug, category }
-        }, { session });
+          metadata: { slug: normalizedSlug, category },
+          session
+        });
+        await audit.recordEvent({
+          eventType: "tenant.created",
+          tenantId,
+          actorId: userId,
+          payload: { slug: normalizedSlug, category },
+          dedupeKey: "tenant.created:" + String(tenantId),
+          session
+        });
       });
     } catch (error) {
       if (error?.code === 11000) throw new TenantError("store_slug_unavailable", 409);
