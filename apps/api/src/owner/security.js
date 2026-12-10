@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ObjectId } from "mongodb";
+import { createAuditService } from "../audit/service.js";
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const OWNER_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -119,7 +120,7 @@ export function createOwnerSecurityService({
   const sessions = db.collection("owner_sessions");
   const users = db.collection("users");
   const rateLimits = db.collection("auth_rate_limits");
-  const audit = db.collection("audit_logs");
+  const audit = createAuditService({ db, now });
 
   function ownerEmail(email) {
     const normalized = String(email ?? "").trim().toLowerCase();
@@ -160,13 +161,22 @@ export function createOwnerSecurityService({
   }
 
   async function writeAudit(actorId, action, at, metadata = {}, session) {
-    await audit.insertOne({
-      actorId: userObjectId(actorId),
+    const id = userObjectId(actorId);
+    await audit.append({
+      actorType: "owner",
+      actorId: id,
       action,
       metadata,
-      createdAt: at,
-      schemaVersion: 1
-    }, session ? { session } : {});
+      session
+    });
+    await audit.recordEvent({
+      eventType: action,
+      actorId: id,
+      payload: metadata,
+      dedupeKey: action + ":" + String(id) + ":" + String(at.getTime()),
+      availableAt: at,
+      session
+    });
   }
 
   async function withOwnerTransaction(work) {
