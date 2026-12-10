@@ -139,6 +139,7 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
   async function listLegalHolds() {
     const entries = [];
     const identities = new Set();
+    const tenantIds = new Set();
     let continuationToken;
     do {
       const page = await storage.listObjects({ prefix: prefix + "/legal-holds/", continuationToken });
@@ -163,9 +164,11 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
         validateLegalHoldMarker(marker);
         const expectedKey = prefix + "/legal-holds/" + marker.tenantId.toLowerCase() + "/" + encodeURIComponent(marker.lifecycleKey) + ".json";
         if (key !== expectedKey) throw new Error("legal_hold_marker_key_mismatch");
-        const identity = marker.tenantId.toLowerCase() + ":" + marker.lifecycleKey;
-        if (identities.has(identity)) throw new Error("legal_hold_marker_duplicate");
+        const normalizedTenantId = marker.tenantId.toLowerCase();
+        const identity = normalizedTenantId + ":" + marker.lifecycleKey;
+        if (identities.has(identity) || tenantIds.has(normalizedTenantId)) throw new Error("legal_hold_marker_duplicate");
         identities.add(identity);
+        tenantIds.add(normalizedTenantId);
         entries.push(marker);
         if (entries.length > 100_000) throw new Error("legal_hold_marker_limit_exceeded");
       }
