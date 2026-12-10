@@ -245,6 +245,7 @@ test("Resend configuration requires a key and sender together", () => {
   );
   const configured = loadConfig({
     APP_ENV: "test",
+    SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
     RESEND_API_KEY: "re_test",
     EMAIL_FROM: "verify@example.test",
     OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
@@ -268,6 +269,7 @@ test("Gmail SMTP configuration requires all credentials and a strong OTP pepper"
   );
   const configured = loadConfig({
     APP_ENV: "test",
+    SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
     SMTP_HOST: "smtp.gmail.com",
     SMTP_PORT: "465",
     SMTP_SECURE: "true",
@@ -286,6 +288,7 @@ test("Gmail SMTP configuration requires all credentials and a strong OTP pepper"
 test("email configuration rejects insecure SMTP and simultaneous providers", () => {
   const base = {
     APP_ENV: "test",
+    SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
     SMTP_HOST: "smtp.gmail.com",
     SMTP_USER: "sender@gmail.com",
     SMTP_APP_PASSWORD: "app-password",
@@ -305,4 +308,40 @@ test("platform base domain accepts only a hostname", () => {
     () => loadConfig({ APP_ENV: "test", PLATFORM_BASE_DOMAIN: "https://store.example.test/path" }),
     /must be a hostname only/
   );
+});
+
+
+test("configured email providers require a strong session secret in every environment", () => {
+  assert.throws(() => loadConfig({
+    APP_ENV: "development",
+    RESEND_API_KEY: "re_test",
+    EMAIL_FROM: "verify@example.test",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  }), /SESSION_SECRET must contain at least 32 characters/);
+});
+
+test("Gmail app-password spaces are normalized and Gmail TLS uses port 465", () => {
+  const configured = loadConfig({
+    APP_ENV: "test",
+    SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
+    SMTP_HOST: "smtp.gmail.com",
+    SMTP_PORT: "465",
+    SMTP_SECURE: "true",
+    SMTP_USER: "sender@gmail.com",
+    SMTP_APP_PASSWORD: "abcd efgh ijkl mnop",
+    EMAIL_FROM: "sender@gmail.com",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  });
+  assert.equal(configured.smtpAppPassword, "abcdefghijklmnop");
+  assert.throws(() => loadConfig({
+    APP_ENV: "test",
+    SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
+    SMTP_HOST: "smtp.gmail.com",
+    SMTP_PORT: "587",
+    SMTP_SECURE: "true",
+    SMTP_USER: "sender@gmail.com",
+    SMTP_APP_PASSWORD: "abcdefghijklmnop",
+    EMAIL_FROM: "sender@gmail.com",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  }), /Gmail SMTP with implicit TLS must use port 465/);
 });
