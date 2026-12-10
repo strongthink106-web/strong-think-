@@ -788,6 +788,19 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
     assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.mfa.enabled" }), 1);
     assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.session.issued" }), 2);
     assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.session.revoked" }), 1);
+    const issuedAudit = await db.collection("audit_logs").findOne({ actorId: userId, action: "owner.session.issued", "metadata.targetId": String(storedOwnerSession._id) });
+    assert.deepEqual(issuedAudit.metadata, {
+      targetType: "owner_session",
+      targetId: String(storedOwnerSession._id),
+      reason: "owner_verified_totp_login"
+    });
+    const enabledAudit = await db.collection("audit_logs").findOne({ actorId: userId, action: "owner.mfa.enabled" });
+    assert.deepEqual(enabledAudit.metadata, {
+      targetType: "owner_account",
+      targetId: String(userId),
+      reason: "owner_verified_totp_factor"
+    });
+
     const secondaryEmail = "phase7.rate." + new ObjectId().toHexString() + "@example.test";
     const secondaryUser = {
       _id: new ObjectId(),
