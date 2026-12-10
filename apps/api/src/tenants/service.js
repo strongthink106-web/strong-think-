@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { createTenantAccessService } from "../authorization/tenant-access.js";
 
 const ALLOWED_CATEGORIES = new Set([
   "fashion", "cosmetics", "electronics", "restaurant", "grocery",
@@ -76,6 +77,7 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
   const stores = db.collection("stores");
   const settings = db.collection("store_settings");
   const auditLogs = db.collection("audit_logs");
+  const tenantAccess = createTenantAccessService({ db });
 
   async function createTenant({ ownerUserId, name, slug, category }) {
     const userId = toObjectId(ownerUserId);
@@ -167,18 +169,14 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
   }
 
   async function getTenantForUser({ ownerUserId, tenantId: requestedTenantId }) {
-    const userId = toObjectId(ownerUserId);
-    let tenantObjectId;
-    try {
-      tenantObjectId = toObjectId(requestedTenantId);
-    } catch {
-      return null;
-    }
-    const membership = await memberships.findOne({ tenantId: tenantObjectId, userId, status: "active" });
-    if (!membership) return null;
-    const tenant = await tenants.findOne({ _id: tenantObjectId, status: { $ne: "deleted" } });
+    const access = await tenantAccess.authorizeTenantAccess({
+      userId: ownerUserId,
+      tenantId: requestedTenantId,
+      permission: "tenant:read"
+    });
+    const tenant = await tenants.findOne({ _id: access.tenantId, status: { $ne: "deleted" } });
     if (!tenant) return null;
-    const store = await stores.findOne({ tenantId: tenantObjectId });
+    const store = await stores.findOne({ tenantId: access.tenantId });
     return tenantView(tenant, store);
   }
 
