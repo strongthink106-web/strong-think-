@@ -387,6 +387,18 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_service_rate_limited" && error.statusCode === 429
     );
 
+    // Exhausting anonymous signup capacity must not block an existing customer login.
+    await db.collection("users").insertOne({
+      emailNormalized: "quota.login@example.test",
+      status: "active",
+      emailVerifiedAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      schemaVersion: 1
+    });
+    await globalLimitedAuth.requestLoginOtp("quota.login@example.test");
+    assert.match(deliveredOtp, /^\\d{6}$/);
+
     let dailyClock = new Date("2027-01-06T00:00:00.000Z");
     const dailyLimitedAuth = createAuthService({
       db,
