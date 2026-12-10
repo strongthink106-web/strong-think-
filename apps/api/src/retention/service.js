@@ -209,6 +209,13 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (record.retentionEndsAt > at) throw new Error("tenant_retention_period_active");
         const current = await tenants.findOne({ _id: tenant, status: "suspended" }, { session });
         if (!current) throw new Error("suspended_tenant_required");
+        if (!tombstoneStore || typeof tombstoneStore.write !== "function") {
+          throw new Error("deletion_tombstone_store_not_configured");
+        }
+        if (typeof deleteMediaObjects !== "function") {
+          const mediaCount = await db.collection("media_assets").countDocuments({ tenantId: tenant }, { session });
+          if (mediaCount > 0) throw new Error("media_deletion_adapter_required");
+        }
         if (record.mediaDeletionPending) {
           outcome = { state: "deleting", collection: "media_assets", completed: false, resumeMediaDeletion: record.mediaDeletionPending };
           return;
