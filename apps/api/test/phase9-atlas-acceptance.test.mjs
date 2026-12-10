@@ -330,6 +330,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       backupRetentionEndsAt: new Date(now.getTime() + 30 * DAY)
     });
     await db.collection("tenants").updateOne({ _id: heldTenant }, { $set: { status: "active" } });
+    await db.collection("retention_cases").updateOne(
+      { tenantId: heldTenant, lifecycleKey: heldLifecycle },
+      { $set: { legalHold: false, legalHoldReasonCode: "stale-backup-state" } }
+    );
     const heldRestore = await retention.reconcileRestoredTenants({ at: new Date(now.getTime() + 1), maxBatchesPerTenant: 200 });
     assert.ok(heldRestore.pending.some((item) => item.tenantId === String(heldTenant) && item.reason === "legal_hold"));
     assert.equal((await db.collection("tenants").findOne({ _id: heldTenant })).status, "suspended");
