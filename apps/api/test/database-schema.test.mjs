@@ -1229,7 +1229,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.equal((await db.collection("tenants").findOne({ _id: renewalTenantId })).status, "active");
 
     const backup = createBackupService({ db, now });
-    const expiresAt = new Date(at.getTime() + 1000);
+    const expiresAt = new Date(at.getTime() + 60 * 24 * 60 * 60 * 1000 + 1);
     assert.equal((await backup.register({ provider: "mongodb-atlas", backupRef, databaseName: "strong_think_mastermind_test", createdAt: at, expiresAt })).duplicate, false);
     assert.equal((await backup.register({ provider: "mongodb-atlas", backupRef, databaseName: "strong_think_mastermind_test", createdAt: at, expiresAt })).duplicate, true);
     await assert.rejects(backup.confirmProviderBackup({ backupRef, checksum: "bad", at }), /SHA-256/);
