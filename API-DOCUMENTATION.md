@@ -1,8 +1,8 @@
-# API Documentation — Phase 1 Bootstrap
+# API Documentation — Current API Foundation
 
 Local base URL: http://localhost:3000
 
-The current API process is a minimal liveness bootstrap. It is not the completed Mastermind Core API.
+The API now includes database readiness, email OTP registration/session endpoints and the initial tenant registry. It is not yet the completed Mastermind Core API or production customer experience.
 
 ## GET /healthz
 
@@ -20,7 +20,7 @@ This endpoint does not prove database, queue, email or object-storage availabili
 
 ## GET /readyz
 
-Returns HTTP 503 in Phase 1. The application deliberately does not claim readiness until a real database connection and required dependency checks are implemented.
+Returns HTTP 200 only when MongoDB ping and schema initialization are ready; otherwise returns HTTP 503.
 
 Example response before database configuration:
 
@@ -43,6 +43,26 @@ Example response before database configuration:
 
 Unknown paths return HTTP 404 with a stable machine-readable error field and a request ID. Internal errors must not expose stack traces or secrets to clients.
 
+## Email authentication
+
+- POST /auth/register — accepts email and optional language ("bn" or "en"); sends a 6-digit OTP. OTP lifetime is 10 minutes, resend cooldown is 60 seconds, and verification is limited to five attempts.
+- POST /auth/verify — accepts email and OTP; consumes the OTP once and sets the `__Host-stm_session` Secure, HttpOnly, SameSite=Lax cookie.
+- GET /auth/me — returns the authenticated account from the server-side session cookie.
+- POST /auth/logout — revokes the current session and clears the cookie.
+- Sessions expire after 30 days. They are browser-cookie sessions, not indefinite sessions.
+- Configure exactly one email provider: Resend, or SMTP. For Gmail SMTP use SMTP_HOST=smtp.gmail.com, SMTP_PORT=465, SMTP_SECURE=true, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM (must match SMTP_USER), OTP_PEPPER and SESSION_SECRET. Use a Google App Password, never a Gmail sign-in password. Keep all credentials in hosting secrets.
+
+## Tenant registry and store ownership
+
+- GET /tenants — lists only tenants for the authenticated account.
+- POST /tenants — creates a tenant and its primary store. JSON fields: name, slug and category. Allowed categories: fashion, cosmetics, electronics, restaurant, grocery, jewellery, footwear, home, perfume, general.
+- GET /tenants/{tenantId} — returns a tenant only when the authenticated account has an active membership.
+- Tenant creation writes tenant, owner membership, primary store, default store settings and a tenant-created audit event in one MongoDB transaction.
+- Customer subdomains are derived server-side as {slug}.{PLATFORM_BASE_DOMAIN}. Configure one platform-owned shared base hostname; customers do not provide or purchase a domain for each store.
+- The owner user ID is derived from the authenticated server-side session. Any ownerUserId or tenantId in a request body is not accepted as proof of authority.
+- The initial tenant role is owner. Only explicit owner permissions are granted; unknown roles and permissions are denied. Suspended tenants are readable for status display but cannot perform write actions.
+- Tenant-scoped query filters must be created with a server-resolved tenant ID; client-supplied tenant scope cannot override the filter.
+
 ## Planned API areas (not implemented)
 
 - /auth/* — registration, OTP, login and sessions.
@@ -53,4 +73,4 @@ Unknown paths return HTTP 404 with a stable machine-readable error field and a r
 - /subscriptions/* — plan state and entitlements.
 - /admin/* — platform owner controls with explicit platform authorization.
 
-Every tenant-facing endpoint will derive tenant scope from trusted server-side context and enforce membership/role checks. The planned route list is not evidence those routes exist today.
+Every tenant-facing endpoint will derive tenant scope from trusted server-side context and enforce membership/role checks. The remaining planned route list is not evidence those routes exist today. Real external Gmail delivery still requires deployment secrets and an independent recipient-inbox test before customer registration is enabled.
