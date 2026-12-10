@@ -158,7 +158,7 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
 
   async function listTenantsForUser(ownerUserId) {
     const userId = toObjectId(ownerUserId);
-    const owned = await memberships.find({ userId, status: "active" }).toArray();
+    const owned = await memberships.find({ userId, status: "active", role: "owner" }).toArray();
     if (!owned.length) return [];
     const tenantIds = owned.map((membership) => membership.tenantId);
     const [tenantRows, storeRows] = await Promise.all([
