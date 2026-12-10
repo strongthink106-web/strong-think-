@@ -94,6 +94,33 @@ export function loadConfig(env = process.env) {
     throw new Error("MONGODB_DB_NAME must be 1-64 letters, numbers, underscores or hyphens");
   }
 
+  const ownerEmails = String(env.OWNER_EMAILS ?? "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  if (ownerEmails.some((email) => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) {
+    throw new Error("OWNER_EMAILS must contain valid comma-separated email addresses");
+  }
+  if (new Set(ownerEmails).size !== ownerEmails.length) {
+    throw new Error("OWNER_EMAILS must not contain duplicate addresses");
+  }
+  const ownerMfaEncryptionKeyRaw = String(env.OWNER_MFA_ENCRYPTION_KEY ?? "").trim();
+  let ownerMfaEncryptionKey = null;
+  if (ownerEmails.length) {
+    if (!/^[A-Za-z0-9+/]{43}=$/.test(ownerMfaEncryptionKeyRaw)) {
+      throw new Error("OWNER_MFA_ENCRYPTION_KEY must be a Base64-encoded 32-byte key when OWNER_EMAILS is configured");
+    }
+    ownerMfaEncryptionKey = Buffer.from(ownerMfaEncryptionKeyRaw, "base64");
+    if (ownerMfaEncryptionKey.length !== 32 || ownerMfaEncryptionKey.toString("base64") !== ownerMfaEncryptionKeyRaw) {
+      throw new Error("OWNER_MFA_ENCRYPTION_KEY must be a canonical Base64-encoded 32-byte key");
+    }
+    if (ownerMfaEncryptionKeyRaw === sessionSecretValue || ownerMfaEncryptionKeyRaw === String(env.OTP_PEPPER ?? "")) {
+      throw new Error("Owner MFA encryption key must be independent from other platform secrets");
+    }
+  } else if (ownerMfaEncryptionKeyRaw) {
+    throw new Error("OWNER_MFA_ENCRYPTION_KEY cannot be configured without OWNER_EMAILS");
+  }
+
   const allowedOrigins = String(env.ALLOWED_ORIGINS ?? "")
     .split(",")
     .map((origin) => origin.trim())
@@ -125,6 +152,8 @@ export function loadConfig(env = process.env) {
     emailFrom,
     emailProvider: resendConfigured ? "resend" : smtpConfigured ? "smtp" : null,
     emailConfigured,
+    ownerEmails: Object.freeze(ownerEmails),
+    ownerMfaEncryptionKey,
     allowedOrigins: Object.freeze(allowedOrigins),
     requestTimeoutMs: 15_000,
     headersTimeoutMs: 10_000,
