@@ -39,6 +39,28 @@ const definitions = {
       schemaVersion: { bsonType: "int", minimum: 1 }
     }
   },
+  owner_mfa: {
+    required: ["userId", "state", "encryptedSecret", "lastUsedStep", "createdAt", "updatedAt", "schemaVersion"],
+    properties: {
+      userId: objectId,
+      state: string,
+      encryptedSecret: {
+        bsonType: "object",
+        required: ["algorithm", "iv", "ciphertext", "authTag"],
+        properties: { algorithm: string, iv: string, ciphertext: string, authTag: string }
+      },
+      pendingExpiresAt: date,
+      enabledAt: date,
+      lastUsedStep: number,
+      createdAt: date,
+      updatedAt: date,
+      schemaVersion: { bsonType: "int", minimum: 1 }
+    }
+  },
+  owner_sessions: {
+    required: ["userId", "tokenHash", "expiresAt", "createdAt", "schemaVersion"],
+    properties: { userId: objectId, tokenHash: string, expiresAt: date, revokedAt: date, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
+  },
   auth_rate_limits: {
     required: ["scope", "count", "windowEndsAt", "expiresAt", "createdAt", "schemaVersion"],
     properties: {
@@ -141,6 +163,15 @@ const indexes = {
   email_otps: [
     { key: { emailNormalized: 1, purpose: 1 }, name: "uq_email_otps_email_purpose", unique: true },
     { key: { expiresAt: 1 }, name: "ttl_email_otps_expires_at", expireAfterSeconds: 0 }
+  ],
+  owner_mfa: [
+    { key: { userId: 1 }, name: "uq_owner_mfa_user", unique: true },
+    { key: { state: 1, pendingExpiresAt: 1 }, name: "ix_owner_mfa_state_expiry" }
+  ],
+  owner_sessions: [
+    { key: { tokenHash: 1 }, name: "uq_owner_sessions_token_hash", unique: true },
+    { key: { expiresAt: 1 }, name: "ttl_owner_sessions_expires_at", expireAfterSeconds: 0 },
+    { key: { userId: 1, revokedAt: 1 }, name: "ix_owner_sessions_user_revoked" }
   ],
   auth_rate_limits: [
     { key: { expiresAt: 1 }, name: "ttl_auth_rate_limits_expires_at", expireAfterSeconds: 0 },
