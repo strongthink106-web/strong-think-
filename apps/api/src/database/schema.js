@@ -25,6 +25,20 @@ const definitions = {
     required: ["userId", "tokenHash", "expiresAt", "createdAt", "schemaVersion"],
     properties: { userId: objectId, tokenHash: string, expiresAt: date, revokedAt: date, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
   },
+  email_otps: {
+    required: ["emailNormalized", "purpose", "otpHash", "expiresAt", "attempts", "resendAfter", "createdAt", "schemaVersion"],
+    properties: {
+      emailNormalized: string,
+      purpose: string,
+      otpHash: string,
+      expiresAt: date,
+      attempts: { bsonType: "int", minimum: 0 },
+      resendAfter: date,
+      consumedAt: date,
+      createdAt: date,
+      schemaVersion: { bsonType: "int", minimum: 1 }
+    }
+  },
   tenants: {
     required: ["slug", "status", "createdAt", "updatedAt", "schemaVersion"],
     properties: { slug: string, status: string, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
@@ -112,6 +126,10 @@ const indexes = {
     { key: { tokenHash: 1 }, name: "uq_sessions_token_hash", unique: true },
     { key: { expiresAt: 1 }, name: "ttl_sessions_expires_at", expireAfterSeconds: 0 },
     { key: { userId: 1, revokedAt: 1 }, name: "ix_sessions_user_revoked" }
+  ],
+  email_otps: [
+    { key: { emailNormalized: 1, purpose: 1 }, name: "uq_email_otps_email_purpose", unique: true },
+    { key: { expiresAt: 1 }, name: "ttl_email_otps_expires_at", expireAfterSeconds: 0 }
   ],
   tenants: [
     { key: { slug: 1 }, name: "uq_tenants_slug", unique: true },
