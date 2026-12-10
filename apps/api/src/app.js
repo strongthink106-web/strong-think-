@@ -150,7 +150,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
         return;
       }
       const body = parseJsonBody(requestBody);
-      if (request.method === "POST" && ["/auth/register", "/auth/verify"].includes(pathname) && body === null) {
+      if (request.method === "POST" && ["/auth/register", "/auth/verify", "/auth/login", "/auth/login/verify"].includes(pathname) && body === null) {
         sendJson(response, 400, { error: "invalid_json", requestId });
         return;
       }
@@ -160,8 +160,14 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
           sendJson(response, 202, { status: "verification_sent", expiresInSeconds: result.expiresInSeconds, requestId });
           return;
         }
-        if (request.method === "POST" && pathname === "/auth/verify") {
-          const result = await auth.verifyRegistrationOtp({ email: body.email, otp: body.otp });
+        if (request.method === "POST" && pathname === "/auth/login") {
+          const result = await auth.requestLoginOtp(body.email, body.language === "bn" ? "bn" : "en");
+          sendJson(response, 202, { status: "verification_sent", expiresInSeconds: result.expiresInSeconds, requestId });
+          return;
+        }
+        if (request.method === "POST" && ["/auth/verify", "/auth/login/verify"].includes(pathname)) {
+          const verify = pathname === "/auth/verify" ? auth.verifyRegistrationOtp : auth.verifyLoginOtp;
+          const result = await verify({ email: body.email, otp: body.otp });
           const maxAge = Math.max(0, Math.floor((result.expiresAt.getTime() - Date.now()) / 1000));
           const cookie = "__Host-stm_session=" + encodeURIComponent(result.sessionToken) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + maxAge;
           response.setHeader("set-cookie", cookie);
