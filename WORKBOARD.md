@@ -151,15 +151,24 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Added HTTP negative tests proving tenant creation rejects missing/untrusted browser Origin before session lookup or provisioning.
 - Tenant provisioning remains disabled with HTTP 503 until the platform's shared base hostname is configured. Wildcard DNS/TLS and public store host routing are not yet deployed.
 
-## PHASE 6 — Tenant Isolation & RBAC — FOUNDATION IMPLEMENTED AND CI-VERIFIED
+## PHASE 6 — Tenant Isolation & RBAC — HARDENING IN PROGRESS
 
-- Added server-side tenant access service. Access requires a valid session user, an active membership, a non-deleted tenant and an explicit role permission.
-- The only enabled first-release tenant role is `owner`; unknown roles and unknown permissions are denied. No staff accounts or extra roles were added.
-- Suspended tenants are readable for status display but tenant write permissions are denied.
-- Added `tenantScopedFilter` helper that binds a server-resolved ObjectId and rejects client attempts to override `tenantId`.
-- Tenant detail API uses the RBAC service; foreign users and revoked memberships receive a non-disclosing 404.
-- Tests cover foreign user, revoked membership, unknown role/permission, suspended tenant and tenant-scope override denial.
-- Resource-specific catalog/order/media/job isolation must be applied as those APIs are implemented in later phases; this foundation does not claim those future routes already exist.
+- Existing RBAC foundation retained and hardened rather than rewritten.
+- Access contexts are minted by the tenant access service and tracked privately; a plain object with a tenantId cannot forge authorization.
+- Explicit tenant permissions remain separate from platform-owner permissions. Unknown roles and permissions fail closed.
+- Suspended tenants retain tenant-status read and customer data export during the approved retention window; commerce/configuration operations are denied.
+- Added a scoped collection adapter for tenant-owned reads, counts, inserts, updates and deletes. It binds the server-authorized tenant ObjectId to every filter and insert.
+- The adapter rejects nested client tenantId predicates, tenantId inserts/updates/renames, replacement writes, forged contexts and access to platform/security collections.
+- RBAC permissions are bound to resource-specific collection allowlists; read-only permissions cannot mutate, and order permission cannot be used to access product collections.
+- Added unit tests for CRUD scoping, read-only enforcement, collection-level RBAC and platform-owner boundary. Added real Atlas cross-tenant CRUD test with same-SKU records in separate tenants.
+- Product/order/customer/media HTTP resource endpoints do not exist yet. Every future resource API must authorize the relevant permission and use this adapter or an equivalently reviewed scoped repository.
+- Platform Owner Super Admin authentication and operations remain Phase 7, outside tenant RBAC.
+
+### Phase 6 current acceptance state
+
+- Automated implementation and test additions are committed on `production-foundation-audit`; final CI verification is pending.
+- Acceptance remains OPEN until the final CI run confirms unit tests and the real MongoDB Atlas negative isolation test (not skipped).
+- Manual browser/production tests remain deferred. No production deployment or merge is authorized.
 
 ### Phase 4–6 verification evidence
 
