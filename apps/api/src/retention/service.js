@@ -36,10 +36,11 @@ function mediaKeys(asset) {
   return [...new Set(keys)];
 }
 
-export function createRetentionService({ db, now = () => new Date(), batchSize = 100, deleteMediaObjects }) {
+export function createRetentionService({ db, now = () => new Date(), batchSize = 100, deleteMediaObjects, tombstoneStore }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Retention service requires transactional MongoDB");
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 500) throw new TypeError("batchSize must be 1–500");
   if (deleteMediaObjects !== undefined && typeof deleteMediaObjects !== "function") throw new TypeError("deleteMediaObjects must be a function");
+  if (tombstoneStore !== undefined && (!tombstoneStore || typeof tombstoneStore.write !== "function" || typeof tombstoneStore.list !== "function")) throw new TypeError("tombstoneStore must implement write and list");
   const tenants = db.collection("tenants");
   const cases = db.collection("retention_cases");
   const audit = createAuditService({ db, now });
@@ -156,6 +157,15 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           ));
           if (remaining.some((count) => count !== 0)) throw new Error("tenant_purge_incomplete");
           const backupRetentionEndsAt = new Date(at.getTime() + 30 * DAY_MS);
+          if (!tombstoneStore || typeof tombstoneStore.write !== "function") throw new Error("deletion_tombstone_store_not_configured");
+          const tombstone = await tombstoneStore.write({
+            tenantId: String(tenant),
+            tenantSlug: current.slug,
+            lifecycleKey,
+            deletedAt: at,
+            backupRetentionEndsAt
+          });
+          if (!tombstone || tombstone.recorded !== true) throw new Error("deletion_tombstone_not_confirmed");
           const changed = await tenants.updateOne(
             { _id: tenant, status: "suspended" },
             { $set: { status: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
@@ -257,5 +267,101 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     return outcome;
   }
 
-  return Object.freeze({ createSuspensionCase, placeLegalHold, cancelForRenewal, purgeBatch, purgeCollections: PURGE_COLLECTIONS });
+  async function reconcileRestoredTenants({ at = now(), maxBatchesPerTenant = 10_000 } = {}) {
+    validDate(at, "at");
+    if (!tombstoneStore || typeof tombstoneStore.list !== "function") throw new Error("deletion_tombstone_store_not_configured");
+    if (!Number.isInteger(maxBatchesPerTenant) || maxBatchesPerTenant < 1 || maxBatchesPerTenant > 10_000) throw new TypeError("maxBatchesPerTenant must be 1–10000");
+    const tombstones = await tombstoneStore.list();
+    if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
+    const summary = { examined: 0, reconciled: 0, alreadyConsistent: 0, pending: [] };
+
+    for (const tombstone of tombstones) {
+      summary.examined += 1;
+      const tenant = objectId(tombstone.tenantId);
+      if (typeof tombstone.lifecycleKey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(tombstone.lifecycleKey)) throw new Error("deletion_tombstone_lifecycle_invalid");
+      validDate(tombstone.deletedAt, "tombstone.deletedAt");
+      validDate(tombstone.backupRetentionEndsAt, "tombstone.backupRetentionEndsAt");
+
+      const current = await tenants.findOne({ _id: tenant });
+      const record = await cases.findOne({ tenantId: tenant, lifecycleKey: tombstone.lifecycleKey });
+      const remaining = await Promise.all(PURGE_COLLECTIONS.map((name) =>
+        db.collection(name).countDocuments(
+          name === "audit_logs"
+            ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
+            : name === "payment_records"
+              ? { tenantId: tenant, legalRetentionRequired: { $ne: true } }
+              : name === "background_jobs"
+                ? { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } }
+                : { tenantId: tenant }
+        )
+      ));
+      if (current?.status === "deleted" && record?.state === "deleted" && remaining.every((count) => count === 0)) {
+        summary.alreadyConsistent += 1;
+        continue;
+      }
+
+      const slug = current?.slug ?? tombstone.tenantSlug;
+      if (typeof slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error("deletion_tombstone_slug_invalid");
+      const session = db.client.startSession();
+      try {
+        await session.withTransaction(async () => {
+          const existingTenant = await tenants.findOne({ _id: tenant }, { session });
+          if (!existingTenant) {
+            await tenants.insertOne({
+              _id: tenant,
+              slug,
+              status: "suspended",
+              suspendedAt: tombstone.deletedAt,
+              retentionEndsAt: new Date(0),
+              backupRetentionEndsAt: tombstone.backupRetentionEndsAt,
+              createdAt: tombstone.deletedAt,
+              updatedAt: at,
+              schemaVersion: 1
+            }, { session });
+          } else {
+            await tenants.updateOne(
+              { _id: tenant },
+              { $set: { status: "suspended", suspendedAt: tombstone.deletedAt, retentionEndsAt: new Date(0), backupRetentionEndsAt: tombstone.backupRetentionEndsAt, updatedAt: at } },
+              { session }
+            );
+          }
+          const existingCase = await cases.findOne({ tenantId: tenant, lifecycleKey: tombstone.lifecycleKey }, { session });
+          if (!existingCase) {
+            await cases.insertOne({
+              tenantId: tenant,
+              lifecycleKey: tombstone.lifecycleKey,
+              state: "deleting",
+              suspendedAt: tombstone.deletedAt,
+              retentionEndsAt: new Date(0),
+              backupRetentionEndsAt: tombstone.backupRetentionEndsAt,
+              legalHold: false,
+              collectionIndex: 0,
+              createdAt: tombstone.deletedAt,
+              updatedAt: at,
+              schemaVersion: 1
+            }, { session });
+          } else {
+            await cases.updateOne(
+              { _id: existingCase._id, tenantId: tenant },
+              { $set: { state: "deleting", legalHold: false, collectionIndex: 0, retentionEndsAt: new Date(0), updatedAt: at, restoreReconciledAt: at } },
+              { session }
+            );
+          }
+        });
+      } finally {
+        await session.endSession();
+      }
+
+      let completed = false;
+      for (let batch = 0; batch < maxBatchesPerTenant; batch += 1) {
+        const result = await purgeBatch({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey, at });
+        if (result.completed) { completed = true; break; }
+      }
+      if (completed) summary.reconciled += 1;
+      else summary.pending.push({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey });
+    }
+    return summary;
+  }
+
+  return Object.freeze({ createSuspensionCase, placeLegalHold, cancelForRenewal, purgeBatch, reconcileRestoredTenants, purgeCollections: PURGE_COLLECTIONS });
 }
