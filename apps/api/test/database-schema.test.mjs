@@ -595,3 +595,46 @@ test("database client reports unavailable when no URI is configured", async () =
   assert.deepEqual(await database.readiness(), { database: "unavailable" });
   await assert.rejects(database.connect(), /MONGODB_URI is not configured/);
 });
+
+
+test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipReason }, async () => {
+  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  try {
+    const db = await database.connect();
+    await ensureDatabaseSchema(db);
+    const { createTenantAccessService } = await import("../src/authorization/tenant-access.js");
+    const tenantA = new ObjectId(), tenantB = new ObjectId(), userA = new ObjectId(), userB = new ObjectId();
+    const now = new Date();
+    await db.collection("tenants").insertMany([
+      { _id: tenantA, slug: "isolation-a", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 },
+      { _id: tenantB, slug: "isolation-b", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 }
+    ]);
+    await db.collection("memberships").insertMany([
+      { tenantId: tenantA, userId: userA, role: "owner", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 },
+      { tenantId: tenantB, userId: userB, role: "owner", status: "active", createdAt: now, updatedAt: now, schemaVersion: 1 }
+    ]);
+    await db.collection("products").insertMany([
+      { tenantId: tenantA, productKey: "shared-sku", title: "A private product", createdAt: now, updatedAt: now, schemaVersion: 1 },
+      { tenantId: tenantB, productKey: "shared-sku", title: "B private product", createdAt: now, updatedAt: now, schemaVersion: 1 }
+    ]);
+    const access = createTenantAccessService({ db });
+    const a = await access.authorizeTenantAccess({ userId: String(userA), tenantId: String(tenantA), permission: "catalog:write" });
+    const b = await access.authorizeTenantAccess({ userId: String(userB), tenantId: String(tenantB), permission: "catalog:write" });
+    const scopedA = access.collectionForAccess(a, "products");
+    assert.equal(await scopedA.countDocuments({}), 1);
+    assert.equal((await scopedA.findOne({ productKey: "shared-sku" })).title, "A private product");
+    assert.equal(await scopedA.findOne({ title: "B private product" }), null);
+    await scopedA.updateOne({ productKey: "shared-sku" }, { $set: { title: "A updated" } });
+    assert.equal(await db.collection("products").findOne({ tenantId: tenantB, title: "B private product" }) !== null, true);
+    assert.equal(await db.collection("products").findOne({ tenantId: tenantA, title: "A updated" }) !== null, true);
+    await scopedA.deleteOne({ productKey: "shared-sku" });
+    assert.equal(await db.collection("products").countDocuments({ tenantId: tenantA }), 0);
+    assert.equal(await db.collection("products").countDocuments({ tenantId: tenantB }), 1);
+    const scopedB = access.collectionForAccess(b, "products");
+    assert.equal((await scopedB.findOne({ productKey: "shared-sku" })).title, "B private product");
+    await assert.rejects(scopedA.updateMany({}, { $set: { tenantId: tenantB } }), /server-controlled/);
+    await assert.rejects(scopedA.deleteMany({ tenantId: tenantB }), /server-controlled/);
+  } finally {
+    await database.close();
+  }
+});
