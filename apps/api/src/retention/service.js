@@ -155,8 +155,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     return { legalHold: held };
   }
 
-  async function cancelForRenewal({ tenantId, lifecycleKey, reasonCode, at = now() }) {
+  async function cancelForRenewal({ tenantId, lifecycleKey, renewalSubscriptionId, reasonCode, at = now() }) {
     const tenant = objectId(tenantId);
+    const renewalId = objectId(renewalSubscriptionId);
     validDate(at, "at");
     if (typeof reasonCode !== "string" || !/^[a-z0-9_.-]{3,80}$/i.test(reasonCode)) throw new TypeError("Invalid reasonCode");
     const session = db.client.startSession();
@@ -164,6 +165,13 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       await session.withTransaction(async () => {
         const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: "retaining", retentionEndsAt: { $gt: at }, legalHold: false }, { session });
         if (!record) throw new Error("retention_case_not_cancellable");
+        const renewal = await db.collection("subscriptions").findOne(
+          { _id: renewalId, tenantId: tenant, status: "active", expiresAt: { $gt: at } },
+          { session }
+        );
+        if (!renewal || !(renewal.createdAt instanceof Date) || renewal.createdAt < record.suspendedAt) {
+          throw new Error("verified_renewal_subscription_required");
+        }
         const changed = await tenants.updateOne(
           { _id: tenant, status: "suspended" },
           { $set: { status: "active", updatedAt: at }, $unset: { suspendedAt: "", retentionEndsAt: "", backupRetentionEndsAt: "" } },
