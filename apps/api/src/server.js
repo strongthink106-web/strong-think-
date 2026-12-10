@@ -21,9 +21,13 @@ let tenantService = null;
 let ownerSecurityService = null;
 let retentionRuntime = null;
 let retentionReady = false;
+let backupReady = false;
 const readiness = async () => {
   const checks = await database.readiness();
-  if (config.appEnv === "production") checks.retention = retentionReady ? "ok" : "unavailable";
+  if (config.appEnv === "production") {
+    checks.retention = retentionReady ? "ok" : "unavailable";
+    checks.backup = backupReady ? "ok" : "unavailable";
+  }
   return checks;
 };
 const authUnavailable = () => new AuthError("authentication_unavailable", 503);
