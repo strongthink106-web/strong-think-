@@ -4,6 +4,7 @@ import { ObjectId } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
 import { createAuthService, AuthError } from "../src/auth/service.js";
+import { createTenantService, TenantError } from "../src/tenants/service.js";
 
 const uri = process.env.MONGODB_TEST_URI;
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
@@ -31,6 +32,42 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
 
     const names = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map((item) => item.name));
     for (const name of collectionNames) assert.ok(names.has(name), `missing collection: ${name}`);
+
+    const tenantService = createTenantService({ db, platformBaseDomain: "platform.example.test" });
+    const ownerA = new ObjectId();
+    const ownerB = new ObjectId();
+    await assert.rejects(
+      tenantService.createTenant({ ownerUserId: String(ownerA), name: "Bad Slug", slug: "admin", category: "fashion" }),
+      (error) => error instanceof TenantError && error.code === "invalid_or_reserved_store_slug"
+    );
+    const ownedTenant = await tenantService.createTenant({
+      ownerUserId: String(ownerA),
+      name: "Owner A Fashion",
+      slug: "owner-a-fashion",
+      category: "fashion"
+    });
+    assert.equal(ownedTenant.store.host, "owner-a-fashion.platform.example.test");
+    assert.equal(ownedTenant.status, "active");
+    const otherTenant = await tenantService.createTenant({
+      ownerUserId: String(ownerB),
+      name: "Owner B Restaurant",
+      slug: "owner-b-restaurant",
+      category: "restaurant"
+    });
+    assert.equal((await tenantService.listTenantsForUser(String(ownerA))).length, 1);
+    assert.equal((await tenantService.listTenantsForUser(String(ownerA)))[0].id, ownedTenant.id);
+    assert.equal(await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: otherTenant.id }), null);
+    assert.equal((await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id })).id, ownedTenant.id);
+    assert.equal(await db.collection("memberships").countDocuments({ tenantId: new ObjectId(ownedTenant.id), userId: ownerA, role: "owner", status: "active" }), 1);
+    assert.equal(await db.collection("stores").countDocuments({ tenantId: new ObjectId(ownedTenant.id), canonicalHost: "owner-a-fashion.platform.example.test" }), 1);
+    assert.equal(await db.collection("store_settings").countDocuments({ tenantId: new ObjectId(ownedTenant.id) }), 1);
+    assert.equal(await db.collection("audit_logs").countDocuments({ tenantId: new ObjectId(ownedTenant.id), action: "tenant.created" }), 1);
+    await db.collection("memberships").updateOne(
+      { tenantId: new ObjectId(ownedTenant.id), userId: ownerA },
+      { $set: { status: "revoked" } }
+    );
+    assert.equal((await tenantService.listTenantsForUser(String(ownerA))).length, 0);
+    assert.equal(await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id }), null);
 
     const tenants = db.collection("tenants");
     const tenant = { slug: "integration-tenant", status: "active", createdAt: new Date(), updatedAt: new Date(), schemaVersion: 1 };
