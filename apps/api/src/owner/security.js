@@ -239,26 +239,26 @@ export function createOwnerSecurityService({
   async function createOwnerSession({ userId, email, code }) {
     const user = await loadEligibleOwner(userId, email);
     const at = now();
-    const id = user._id;
-    const record = await mfa.findOne({ userId: id, state: "enabled" });
+    await recordAttemptLimit(userId, at);
+    const record = await mfa.findOne({ userId: user._id, state: "enabled" });
     if (!record) throw new OwnerSecurityError("owner_mfa_setup_required", 403);
     const secret = decryptTotpSecret(record.encryptedSecret, encryptionKey);
     const step = verifyTotp(secret, code, at);
-    if (step === null) {
-      await recordAttemptLimit(userId, at);
-      throw new OwnerSecurityError("owner_mfa_invalid_code", 401);
-    }
-    const consumed = await mfa.updateOne(
-      { _id: record._id, state: "enabled", lastUsedStep: { $lt: step } },
-      { $set: { lastUsedStep: step, updatedAt: at } }
-    );
-    if (consumed.modifiedCount !== 1) throw new OwnerSecurityError("owner_mfa_code_replayed", 409);
+    if (step === null) throw new OwnerSecurityError("owner_mfa_invalid_code", 401);
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(at.getTime() + sessionTtlMs);
     const tokenHash = createHmac("sha256", sessionSecret).update(token).digest("hex");
-    await writeAudit(userId, "owner.session.issued", at);
-    await sessions.insertOne({ userId: id, tokenHash, expiresAt, createdAt: at, schemaVersion: 1 });
-    return { token, expiresAt, owner: { id: String(id), email: user.emailNormalized } };
+    await withOwnerTransaction(async (session) => {
+      const consumed = await mfa.updateOne(
+        { _id: record._id, state: "enabled", lastUsedStep: { $lt: step } },
+        { $set: { lastUsedStep: step, updatedAt: at } },
+        { session }
+      );
+      if (consumed.modifiedCount !== 1) throw new OwnerSecurityError("owner_mfa_code_replayed", 409);
+      await sessions.insertOne({ userId: user._id, tokenHash, expiresAt, createdAt: at, schemaVersion: 1 }, { session });
+      await writeAudit(userId, "owner.session.issued", at, {}, session);
+    });
+    return { token, expiresAt, owner: { id: String(user._id), email: user.emailNormalized } };
   }
 
   async function findOwnerSession(token) {
@@ -278,11 +278,18 @@ export function createOwnerSecurityService({
     if (typeof token !== "string" || token.length < 32) return false;
     const at = now();
     const tokenHash = createHmac("sha256", sessionSecret).update(token).digest("hex");
-    const session = await sessions.findOne({ tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: at } });
-    if (!session) return false;
-    await writeAudit(String(session.userId), "owner.session.revocation_requested", at);
-    const result = await sessions.updateOne({ _id: session._id, revokedAt: { $exists: false }, expiresAt: { $gt: at } }, { $set: { revokedAt: at } });
-    return result.modifiedCount === 1;
+    const sessionRecord = await sessions.findOne({ tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: at } });
+    if (!sessionRecord) return false;
+    return withOwnerTransaction(async (session) => {
+      const result = await sessions.updateOne(
+        { _id: sessionRecord._id, revokedAt: { $exists: false }, expiresAt: { $gt: at } },
+        { $set: { revokedAt: at } },
+        { session }
+      );
+      if (result.modifiedCount !== 1) return false;
+      await writeAudit(String(sessionRecord.userId), "owner.session.revoked", at, {}, session);
+      return true;
+    });
   }
 
   async function getMfaStatus({ userId, email }) {
