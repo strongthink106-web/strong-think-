@@ -4,7 +4,7 @@
 
 A planned multi-tenant commerce platform: each business operates its own branded online store while the Strong Think Mastermind Core centrally governs tenant boundaries, platform rules, automation and operational controls.
 
-> Current status: production rebaseline is active. The current repository contains a static marketing website, sample-data storefront previews and a liveness-only API bootstrap. It is not yet a sellable production store builder. The first two delivery gates are being expanded to include real database-backed identity, tenant isolation, storefront publishing and commerce. See PRODUCTION-READINESS-PLAN.md. Do not accept real customers or orders until those gates pass.
+> Current status: production rebaseline is active. The repository now contains a static marketing website, sample-data storefront previews, MongoDB readiness, email OTP authentication, 30-day sessions, initial tenant/store provisioning and owner-membership RBAC. It is not yet a sellable production store builder: live email delivery, hostname routing, customer dashboard, storefront publishing, commerce, subscriptions and owner operations still require completion and verification. See PRODUCTION-READINESS-PLAN.md. Do not accept real customers or orders until the remaining gates pass.
 
 ## Product principles
 
@@ -17,7 +17,7 @@ A planned multi-tenant commerce platform: each business operates its own branded
 
 ## Repository structure
 
-    apps/api/                 Phase 1 API liveness bootstrap and tests
+    apps/api/                 Node API, MongoDB foundation, OTP auth, tenant registry and tests
     apps/web/                 Phase 2 marketing site and sample storefront previews
     scripts/                  Repository, foundation and website verification
     .github/workflows/        Continuous integration
