@@ -67,7 +67,12 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       sessionSecret: "integration-session-secret-with-more-than-32-characters",
       now: () => new Date(clock)
     });
+    await assert.rejects(auth.requestRegistrationOtp("not-an-email"), (error) => error instanceof AuthError && error.code === "invalid_email");
     await auth.requestRegistrationOtp("Phase4.User@Example.test", "en");
+    await assert.rejects(
+      auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: "bad" }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
     assert.match(deliveredOtp, /^\d{6}$/);
     const otpRecord = await db.collection("email_otps").findOne({ emailNormalized: "phase4.user@example.test" });
     assert.ok(otpRecord);
@@ -94,6 +99,27 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     );
     assert.equal(await auth.revokeSession(verified.sessionToken), true);
     assert.equal(await auth.findActiveSession(verified.sessionToken), null);
+
+    const limitedAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { deliveredOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(clock),
+      maxOtpAttempts: 5
+    });
+    await limitedAuth.requestRegistrationOtp("attempt.limit@example.test");
+    const limitedOtp = deliveredOtp;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await assert.rejects(
+        limitedAuth.verifyRegistrationOtp({ email: "attempt.limit@example.test", otp: "999999" }),
+        (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+      );
+    }
+    await assert.rejects(
+      limitedAuth.verifyRegistrationOtp({ email: "attempt.limit@example.test", otp: limitedOtp }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
 
     const expiringAuth = createAuthService({
       db,
