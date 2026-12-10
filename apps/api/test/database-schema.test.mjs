@@ -1174,6 +1174,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
   const database = createDatabase({ uri, databaseName: testDatabaseName, log: { info() {}, warn() {}, error() {} } });
   const tenantId = new ObjectId();
   const renewalTenantId = new ObjectId();
+  let blockedTenantId;
   const lifecycleKey = "phase9-lifecycle-" + tenantId.toHexString();
   const renewalKey = "phase9-renewal-" + renewalTenantId.toHexString();
   const backupRef = "phase9-backup-" + tenantId.toHexString();
@@ -1227,12 +1228,18 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     await db.collection("media_assets").insertOne({ tenantId, objectKey: "phase9-delete-media", derivedObjectKeys: ["phase9-delete-thumbnail"], mimeType: "image/jpeg", bytes: 100, createdAt: at, updatedAt: at, schemaVersion: 1 });
 
     const purgeAt = new Date(retentionEnd.getTime() + 1);
+    await assert.rejects(retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: new Date(retentionEnd.getTime() - 1) }), /tenant_retention_period_active/);
     await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: true, reasonCode: "legal_review", at: purgeAt });
     await assert.rejects(retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt }), /legal_hold_blocks_deletion/);
     await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: false, reasonCode: "review_complete", at: purgeAt });
 
     let result;
     let maximumBatchDelete = 0;
+    const concurrentBatches = await Promise.all([
+      retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt }),
+      retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt })
+    ]);
+    for (const batch of concurrentBatches) maximumBatchDelete = Math.max(maximumBatchDelete, batch.deletedCount ?? 0);
     for (let i = 0; i < 40; i += 1) {
       result = await retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt });
       maximumBatchDelete = Math.max(maximumBatchDelete, result.deletedCount);
@@ -1270,6 +1277,33 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.equal((await db.collection("tenants").findOne({ _id: tenantId })).status, "deleted");
     assert.equal((await db.collection("retention_cases").findOne({ tenantId, lifecycleKey })).state, "deleted");
     assert.ok(await db.collection("audit_logs").findOne({ tenantId, action: "tenant.retention.completed" }));
+
+    blockedTenantId = new ObjectId();
+    const blockedLifecycleKey = "phase9-media-blocked-" + blockedTenantId.toHexString();
+    await db.collection("tenants").insertOne({
+      _id: blockedTenantId, slug: "phase9-media-blocked-" + blockedTenantId.toHexString(),
+      status: "active", createdAt: at, updatedAt: at, schemaVersion: 1
+    });
+    await db.collection("media_assets").insertOne({
+      tenantId: blockedTenantId, objectKey: "phase9-no-delete-adapter",
+      mimeType: "image/jpeg", bytes: 10, createdAt: at, updatedAt: at, schemaVersion: 1
+    });
+    await retention.createSuspensionCase({
+      tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at
+    });
+    const blockedRetention = createRetentionService({ db, now, batchSize: 1, tombstoneStore });
+    let mediaAdapterBlocked = false;
+    for (let i = 0; i < 40; i += 1) {
+      try {
+        await blockedRetention.purgeBatch({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, at: purgeAt });
+      } catch (error) {
+        if (error.message === "media_deletion_adapter_required") { mediaAdapterBlocked = true; break; }
+        throw error;
+      }
+    }
+    assert.equal(mediaAdapterBlocked, true);
+    assert.equal((await db.collection("tenants").findOne({ _id: blockedTenantId })).status, "suspended");
+    assert.equal(await db.collection("media_assets").countDocuments({ tenantId: blockedTenantId }), 1);
 
     const renewal = await retention.createSuspensionCase({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, graceEndsAt, at });
     assert.equal(renewal.state, "retaining");
@@ -1314,7 +1348,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
       await db.collection("backup_manifests").deleteMany({ backupRef: { $in: [backupRef, "phase9-held-backup-" + renewalTenantId.toHexString()] } });
       await db.collection("audit_logs").deleteMany({ "metadata.backupRef": { $in: [backupRef, "phase9-held-backup-" + renewalTenantId.toHexString()] } });
-      await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId] } });
+      await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId, ...(blockedTenantId ? [blockedTenantId] : [])] } });
       for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "media_assets", "audit_logs", "outbox_events"]) {
         await db.collection(name).deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
       }
