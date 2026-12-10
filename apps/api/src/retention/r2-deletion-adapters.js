@@ -134,7 +134,8 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
       let existing;
       try { existing = JSON.parse(await readText(existingObject.body)); }
       catch { throw new Error("legal_hold_marker_invalid_json"); }
-      if (existing.state === "released" && new Date(existing.releasedAt) >= entry.placedAt) {
+      if ((existing.state === "released" && new Date(existing.releasedAt) >= entry.placedAt) ||
+          (existing.state !== "released" && existing.placedAt && new Date(existing.placedAt) > entry.placedAt)) {
         throw new Error("stale_legal_hold_marker_write");
       }
     }
