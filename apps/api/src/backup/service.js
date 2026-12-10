@@ -31,7 +31,7 @@ export function createBackupService({ db, now = () => new Date() }) {
     if (typeof checksum !== "string" || !/^[a-f0-9]{64}$/i.test(checksum)) throw new TypeError("checksum must be a SHA-256 hex digest");
     const result = await manifests.updateOne({ provider: "mongodb-atlas", backupRef, state: "registered" }, { $set: { state: "provider_confirmed", checksum: checksum.toLowerCase(), providerConfirmedAt: at } });
     if (result.matchedCount !== 1) throw new Error("backup_manifest_not_confirmable");
-    await audit.append({ actorType: "system", action: "backup.provider_confirmed", metadata: { provider: "mongodb-atlas" } });
+    await audit.append({ actorType: "system", action: "backup.provider_confirmed", metadata: { provider: "mongodb-atlas", backupRef } });
     return { state: "provider_confirmed" };
   }
 
