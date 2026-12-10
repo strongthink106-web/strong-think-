@@ -61,13 +61,14 @@ test("verification creates a secure HttpOnly cookie without returning the sessio
       body: JSON.stringify({ email: "user@example.test", otp: "123456" })
     });
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).user, { id: "user-1", email: "user@example.test" });
+    const payload = await response.json();
+    assert.deepEqual(payload.user, { id: "user-1", email: "user@example.test" });
     const cookie = response.headers.get("set-cookie");
     assert.match(cookie, /__Host-stm_session=/);
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /Secure/);
     assert.match(cookie, /SameSite=Lax/);
-    assert.equal(JSON.stringify(await response.json()).includes("sessionToken"), false);
+    assert.equal(JSON.stringify(payload).includes("sessionToken"), false);
   });
 });
 
