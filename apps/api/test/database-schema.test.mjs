@@ -1202,6 +1202,11 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       tombstoneStore
     });
     const graceEndsAt = new Date(at.getTime() - 1);
+    const subscriptionExpiresAt = new Date(graceEndsAt.getTime() - 7 * 24 * 60 * 60 * 1000);
+    await db.collection("subscriptions").insertMany([
+      { tenantId, status: "expired", expiresAt: subscriptionExpiresAt, createdAt: at, updatedAt: at, schemaVersion: 1 },
+      { tenantId: renewalTenantId, status: "expired", expiresAt: subscriptionExpiresAt, createdAt: at, updatedAt: at, schemaVersion: 1 }
+    ]);
     await assert.rejects(
       retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt: new Date(at.getTime() + 1), at }),
       /tenant_grace_period_not_finished/
@@ -1284,6 +1289,22 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       _id: blockedTenantId, slug: "phase9-media-blocked-" + blockedTenantId.toHexString(),
       status: "active", createdAt: at, updatedAt: at, schemaVersion: 1
     });
+    await assert.rejects(
+      retention.createSuspensionCase({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at: purgeAt }),
+      /tenant_subscription_record_required/
+    );
+    await db.collection("subscriptions").insertOne({
+      tenantId: blockedTenantId, status: "active", expiresAt: new Date(at.getTime() + 24 * 60 * 60 * 1000),
+      createdAt: at, updatedAt: at, schemaVersion: 1
+    });
+    await assert.rejects(
+      retention.createSuspensionCase({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at: purgeAt }),
+      /tenant_subscription_still_active/
+    );
+    await db.collection("subscriptions").updateOne(
+      { tenantId: blockedTenantId },
+      { $set: { status: "expired", expiresAt: subscriptionExpiresAt, updatedAt: at } }
+    );
     await db.collection("media_assets").insertOne({
       tenantId: blockedTenantId, objectKey: "phase9-no-delete-adapter",
       mimeType: "image/jpeg", bytes: 10, createdAt: at, updatedAt: at, schemaVersion: 1
