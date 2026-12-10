@@ -247,13 +247,16 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
           return;
         }
 
+        if (request.method === "POST" && pathname === "/owner/logout") {
+          const token = readOwnerSessionCookie(request);
+          if (token) await ownerSecurity.revokeOwnerSession(token);
+          response.setHeader("set-cookie", "__Host-stm_owner_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+          sendJson(response, 200, { status: "logged_out", requestId });
+          return;
+        }
+
         const session = await auth.findActiveSession(readSessionCookie(request));
         if (!session) {
-          if (request.method === "POST" && pathname === "/owner/logout") {
-            response.setHeader("set-cookie", "__Host-stm_owner_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
-            sendJson(response, 200, { status: "logged_out", requestId });
-            return;
-          }
           sendJson(response, 401, { error: "unauthenticated", requestId });
           return;
         }
