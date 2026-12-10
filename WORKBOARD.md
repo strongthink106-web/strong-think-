@@ -134,9 +134,39 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Required deployment secrets/configuration: `RESEND_API_KEY` (secret), `OTP_PEPPER` (secret, at least 32 characters), `SESSION_SECRET` (secret, at least 32 characters), and `EMAIL_FROM` (verified sender address). Missing provider configuration leaves OTP endpoints safely unavailable (503); it does not silently pretend to send.
 - Automated Resend adapter tests use a mocked fetch; they verify request shape, Bangla template, malformed OTP rejection, and provider-error redaction. This is not a live Resend delivery test. Real delivery remains NOT VERIFIED until the owner adds Resend credentials and verifies a sending domain.
 
+## PHASE 5 — Tenant Registry & Store Ownership — IMPLEMENTED AND CI-VERIFIED
+
+- Added validated `PLATFORM_BASE_DOMAIN` configuration. Customer store hostnames are derived server-side as `{slug}.{PLATFORM_BASE_DOMAIN}`; customers do not submit their own host or owner ID.
+- Added tenant provisioning service with strict store-name, slug, reserved-slug and category validation.
+- Tenant creation writes the tenant, owner membership, primary store, default store settings and `tenant.created` audit record in one MongoDB transaction.
+- Added authenticated API routes: `GET /tenants`, `POST /tenants`, and `GET /tenants/:tenantId`.
+- Owner identity is taken from the verified server-side session. A browser-supplied `ownerUserId` is ignored.
+- Added transaction-backed Atlas integration coverage for tenant/store/membership/settings/audit creation, owner listing, duplicate/cross-owner visibility checks and membership revocation.
+- Tenant provisioning remains disabled with HTTP 503 until the platform's shared base hostname is configured. Wildcard DNS/TLS and public store host routing are not yet deployed.
+
+## PHASE 6 — Tenant Isolation & RBAC — FOUNDATION IMPLEMENTED AND CI-VERIFIED
+
+- Added server-side tenant access service. Access requires a valid session user, an active membership, a non-deleted tenant and an explicit role permission.
+- The only enabled first-release tenant role is `owner`; unknown roles and unknown permissions are denied. No staff accounts or extra roles were added.
+- Suspended tenants are readable for status display but tenant write permissions are denied.
+- Added `tenantScopedFilter` helper that binds a server-resolved ObjectId and rejects client attempts to override `tenantId`.
+- Tenant detail API uses the RBAC service; foreign users and revoked memberships receive a non-disclosing 404.
+- Tests cover foreign user, revoked membership, unknown role/permission, suspended tenant and tenant-scope override denial.
+- Resource-specific catalog/order/media/job isolation must be applied as those APIs are implemented in later phases; this foundation does not claim those future routes already exist.
+
+### Phase 4–6 verification evidence
+
+- GitHub Actions Run #259: https://github.com/strongthink106-web/strong-think-/actions/runs/48487504950
+- Verified commit: `8ada7254a7f830924da48ebd728c635540907c34`.
+- Node.js 26 syntax checks passed; **64 tests passed, 0 failed, 0 skipped**; foundation policy checks and marketing/storefront verification passed; npm audit reported **0 vulnerabilities**.
+- The real MongoDB Atlas integration test ran using the dedicated `strong_think_mastermind_test` database and verified the tenant provisioning transaction and membership boundaries.
+- Phase 4 automated code acceptance, Phase 5 tenant registry acceptance, and Phase 6 current-scope RBAC acceptance are passed.
+- Operational blocker: Gmail SMTP has not been configured in a deployment environment and no independent recipient inbox has yet received an OTP. Public registration must remain disabled until this live delivery check passes.
+- No production deployment or merge was performed. Main remains untouched; PR #1 remains unmerged.
+
 ## Next action
 
-Phase 4 code acceptance is passed. Begin Phase 5 Tenant Registry & Store Ownership on the same working branch. Keep live Gmail delivery as a pre-production operational check; do not enable public registration until a real external inbox receives and verifies an OTP.
+Phase 4–6 code work is complete for the current approved scope. Before enabling registration or tenant provisioning, configure runtime MongoDB/secrets, complete a real Gmail OTP inbox test, and set the platform's shared base hostname plus wildcard DNS/TLS. Do not start Phase 7 until separately authorized.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
