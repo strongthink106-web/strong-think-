@@ -180,7 +180,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     );
 
     // A stale failed verification must not increment attempts on a newly issued OTP.
-    let staleClock = new Date("2026-01-07T00:00:00.000Z");
+    let staleClock = new Date("2027-01-07T00:00:00.000Z");
     let staleOtp;
     let releaseStaleRead;
     let notifyStaleRead;
@@ -233,7 +233,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.notEqual(freshOtpRecord.otpHash, oldStaleOtpHash);
 
     // Phase 4 abuse controls: per-email and platform-wide hourly request ceilings.
-    let rateClock = new Date("2026-01-01T00:00:00.000Z");
+    let rateClock = new Date("2027-01-01T00:00:00.000Z");
     const rateMailer = { sendVerification: async ({ otp }) => { deliveredOtp = otp; } };
     const rateLimitedAuth = createAuthService({
       db,
@@ -258,7 +258,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       mailer: rateMailer,
       otpPepper: "integration-otp-pepper-with-more-than-32-characters",
       sessionSecret: "integration-session-secret-with-more-than-32-characters",
-      now: () => new Date("2026-01-08T00:00:00.000Z"),
+      now: () => new Date("2027-01-08T00:00:00.000Z"),
       maxOtpRequestsPerEmailPerHour: 10,
       maxOtpRequestsPerEmailPerDay: 10,
       maxOtpRequestsPerHour: 5,
@@ -272,7 +272,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(burstResults.filter((result) => result.status === "fulfilled").length, 5);
     assert.equal(burstResults.filter((result) => result.status === "rejected" && result.reason?.code === "otp_service_rate_limited").length, 15);
 
-    let emailDailyClock = new Date("2026-01-01T00:00:00.000Z");
+    let emailDailyClock = new Date("2027-01-01T00:00:00.000Z");
     const emailDailyLimitedAuth = createAuthService({
       db,
       mailer: rateMailer,
@@ -293,7 +293,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_daily_rate_limited" && error.statusCode === 429
     );
 
-    let globalClock = new Date("2026-01-02T00:00:00.000Z");
+    let globalClock = new Date("2027-01-02T00:00:00.000Z");
     const globalLimitedAuth = createAuthService({
       db,
       mailer: rateMailer,
@@ -310,7 +310,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_service_rate_limited" && error.statusCode === 429
     );
 
-    let dailyClock = new Date("2026-01-06T00:00:00.000Z");
+    let dailyClock = new Date("2027-01-06T00:00:00.000Z");
     const dailyLimitedAuth = createAuthService({
       db,
       mailer: rateMailer,
@@ -335,7 +335,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       mailer: { sendVerification: async () => { throw new Error("private SMTP credential detail"); } },
       otpPepper: "integration-otp-pepper-with-more-than-32-characters",
       sessionSecret: "integration-session-secret-with-more-than-32-characters",
-      now: () => new Date("2026-01-03T00:00:00.000Z")
+      now: () => new Date("2027-01-03T00:00:00.000Z")
     });
     await assert.rejects(
       failedDeliveryAuth.requestRegistrationOtp("delivery.failure@example.test"),
@@ -355,7 +355,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       mailer: { sendVerification: async ({ otp }) => { raceOtp = otp; } },
       otpPepper: "integration-otp-pepper-with-more-than-32-characters",
       sessionSecret: "integration-session-secret-with-more-than-32-characters",
-      now: () => new Date("2026-01-04T00:00:00.000Z")
+      now: () => new Date("2027-01-04T00:00:00.000Z")
     });
     await raceAuth.requestRegistrationOtp("concurrent.verify@example.test");
     const raceResults = await Promise.allSettled([
@@ -368,7 +368,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(await db.collection("sessions").countDocuments({ userId: raceUser._id }), 1);
 
     // Server-side session expiry is enforced even before the TTL monitor deletes the record.
-    let shortSessionClock = new Date("2026-01-05T00:00:00.000Z");
+    let shortSessionClock = new Date("2027-01-05T00:00:00.000Z");
     let shortSessionOtp;
     const shortSessionAuth = createAuthService({
       db,
