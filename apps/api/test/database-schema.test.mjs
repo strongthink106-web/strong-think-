@@ -10,6 +10,8 @@ import { createAuditService } from "../src/audit/service.js";
 import { createOutboxWorker } from "../src/audit/outbox-worker.js";
 import { createJobQueue, JobLeaseError } from "../src/jobs/queue.js";
 import { createJobWorker } from "../src/jobs/worker.js";
+import { createRetentionService } from "../src/retention/service.js";
+import { createBackupService } from "../src/backup/service.js";
 
 
 function totpForTest(secret, at) {
@@ -1151,6 +1153,93 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
       await db.collection("outbox_events").deleteMany({ dedupeKey: { $regex: "^phase8-" } });
       await db.collection("background_jobs").deleteMany({ tenantId });
       await db.collection("background_jobs").deleteMany({ idempotencyKey: { $regex: "^phase8-" } });
+    }
+    await database.close();
+  }
+});
+
+
+test("real MongoDB retention lifecycle, legal holds, resumable purge and backup verification", { skip: skipReason }, async () => {
+  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  const tenantId = new ObjectId();
+  const renewalTenantId = new ObjectId();
+  const lifecycleKey = "phase9-lifecycle-" + tenantId.toHexString();
+  const renewalKey = "phase9-renewal-" + renewalTenantId.toHexString();
+  const backupRef = "phase9-backup-" + tenantId.toHexString();
+  const at = new Date("2026-12-10T12:00:00.000Z");
+  let db;
+  try {
+    db = await database.connect();
+    await ensureDatabaseSchema(db);
+    const now = () => new Date(at);
+    await db.collection("tenants").insertMany([
+      { _id: tenantId, slug: "phase9-retention-" + tenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 },
+      { _id: renewalTenantId, slug: "phase9-renewal-" + renewalTenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 }
+    ]);
+    const retention = createRetentionService({ db, now, batchSize: 1 });
+    const graceEndsAt = new Date(at.getTime() - 1);
+    await assert.rejects(
+      retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt: new Date(at.getTime() + 1), at }),
+      /tenant_grace_period_not_finished/
+    );
+    const created = await retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt, at });
+    assert.equal(created.state, "retaining");
+    assert.equal(created.retentionEndsAt.getTime(), at.getTime() + 30 * 24 * 60 * 60 * 1000);
+    assert.equal(created.backupRetentionEndsAt.getTime(), at.getTime() + 60 * 24 * 60 * 60 * 1000);
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantId })).status, "suspended");
+    assert.equal((await retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt, at })).duplicate, true);
+
+    const retentionEnd = created.retentionEndsAt;
+    await db.collection("products").insertOne({ tenantId, productKey: "phase9-delete-me", title: "Delete me", createdAt: at, updatedAt: at, schemaVersion: 1 });
+    await db.collection("customers").insertOne({ tenantId, customerKey: "phase9-customer", createdAt: at, updatedAt: at, schemaVersion: 1 });
+    await db.collection("orders").insertOne({ tenantId, orderNumber: "PHASE9-KEEP", status: "completed", totalMinor: 1000, createdAt: at, updatedAt: at, schemaVersion: 1 });
+    await db.collection("payment_records").insertOne({ tenantId, paymentReference: "PHASE9-KEEP", status: "verified", amountMinor: 1000, createdAt: at, updatedAt: at, schemaVersion: 1 });
+
+    const purgeAt = new Date(retentionEnd.getTime() + 1);
+    await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: true, reasonCode: "legal_review", at: purgeAt });
+    await assert.rejects(retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt }), /legal_hold_blocks_deletion/);
+    await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: false, reasonCode: "review_complete", at: purgeAt });
+
+    let result;
+    for (let i = 0; i < 40; i += 1) {
+      result = await retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt });
+      if (result.completed) break;
+    }
+    assert.equal(result.completed, true);
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantId })).status, "deleted");
+    assert.equal(await db.collection("products").countDocuments({ tenantId }), 0);
+    assert.equal(await db.collection("customers").countDocuments({ tenantId }), 0);
+    assert.equal(await db.collection("orders").countDocuments({ tenantId }), 1);
+    assert.equal(await db.collection("payment_records").countDocuments({ tenantId }), 1);
+    assert.ok(await db.collection("audit_logs").findOne({ tenantId, action: "tenant.retention.completed" }));
+
+    const renewal = await retention.createSuspensionCase({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, graceEndsAt, at });
+    assert.equal(renewal.state, "retaining");
+    assert.deepEqual(await retention.cancelForRenewal({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, reasonCode: "subscription_renewed", at: new Date(at.getTime() + 1000) }), { state: "cancelled" });
+    assert.equal((await db.collection("tenants").findOne({ _id: renewalTenantId })).status, "active");
+
+    const backup = createBackupService({ db, now });
+    const expiresAt = new Date(at.getTime() + 1000);
+    assert.equal((await backup.register({ provider: "mongodb-atlas", backupRef, databaseName: "strong_think_mastermind_test", createdAt: at, expiresAt })).duplicate, false);
+    assert.equal((await backup.register({ provider: "mongodb-atlas", backupRef, databaseName: "strong_think_mastermind_test", createdAt: at, expiresAt })).duplicate, true);
+    await assert.rejects(backup.confirmProviderBackup({ backupRef, checksum: "bad", at }), /SHA-256/);
+    assert.deepEqual(await backup.confirmProviderBackup({ backupRef, checksum: "a".repeat(64), at }), { state: "provider_confirmed" });
+    await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "strong_think_mastermind_test", dataIntegrityPassed: true, at }), /isolated_database/);
+    assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", dataIntegrityPassed: true, at }), { state: "restore_verified" });
+    await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
+    await retention.placeLegalHold({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, held: false, reasonCode: "release_hold", at });
+    await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
+    await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
+    await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: false, state: "cancelled" } });
+    assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: expiresAt }), { state: "expiry_eligible" });
+  } finally {
+    if (db) {
+      await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
+      await db.collection("backup_manifests").deleteMany({ backupRef });
+      await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId] } });
+      for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "audit_logs", "outbox_events"]) {
+        await db.collection(name).deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
+      }
     }
     await database.close();
   }
