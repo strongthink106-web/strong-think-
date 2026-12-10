@@ -248,6 +248,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
     assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 1);
     assert.equal((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).state, "deleted");
+    const duplicatePurge = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
+    assert.equal(duplicatePurge.completed, true);
+    assert.equal(duplicatePurge.duplicate, true, "duplicate worker delivery after completion must be idempotent");
 
     // A backup restore can resurrect stale tenant rows. The external tombstone must force a second purge.
     await db.collection("tenants").updateOne({ _id: tenantA }, { $set: { status: "active" } });
@@ -268,6 +271,20 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const heldLifecycle = "phase9-backup-hold-" + suffix.slice(0, 16);
     await retention.createSuspensionCase({ tenantId: heldTenant, lifecycleKey: heldLifecycle, graceEndsAt, at: graceEndsAt });
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "legal-hold", at: now });
+    const heldTenantRow = await db.collection("tenants").findOne({ _id: heldTenant });
+    tombstones.set(String(heldTenant), {
+      tenantId: String(heldTenant),
+      tenantSlug: heldTenantRow.slug,
+      lifecycleKey: heldLifecycle,
+      deletedAt: now,
+      backupRetentionEndsAt: new Date(now.getTime() + 30 * DAY)
+    });
+    await db.collection("tenants").updateOne({ _id: heldTenant }, { $set: { status: "active" } });
+    const heldRestore = await retention.reconcileRestoredTenants({ at: new Date(now.getTime() + 1), maxBatchesPerTenant: 200 });
+    assert.ok(heldRestore.pending.some((item) => item.tenantId === String(heldTenant) && item.reason === "legal_hold"));
+    assert.equal((await db.collection("tenants").findOne({ _id: heldTenant })).status, "suspended");
+    assert.equal((await db.collection("retention_cases").findOne({ tenantId: heldTenant, lifecycleKey: heldLifecycle })).legalHold, true,
+      "restore reconciliation must never clear a legal hold");
 
     const backupRef = "phase9-backup-" + suffix;
     const checksum = "a".repeat(64);
@@ -328,6 +345,14 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       createdAt: now,
       expiresAt
     }), /must not contain duplicates/);
+    await assert.rejects(backup.register({
+      provider: "logical-archive",
+      backupRef: "phase9-empty-tenant-scope-" + suffix,
+      databaseName,
+      tenantIdsIncluded: [],
+      createdAt: now,
+      expiresAt
+    }), /at least one tenant/);
     assert.equal((await backup.confirmProviderBackup({ backupRef, checksum })).state, "provider_confirmed");
     assert.equal((await backup.recordRestoreVerification({
       backupRef,
