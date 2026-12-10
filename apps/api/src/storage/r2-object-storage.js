@@ -33,7 +33,7 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
   const host = accountId.toLowerCase() + ".r2.cloudflarestorage.com";
 
   function objectPath(key = "") {
-    if (key === "") return "/" + bucket + "/";
+    if (key === "") return "/" + bucket;
     if (typeof key !== "string" || key.length > 1024 || key.startsWith("/") || key.split("/").some((part) => !part || part === "." || part === ".." || part.includes("\\"))) {
       throw new TypeError("Invalid R2 object key");
     }
