@@ -57,3 +57,33 @@ test("audit service rejects PII-like or unbounded top-level audit fields", async
   await assert.rejects(audit.append({ ...base, reason: "x".repeat(121) }), /Invalid audit reason/);
   assert.equal(db.records.length, 0);
 });
+
+test("audit metadata rejects sensitive values, URLs, tokens and invalid scheduling keys", async () => {
+  const db = createDb();
+  const audit = createAuditService({ db });
+  await assert.rejects(
+    audit.append({ action: "tenant.audit_test", metadata: { note: "customer@example.test" } }),
+    /sensitive value/
+  );
+  await assert.rejects(
+    audit.append({ action: "tenant.audit_test", metadata: { note: "+880 1712-345678" } }),
+    /sensitive value/
+  );
+  await assert.rejects(
+    audit.append({ action: "tenant.audit_test", metadata: { note: "https://example.test/private" } }),
+    /sensitive value/
+  );
+  await assert.rejects(
+    audit.append({ action: "tenant.audit_test", metadata: { note: "Bearer abc.def" } }),
+    /sensitive value/
+  );
+  await assert.rejects(
+    audit.recordEvent({ eventType: "tenant.changed", dedupeKey: "customer@example.test" }),
+    /deduplication key/
+  );
+  await assert.rejects(
+    audit.recordEvent({ eventType: "tenant.changed", availableAt: new Date("invalid") }),
+    /availableAt/
+  );
+  assert.equal(db.records.length, 0);
+});
