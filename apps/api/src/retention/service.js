@@ -59,6 +59,17 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (existing) { result = { id: String(existing._id), duplicate: true, state: existing.state }; return; }
         const current = await tenants.findOne({ _id: tenant, status: "active" }, { session });
         if (!current) throw new Error("active_tenant_required");
+        const subscription = await db.collection("subscriptions").findOne(
+          { tenantId: tenant },
+          { sort: { expiresAt: -1, createdAt: -1 }, session }
+        );
+        if (!subscription) throw new Error("tenant_subscription_record_required");
+        if (!(subscription.expiresAt instanceof Date) || !Number.isFinite(subscription.expiresAt.getTime())) {
+          throw new Error("tenant_subscription_expiry_missing");
+        }
+        if (subscription.expiresAt > at) throw new Error("tenant_subscription_still_active");
+        const expectedGraceEndsAt = new Date(subscription.expiresAt.getTime() + 7 * DAY_MS);
+        if (expectedGraceEndsAt.getTime() !== graceEndsAt.getTime()) throw new Error("tenant_grace_boundary_mismatch");
         const retentionEndsAt = new Date(at.getTime() + 30 * DAY_MS);
         const backupRetentionEndsAt = new Date(retentionEndsAt.getTime() + 30 * DAY_MS);
         const document = {
