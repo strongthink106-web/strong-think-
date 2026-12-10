@@ -307,6 +307,8 @@ Phase 8 is explicitly authorized by the owner on 2026-12-10. Work remains confin
 
 **Status: IMPLEMENTATION HARDENED — final CI and Atlas acceptance pending.**
 
+- CI Run #650 initially failed at syntax checking due to incorrectly escaped sensitive-value regular expressions; this was fixed in commit `0bf09162a699bbf878b43dd7a45e01f119f4f8a9`. The failed run did not execute automated tests. A fresh full CI run is required against the corrected head.
+
 ### Central audit and outbox
 - Central audit service validates actor type, action names, ObjectId references, request identifiers, reason codes and metadata field counts.
 - Audit metadata and outbox payloads accept bounded scalar machine-safe values only; PII-like keys, email/phone/URL/token-like values, long digit-only strings, nested objects and unbounded values are rejected.
