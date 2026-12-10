@@ -92,11 +92,34 @@ test("session endpoint reads HttpOnly cookie and logout revokes it", async () =>
 
     const logout = await fetch(base + "/auth/logout", {
       method: "POST",
-      headers: { cookie: "__Host-stm_session=" + "s".repeat(43) }
+      headers: { cookie: "__Host-stm_session=" + "s".repeat(43), origin: "https://app.example.test" }
     });
     assert.equal(logout.status, 200);
     assert.equal(revoked, "s".repeat(43));
     assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
+  });
+});
+
+test("cookie-authenticated mutations reject missing or untrusted Origin", async () => {
+  let revoked = false;
+  const auth = {
+    revokeSession: async () => { revoked = true; return true; }
+  };
+  await withAuthServer(auth, async (base) => {
+    const cookie = "__Host-stm_session=" + "s".repeat(43);
+    const missingOrigin = await fetch(base + "/auth/logout", {
+      method: "POST",
+      headers: { cookie }
+    });
+    assert.equal(missingOrigin.status, 403);
+    assert.equal(revoked, false);
+
+    const trustedOrigin = await fetch(base + "/auth/logout", {
+      method: "POST",
+      headers: { cookie, origin: "https://app.example.test" }
+    });
+    assert.equal(trustedOrigin.status, 200);
+    assert.equal(revoked, true);
   });
 });
 
@@ -143,7 +166,7 @@ test("tenant creation ignores owner ids supplied by the browser", async () => {
   await withAuthServer(auth, async (base) => {
     const response = await fetch(base + "/tenants", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: "__Host-stm_session=" + "s".repeat(43) },
+      headers: { "content-type": "application/json", cookie: "__Host-stm_session=" + "s".repeat(43), origin: "https://app.example.test" },
       body: JSON.stringify({
         ownerUserId: "attacker-id",
         name: "My Fashion Shop",
