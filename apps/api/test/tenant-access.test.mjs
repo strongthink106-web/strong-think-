@@ -192,3 +192,23 @@ test("tenant-scoped filters reject server-side JavaScript query operators", () =
   assert.throws(() => tenantScopedFilter(String(tenantId), { $where: "return true" }), /Server-side query code/);
   assert.throws(() => tenantScopedFilter(String(tenantId), { $expr: { $function: { body: "x", args: [], lang: "js" } } }), /Server-side query code/);
 });
+
+test("prototype property names cannot become roles or scoped collections", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "__proto__", status: "active" },
+    tenant: { _id: tenantId, status: "active" }
+  })});
+  await assert.rejects(access.authorizeTenantAccess({
+    userId: String(userId), tenantId: String(tenantId), permission: "tenant:read"
+  }), (e) => e instanceof TenantAccessError && e.statusCode === 403);
+  const valid = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" },
+    tenant: { _id: tenantId, status: "active" }
+  })});
+  const context = await valid.authorizeTenantAccess({
+    userId: String(userId), tenantId: String(tenantId), permission: "catalog:read"
+  });
+  assert.throws(() => valid.collectionForAccess(context, "__proto__"), TenantAccessError);
+  assert.throws(() => valid.collectionForAccess(context, "constructor"), TenantAccessError);
+});
