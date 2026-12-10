@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 concurrency:
-  group: mastermind-phase3-database-tests
-  cancel-in-progress: false
+  group: mastermind-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
