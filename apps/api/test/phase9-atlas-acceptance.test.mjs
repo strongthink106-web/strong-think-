@@ -381,8 +381,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(expiresAt.getTime() + 6 * 60 * 1000) })).duplicate, true);
     assert.equal(backupDeleteCalls, 2, "provider delete should be retried once after its lease expires, then idempotently stop");
     const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) });
-    assert.equal(tombstoneCleanup.removed, 2, "expired tombstones may be removed only after every included backup is confirmed deleted");
-    assert.equal(tombstones.size, 0);
+    assert.equal(tombstoneCleanup.removed, 1, "only the fully deleted tenant tombstone may expire");
+    assert.equal(tombstoneCleanup.retainedForIncompleteDeletion, 1, "a held restore tombstone must remain until the tenant is actually deleted");
+    assert.equal(tombstones.size, 1);
+    assert.ok(tombstones.has(String(heldTenant)));
 
     assert.ok(batches > 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
