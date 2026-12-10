@@ -240,6 +240,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
                 plan: payment.plan,
                 status: payment.status,
                 createdAt: payment.createdAt,
+                updatedAt: at,
                 approvedAt: payment.approvedAt,
                 retentionReasonCode: payment.legalRetentionReasonCode,
                 legalRetentionRequired: true,
