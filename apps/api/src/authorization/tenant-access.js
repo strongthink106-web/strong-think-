@@ -68,8 +68,8 @@ function assertSafeUpdate(update) {
 }
 const BLOCKED_AGGREGATION_STAGES = new Set([
   "$lookup", "$unionWith", "$graphLookup", "$out", "$merge",
-  "$search", "$vectorSearch", "$geoNear", "$changeStream",
-  "$collStats", "$indexStats", "$documents", "$currentOp",
+  "$search", "$searchMeta", "$vectorSearch", "$geoNear", "$changeStream",
+  "$collStats", "$indexStats", "$planCacheStats", "$documents", "$currentOp",
   "$listSessions", "$listLocalSessions", "$where", "$function", "$accumulator"
 ]);
 function assertSafePipeline(value) {
@@ -125,10 +125,26 @@ function scopedCollection(collection, tenantId, canWrite) {
   });
 }
 
-export function createTenantAccessService({ db }) {
+export function createTenantAccessService({ db, now = () => new Date() }) {
   if (!db) throw new TypeError("Tenant access service requires a database");
   const memberships = db.collection("memberships");
   const tenants = db.collection("tenants");
+  const auditLogs = db.collection("audit_logs");
+  async function recordDeniedAccess({ actorId, targetTenantId, permission, reason }) {
+    try {
+      await auditLogs.insertOne({
+        tenantId: targetTenantId,
+        actorId,
+        action: "tenant.access.denied",
+        createdAt: now(),
+        schemaVersion: 1,
+        metadata: { permission, reason }
+      });
+    } catch {
+      // Authorization remains denied even if the audit store is unavailable.
+      // Centralized durable audit guarantees and alerting are handled in Phase 8.
+    }
+  }
   async function authorizeTenantAccess({ userId, tenantId, permission }) {
     const actorId = asObjectId(userId);
     const targetTenantId = asObjectId(tenantId);
@@ -139,11 +155,18 @@ export function createTenantAccessService({ db }) {
       memberships.findOne({ tenantId: targetTenantId, userId: actorId, status: "active" }),
       tenants.findOne({ _id: targetTenantId, status: { $ne: "deleted" } })
     ]);
-    if (!membership || !tenant) throw new TenantAccessError("tenant_not_found", 404);
+    if (!membership || !tenant) {
+      if (tenant) await recordDeniedAccess({ actorId, targetTenantId, permission, reason: "active_membership_required" });
+      throw new TenantAccessError("tenant_not_found", 404);
+    }
     const allowed = typeof membership.role === "string" && Object.hasOwn(ROLE_PERMISSIONS, membership.role)
       ? ROLE_PERMISSIONS[membership.role] : null;
-    if (!allowed || !allowed.has(permission)) throw new TenantAccessError();
+    if (!allowed || !allowed.has(permission)) {
+      await recordDeniedAccess({ actorId, targetTenantId, permission, reason: "role_permission_denied" });
+      throw new TenantAccessError();
+    }
     if (tenant.status !== "active" && !SUSPENDED_READ_PERMISSIONS.has(permission)) {
+      await recordDeniedAccess({ actorId, targetTenantId, permission, reason: "tenant_suspended" });
       throw new TenantAccessError("tenant_suspended", 423);
     }
     const context = Object.freeze({ tenantId: targetTenantId, userId: actorId, role: membership.role, tenantStatus: tenant.status, permission });
