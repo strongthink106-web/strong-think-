@@ -1078,7 +1078,7 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     const db = database.getDb();
     if (db) {
       await db.collection("audit_logs").deleteMany({ actorId });
-      await db.collection("audit_logs").deleteMany({ tenantId, action: /^background_job\\./ });
+      await db.collection("audit_logs").deleteMany({ tenantId, action: /^background_job\./ });
       await db.collection("outbox_events").deleteMany({ actorId });
       await db.collection("outbox_events").deleteMany({ dedupeKey: { $regex: "^phase8-" } });
       await db.collection("background_jobs").deleteMany({ tenantId });
