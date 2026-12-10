@@ -355,6 +355,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const backup = createBackupService({
       db,
       now: () => now,
+      listLegalHolds: tombstoneStore.listLegalHolds,
       verifyBackup: async () => ({ exists: true, checksum }),
       verifyRestore: async ({ backupRef: source, targetDatabaseName, expectedCollectionDigests }) => {
         assert.equal(expectedCollectionDigests.tenants, "c".repeat(64));
@@ -429,7 +430,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await backup.recordRestoreVerification({ backupRef, restoreCheckId, isolatedDatabaseName })).duplicate, true);
     await assert.rejects(
       backup.markExpiryEligible({ backupRef, at: expiresAt }),
-      /legal_hold_blocks_backup_expiry/
+      /legal_hold_marker_reconciliation_required/
     );
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
