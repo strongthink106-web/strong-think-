@@ -130,6 +130,9 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     );
     const verified = await auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: deliveredOtp });
     assert.equal(verified.user.email, "phase4.user@example.test");
+    const verifiedUserRecord = await db.collection("users").findOne({ emailNormalized: "phase4.user@example.test" });
+    assert.ok(verifiedUserRecord.emailVerifiedAt instanceof Date);
+    assert.equal(Object.hasOwn(verifiedUserRecord, "passwordHash"), false);
     assert.ok(verified.sessionToken);
     assert.equal(verified.expiresAt.getTime() - clock.getTime(), 30 * 24 * 60 * 60 * 1000);
     assert.equal(await auth.findActiveSession(verified.sessionToken) !== null, true);
