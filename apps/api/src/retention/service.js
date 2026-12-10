@@ -149,7 +149,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
                 : name === "payment_records"
                   ? { tenantId: tenant, legalRetentionRequired: { $ne: true } }
                   : name === "background_jobs"
-                    ? { tenantId: tenant, jobType: { $not: /^tenant\\.retention\\./ } }
+                    ? { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } }
                     : { tenantId: tenant },
               { session }
             )
@@ -186,7 +186,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         const batchFilter = collectionName === "audit_logs"
           ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
           : collectionName === "background_jobs"
-            ? { tenantId: tenant, jobType: { $not: /^tenant\\.retention\\./ } }
+            ? { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } }
             : collectionName === "payment_records"
               ? { tenantId: tenant, $or: [
                   { legalRetentionRequired: { $ne: true } },
