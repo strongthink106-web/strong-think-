@@ -166,7 +166,7 @@ const indexes = {
   ],
   owner_mfa: [
     { key: { userId: 1 }, name: "uq_owner_mfa_user", unique: true },
-    { key: { state: 1, pendingExpiresAt: 1 }, name: "ix_owner_mfa_state_expiry" }
+    { key: { pendingExpiresAt: 1 }, name: "ttl_owner_mfa_pending_expiry", expireAfterSeconds: 0, partialFilterExpression: { state: "pending" } }
   ],
   owner_sessions: [
     { key: { tokenHash: 1 }, name: "uq_owner_sessions_token_hash", unique: true },
