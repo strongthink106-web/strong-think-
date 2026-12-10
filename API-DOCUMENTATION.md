@@ -123,7 +123,7 @@ Revokes the current owner session and clears the owner cookie. Requires exact Or
 
 ### Required hosting configuration
 
-- `OWNER_EMAILS`: comma-separated exact verified owner account email addresses.
+- `OWNER_EMAILS`: the single exact verified platform-owner account email address.
 - `OWNER_MFA_ENCRYPTION_KEY`: canonical Base64 encoding of exactly 32 random bytes; independent from all other secrets.
 - `SESSION_SECRET`: existing independent 32+ character session secret.
 
