@@ -43,8 +43,10 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
       if (!candidate) break;
       const session = db.client?.startSession?.();
       if (!session) throw new Error("outbox_transaction_unavailable");
+      let transitioned = false;
       try {
         await session.withTransaction(async () => {
+          transitioned = false;
           const event = await events.findOneAndUpdate(
             { _id: candidate._id, state: "processing", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
             {
@@ -61,8 +63,9 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
             metadata: { eventType: event.eventType, attempt: event.attempts, errorCode: "outbox_lease_exhausted" },
             session
           });
-          exhaustedCount += 1;
+          transitioned = true;
         });
+        if (transitioned) exhaustedCount += 1;
       } finally {
         await session.endSession();
       }
