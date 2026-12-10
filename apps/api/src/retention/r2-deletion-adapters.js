@@ -198,15 +198,6 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
     return (await listLegalHoldMarkers()).filter((marker) => marker.state === "active");
   }
 
-  async function deleteLegalHoldMarker({ tenantId, lifecycleKey }) {
-    if (typeof tenantId !== "string" || !/^[a-f0-9]{24}$/i.test(tenantId)) throw new TypeError("Invalid legal-hold tenantId");
-    if (typeof lifecycleKey !== "string" || !SAFE_LIFECYCLE.test(lifecycleKey)) throw new TypeError("Invalid legal-hold lifecycleKey");
-    const key = prefix + "/legal-holds/" + tenantId.toLowerCase() + "/" + encodeURIComponent(lifecycleKey) + ".json";
-    const result = await storage.deleteObject({ key });
-    if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) throw new Error("legal_hold_marker_deletion_unconfirmed");
-    return { deleted: result.deleted === true, alreadyAbsent: result.alreadyAbsent === true };
-  }
-
   async function removeLegalHold({ tenantId, lifecycleKey, releasedAt = new Date() }) {
     if (typeof tenantId !== "string" || !/^[a-f0-9]{24}$/i.test(tenantId)) throw new TypeError("Invalid legal-hold tenantId");
     if (typeof lifecycleKey !== "string" || !SAFE_LIFECYCLE.test(lifecycleKey)) throw new TypeError("Invalid legal-hold lifecycleKey");
@@ -236,7 +227,7 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
     return { released: true };
   }
 
-  return Object.freeze({ write, list, remove, writeLegalHold, listLegalHolds, listLegalHoldMarkers, removeLegalHold, deleteLegalHoldMarker });
+  return Object.freeze({ write, list, remove, writeLegalHold, listLegalHolds, listLegalHoldMarkers, removeLegalHold });
 }
 
 export function createR2MediaDeletionAdapter({ storage, concurrency = 5 }) {
