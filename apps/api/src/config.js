@@ -24,6 +24,18 @@ export function loadConfig(env = process.env) {
 
   const mongodbUri = String(env.MONGODB_URI ?? "").trim();
   const databaseName = String(env.MONGODB_DB_NAME ?? (appEnv === "production" ? "" : "strong_think_mastermind_dev")).trim();
+  const r2AccountId = String(env.R2_ACCOUNT_ID ?? "").trim();
+  const r2Bucket = String(env.R2_BUCKET ?? "").trim();
+  const r2AccessKeyId = String(env.R2_ACCESS_KEY_ID ?? "").trim();
+  const r2SecretAccessKey = String(env.R2_SECRET_ACCESS_KEY ?? "").trim();
+  const r2Values = [r2AccountId, r2Bucket, r2AccessKeyId, r2SecretAccessKey];
+  const r2Configured = r2Values.every(Boolean);
+  if (r2Values.some(Boolean) && !r2Configured) {
+    throw new Error("R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be configured together");
+  }
+  if (r2Configured && (!/^[a-f0-9]{32}$/i.test(r2AccountId) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(r2Bucket) || r2AccessKeyId.length < 8 || r2SecretAccessKey.length < 16)) {
+    throw new Error("R2 storage configuration is invalid");
+  }
   const platformBaseDomain = String(env.PLATFORM_BASE_DOMAIN ?? "").trim().toLowerCase();
   if (platformBaseDomain) {
     let parsedDomain;
@@ -150,6 +162,8 @@ export function loadConfig(env = process.env) {
     port,
     mongodbUri,
     databaseName,
+    r2Configured,
+    r2: r2Configured ? Object.freeze({ accountId: r2AccountId, bucket: r2Bucket, accessKeyId: r2AccessKeyId, secretAccessKey: r2SecretAccessKey }) : null,
     platformBaseDomain,
     sessionSecret,
     otpPepper,
