@@ -32,8 +32,12 @@ export function sanitizeAuditMetadata(input = {}) {
     }
     if (typeof value === "string") {
       if (value.length > 200) throw new TypeError("Audit metadata value is too long");
-      if (SENSITIVE_VALUE_PATTERNS.some((pattern) => pattern.test(value))) {
-        throw new TypeError("Audit metadata contains a prohibited sensitive value");
+      if (
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value) ||
+        /^\\d{7,}$/.test(value) ||
+        SENSITIVE_VALUE_PATTERNS.some((pattern) => pattern.test(value))
+      ) {
+        throw new TypeError("Audit metadata contains a prohibited sensitive value or non-machine string");
       }
       output[key] = value;
     } else if (typeof value === "number" && Number.isFinite(value)) {
