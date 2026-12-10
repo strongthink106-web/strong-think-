@@ -18,8 +18,9 @@ function normalizeTenantIds(values) {
   return ids;
 }
 
-export function createBackupService({ db, now = () => new Date(), verifyRestore, deleteProviderBackup }) {
+export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup service requires transactional MongoDB");
+  if (verifyBackup !== undefined && typeof verifyBackup !== "function") throw new TypeError("verifyBackup must be a function");
   if (verifyRestore !== undefined && typeof verifyRestore !== "function") throw new TypeError("verifyRestore must be a function");
   if (deleteProviderBackup !== undefined && typeof deleteProviderBackup !== "function") throw new TypeError("deleteProviderBackup must be a function");
   const manifests = db.collection("backup_manifests");
@@ -49,15 +50,22 @@ export function createBackupService({ db, now = () => new Date(), verifyRestore,
   async function confirmProviderBackup({ backupRef, checksum, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof checksum !== "string" || !/^[a-f0-9]{64}$/i.test(checksum)) throw new TypeError("checksum must be a SHA-256 hex digest");
-    const result = await manifests.updateOne(
-      { provider: { $in: ["mongodb-atlas", "logical-archive"] }, backupRef, state: "registered" },
-      { $set: { state: "provider_confirmed", checksum: checksum.toLowerCase(), providerConfirmedAt: at } }
-    );
-    if (result.matchedCount !== 1) {
+    if (typeof verifyBackup !== "function") throw new Error("backup_verifier_not_configured");
+    const manifest = await manifests.findOne({ backupRef, state: "registered" });
+    if (!manifest) {
       const existing = await manifests.findOne({ backupRef });
       if (existing?.state === "provider_confirmed" && existing.checksum === checksum.toLowerCase()) return { state: "provider_confirmed", duplicate: true };
       throw new Error("backup_manifest_not_confirmable");
     }
+    const evidence = await verifyBackup({ provider: manifest.provider, backupRef, databaseName: manifest.databaseName });
+    if (!evidence || evidence.exists !== true || typeof evidence.checksum !== "string" || evidence.checksum.toLowerCase() !== checksum.toLowerCase()) {
+      throw new Error("provider_backup_verification_failed");
+    }
+    const result = await manifests.updateOne(
+      { _id: manifest._id, state: "registered" },
+      { $set: { state: "provider_confirmed", checksum: checksum.toLowerCase(), providerConfirmedAt: at } }
+    );
+    if (result.matchedCount !== 1) throw new Error("backup_manifest_state_changed");
     await audit.append({ actorType: "system", action: "backup.provider_confirmed", metadata: { provider: "backup", backupRef } });
     return { state: "provider_confirmed", duplicate: false };
   }
