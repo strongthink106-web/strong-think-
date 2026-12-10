@@ -1345,12 +1345,12 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.deepEqual(await backup.deleteExpiredBackup({ backupRef: heldBackupRef, at: expiresAt }), { state: "deleted", duplicate: false });
   } finally {
     if (db) {
-      await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
+      await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId, ...(blockedTenantId ? [blockedTenantId] : [])] } });
       await db.collection("backup_manifests").deleteMany({ backupRef: { $in: [backupRef, "phase9-held-backup-" + renewalTenantId.toHexString()] } });
       await db.collection("audit_logs").deleteMany({ "metadata.backupRef": { $in: [backupRef, "phase9-held-backup-" + renewalTenantId.toHexString()] } });
       await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId, ...(blockedTenantId ? [blockedTenantId] : [])] } });
-      for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "media_assets", "audit_logs", "outbox_events"]) {
-        await db.collection(name).deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
+      for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "subscriptions", "payment_records", "media_assets", "audit_logs", "outbox_events", "background_jobs"]) {
+        await db.collection(name).deleteMany({ tenantId: { $in: [tenantId, renewalTenantId, ...(blockedTenantId ? [blockedTenantId] : [])] } });
       }
     }
     await database.close();
