@@ -2,6 +2,7 @@ import { createAuditService } from "../audit/service.js";
 
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
 const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
+const MIN_BACKUP_RETENTION_MS = 60 * 24 * 60 * 60 * 1000;
 
 export function createBackupService({ db, now = () => new Date() }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup service requires transactional MongoDB");
@@ -13,7 +14,7 @@ export function createBackupService({ db, now = () => new Date() }) {
     if (provider !== "mongodb-atlas") throw new TypeError("Unsupported backup provider");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("backupRef must be an opaque provider reference");
     if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
-    if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime()) || expiresAt <= createdAt) throw new TypeError("Invalid backup timestamps");
+    if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() < createdAt.getTime() + MIN_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must be at least 60 days");
     const document = { provider, backupRef, databaseName, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
     try {
       const inserted = await manifests.insertOne(document);
