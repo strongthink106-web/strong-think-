@@ -182,8 +182,15 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     let outcome;
     try {
       await session.withTransaction(async () => {
-        const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting", "finalizing"] } }, { session });
+        const record = await cases.findOne({ tenantId: tenant, lifecycleKey }, { session });
         if (!record) throw new Error("retention_case_not_found");
+        if (record.state === "deleted") {
+          const deletedTenant = await tenants.findOne({ _id: tenant, status: "deleted" }, { session });
+          if (!deletedTenant) throw new Error("retention_case_state_inconsistent");
+          outcome = { state: "deleted", deletedCount: 0, completed: true, duplicate: true, backupRetentionEndsAt: deletedTenant.backupRetentionEndsAt };
+          return;
+        }
+        if (!["retaining", "deleting", "finalizing"].includes(record.state)) throw new Error("retention_case_not_purgeable");
         if (record.legalHold) throw new Error("legal_hold_blocks_deletion");
         if (record.retentionEndsAt > at) throw new Error("tenant_retention_period_active");
         const current = await tenants.findOne({ _id: tenant, status: "suspended" }, { session });
@@ -338,7 +345,18 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             legalHold: false,
             "mediaDeletionPending.idempotencyKey": pending.idempotencyKey
           }, { session: mediaSession });
-          if (!currentCase) throw new Error("media_deletion_state_changed");
+          if (!currentCase) {
+            const latestCase = await cases.findOne({ tenantId: tenant, lifecycleKey }, { session: mediaSession });
+            const stillPresent = await db.collection("media_assets").countDocuments(
+              { tenantId: tenant, _id: { $in: pending.assetIds } },
+              { session: mediaSession }
+            );
+            if (latestCase && !latestCase.mediaDeletionPending && stillPresent === 0) {
+              outcome = { state: "deleting", collection: "media_assets", deletedCount: 0, completed: false, duplicate: true };
+              return;
+            }
+            throw new Error("media_deletion_state_changed");
+          }
           const removed = await db.collection("media_assets").deleteMany(
             { tenantId: tenant, _id: { $in: pending.assetIds } },
             { session: mediaSession }
@@ -385,7 +403,15 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             legalHold: false,
             collectionIndex: PURGE_COLLECTIONS.length
           }, { session: finalizeSession });
-          if (!currentCase) throw new Error("retention_case_not_finalizable");
+          if (!currentCase) {
+            const alreadyDeletedCase = await cases.findOne({ tenantId: tenant, lifecycleKey, state: "deleted" }, { session: finalizeSession });
+            const alreadyDeletedTenant = await tenants.findOne({ _id: tenant, status: "deleted" }, { session: finalizeSession });
+            if (alreadyDeletedCase && alreadyDeletedTenant) {
+              outcome = { state: "deleted", deletedCount: 0, completed: true, duplicate: true, backupRetentionEndsAt: alreadyDeletedTenant.backupRetentionEndsAt };
+              return;
+            }
+            throw new Error("retention_case_not_finalizable");
+          }
           const currentTenant = await tenants.findOne({ _id: tenant, status: "suspended" }, { session: finalizeSession });
           if (!currentTenant) throw new Error("suspended_tenant_required");
           const remaining = await countRemainingTenantRecords(db, tenant, finalizeSession);
