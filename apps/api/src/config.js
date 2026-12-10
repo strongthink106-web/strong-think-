@@ -68,7 +68,7 @@ export function loadConfig(env = process.env) {
   const sessionSecret = appEnv === "production" || emailConfigured
     ? requiredSecret(sessionSecretValue, "SESSION_SECRET")
     : sessionSecretValue;
-  if (emailConfigured && !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(emailFrom)) {
+  if (emailConfigured && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailFrom)) {
     throw new Error("EMAIL_FROM must be a valid sender email address");
   }
   if (resendConfigured && !resendApiKey.startsWith("re_")) {
