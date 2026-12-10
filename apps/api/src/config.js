@@ -121,6 +121,13 @@ export function loadConfig(env = process.env) {
     throw new Error("OWNER_MFA_ENCRYPTION_KEY cannot be configured without OWNER_EMAILS");
   }
 
+  if (ownerEmails.length) {
+    requiredSecret(sessionSecretValue, "SESSION_SECRET");
+    if (ownerMfaEncryptionKeyRaw === sessionSecretValue) {
+      throw new Error("OWNER_MFA_ENCRYPTION_KEY and SESSION_SECRET must be different secrets");
+    }
+  }
+
   const allowedOrigins = String(env.ALLOWED_ORIGINS ?? "")
     .split(",")
     .map((origin) => origin.trim())
