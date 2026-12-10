@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { createAuditService } from "../audit/service.js";
 
 const ROLE_PERMISSIONS = Object.freeze({
   owner: new Set([
@@ -129,20 +130,31 @@ export function createTenantAccessService({ db, now = () => new Date() }) {
   if (!db) throw new TypeError("Tenant access service requires a database");
   const memberships = db.collection("memberships");
   const tenants = db.collection("tenants");
-  const auditLogs = db.collection("audit_logs");
+  const audit = createAuditService({ db, now });
   async function recordDeniedAccess({ actorId, targetTenantId, permission, reason }) {
+    // A denial is never weakened by audit/outbox availability. Persist each
+    // record independently so a failure in one collection does not suppress
+    // the other security trail.
     try {
-      await auditLogs.insertOne({
-        tenantId: targetTenantId,
+      await audit.append({
+        actorType: "user",
         actorId,
+        tenantId: targetTenantId,
         action: "tenant.access.denied",
-        createdAt: now(),
-        schemaVersion: 1,
         metadata: { permission, reason }
       });
     } catch {
-      // Authorization remains denied even if the audit store is unavailable.
-      // Centralized durable audit guarantees and alerting are handled in Phase 8.
+      // The authorization decision remains denied even if audit storage fails.
+    }
+    try {
+      await audit.recordEvent({
+        eventType: "tenant.access.denied",
+        actorId,
+        tenantId: targetTenantId,
+        payload: { permission, reason }
+      });
+    } catch {
+      // The durable outbox is best-effort here; access remains denied.
     }
   }
   async function authorizeTenantAccess({ userId, tenantId, permission }) {
