@@ -54,6 +54,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime())) throw new TypeError("Backup timestamps must be valid Dates");
     if (expiresAt <= createdAt || expiresAt.getTime() > createdAt.getTime() + MAX_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must not exceed 30 days");
     const tenantIds = normalizeTenantIds(tenantIdsIncluded);
+    if (tenantIds.length === 0) throw new TypeError("A backup manifest must include at least one tenant");
     const collectionManifest = validateCollectionManifest(collectionCounts, indexNames);
     const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, ...collectionManifest, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
     try {
