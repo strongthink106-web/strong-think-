@@ -1,0 +1,129 @@
+# Phase 9 — Backup, Data Retention & Deletion
+
+Status: IN PROGRESS — code hardening and isolated Atlas verification underway. This document is the Phase 9 execution record, not a production-readiness declaration.
+
+## Scope lock
+
+This phase covers only the approved Phase 9 requirements:
+- MongoDB backup strategy and backup manifest lifecycle.
+- Backup verification and isolated restore verification.
+- Tenant suspension/retention lifecycle.
+- Legal holds and renewal cancellation.
+- Resumable, idempotent, tenant-scoped permanent deletion.
+- Backup expiry and restore reconciliation.
+- Customer data retention/export boundaries and deletion audit evidence.
+
+Phase 10 media upload, compression, quota enforcement and general media management are not being started here. Phase 9 defines and enforces the deletion adapter contract for media objects so a tenant cannot be marked deleted while media binaries remain.
+
+## Approved time policy
+
+- Subscription expiry is followed by the approved 7-day grace period.
+- Store suspension occurs when the grace period ends.
+- The following 30 days are the post-suspension retention period.
+- Permanent deletion becomes eligible after that 30-day period.
+- When deletion actually completes, the tenant tombstone records a backup-data expiry deadline of 30 days after the actual deletion timestamp.
+- Backup archives containing the tenant's pre-deletion data must have a maximum retention of 30 days from their creation. This ensures a backup created shortly before the deletion deadline expires no later than 30 days after the source data is deleted.
+- The former 44-day statement is inconsistent with 7 + 30 = 37 days after subscription expiry and is not implemented as a separate timer.
+
+All persisted lifecycle timestamps are UTC instants. A delayed deletion job does not shorten the post-deletion backup expiry window: the deadline is based on actual deletion completion, not the originally scheduled retention deadline.
+
+## Implemented code
+
+### Retention service
+
+Path: apps/api/src/retention/service.js
+
+- Requires transactional MongoDB.
+- Rejects suspension before grace end.
+- Uses unique tenant/lifecycle keys and transaction-backed state transitions.
+- Suspends only an active tenant.
+- Supports idempotent suspension-case creation.
+- Supports legal holds with reason codes and audit events.
+- Allows renewal cancellation only before the retention deadline and only when no legal hold exists.
+- Purges in bounded batches with a persisted collection cursor.
+- Every delete filter is tenant-scoped.
+- Purges products, categories, inventory, stock movements, orders, customers, subscriptions, integrations, sync jobs, theme configuration, store settings, stores, memberships, media metadata, operational outbox events, non-retention background jobs and non-retention audit logs.
+- Retains only payment records explicitly flagged for legal/accounting retention; retained records are replaced with a minimal allowlisted record and sensitive payer/customer fields are removed. Unflagged payment records are deleted.
+- Preserves a minimal tenant tombstone and retention/legal-hold audit evidence.
+- Does not mark a tenant deleted until all required tenant-scoped purge collections are verified empty (except the documented minimal legal/accounting records and retention-job/audit evidence).
+- Sets the backup-data expiry deadline to 30 days after actual purge completion.
+- Requires an idempotent media-object deletion adapter whenever media metadata exists. It verifies that every original and derived object key was confirmed deleted before removing metadata. Without the adapter, purge fails closed and the tenant remains undeleted.
+
+### Backup manifest service
+
+Path: apps/api/src/backup/service.js
+
+- Supports Atlas-managed backup references and logical archive references.
+- Requires explicit tenant coverage on each backup manifest.
+- Enforces a maximum 30-day backup retention window.
+- Stores opaque provider reference, database, included tenant IDs, checksum and restore-verification evidence.
+- Confirms backup creation only after a SHA-256 checksum is supplied.
+- Requires an injected restore verifier to produce evidence bound to the exact source backup and isolated target database; a caller-supplied boolean is not accepted.
+- Legal-hold checks are scoped only to tenants actually included in that backup. An unrelated tenant's legal hold does not block expiry.
+- Re-checks legal holds immediately before provider deletion to close the eligibility/deletion race.
+- Requires an injected provider deletion adapter and provider confirmation before a manifest can become deleted.
+- Repeated provider deletion is idempotent when the provider confirms the object is already absent.
+
+## Current infrastructure facts and blockers
+
+The connected MongoDB Atlas project currently contains Cluster0, which is a FREE cluster in AWS AP_SOUTH_1, running MongoDB 8.0.40. The cluster also contains databases unrelated to Mastermind; the test process must not dump or alter those databases.
+
+MongoDB's current Atlas backup documentation states:
+- Free-cluster backups are an optional billed private preview and are not generally available to every M0 project.
+- Flex provides fixed daily snapshots with short retention.
+- Atlas Cloud Backup is the normal managed backup feature for Dedicated M10+ clusters.
+- Continuous Cloud Backup/PIT recovery is an additional feature with additional cost on Atlas Core.
+
+Therefore, no Atlas-managed production backup policy or production restore drill is claimed for the current FREE cluster. Do not upgrade the cluster, enable a paid/private-preview backup product, create a new paid cluster, or purchase external storage without the owner's explicit approval.
+
+A database-scoped mongodump without --oplog is not a point-in-time consistent backup if writes continue during the dump. --oplog requires a full replica-set dump and cannot be combined with --db; dumping the current shared cluster would also include unrelated databases. Do not present a plain database dump as a production-consistent backup.
+
+The current code exposes provider-verification, restore-verification and deletion adapters, but production credentials/provider configuration are not present in this repository. The media deletion adapter also awaits the actual object-storage provider implementation; that provider's general media upload/management work remains Phase 10 and is not being implemented here.
+
+RPO and RTO have not been approved. They must be recorded before production backup policy selection; no targets are invented in code.
+
+## Test requirements
+
+The Phase 9 integration suite must exercise:
+- Real Atlas transactions and unique indexes in an isolated, uniquely named test database.
+- Grace-period boundary and exact 30-day retention boundary.
+- Duplicate lifecycle event and concurrent purge attempts.
+- Legal hold before and during deletion.
+- Renewal cancellation and rejection after the deadline.
+- Bounded batch size and cursor recovery after partial progress.
+- Full deletion of tenant business records and media metadata.
+- Media deletion adapter idempotency and fail-closed behavior.
+- Cross-tenant non-deletion.
+- Minimal legal/accounting record retention and PII removal.
+- Actual backup archive creation, checksum, restore to an isolated database, index/data integrity verification and cleanup.
+- Tenant-scoped backup legal holds, 30-day expiry enforcement, provider deletion confirmation and retry behavior.
+- Restore reconciliation so a deleted tenant from an older restore cannot become publicly active.
+
+Tests that only mock a provider are code-level tests, not proof of a production backup or media deletion integration.
+
+## Acceptance status
+
+| Requirement | Status | Evidence / blocker |
+|---|---|---|
+| Retention timer and state transitions | Implemented; Atlas integration re-run pending | retention/service.js |
+| Legal hold and renewal safety | Implemented; Atlas integration re-run pending | Tenant-scoped transactional case operations |
+| Resumable bounded tenant purge | Implemented; expanded negative tests pending | Persisted collection cursor and batch limit |
+| Business record deletion | Implemented in code; expanded Atlas evidence pending | Includes orders/subscriptions and tenant-scoped operational records |
+| Minimal accounting retention | Implemented in code; expanded Atlas evidence pending | Explicit legal-retention flag and allowlisted replacement |
+| Media binary deletion contract | Partially Implemented | Adapter required; real object storage provider not configured |
+| Backup manifest and 30-day expiry | Implemented in code; Atlas integration re-run pending | Tenant coverage and maximum expiry validation |
+| Restore verifier | Implemented as an injected evidence contract | Actual archive round-trip must pass |
+| Provider backup deletion | Implemented as an injected provider contract | Provider credentials and real storage are not configured |
+| Atlas-managed backup policy | Blocked | Current cluster is FREE; no backup policy is enabled/available |
+| Production backup/restore drill | Not Verified | Requires approved backup infrastructure |
+| RPO/RTO | Blocked on owner decision | No approved targets |
+| Backup restore reconciliation | Partially Implemented | Tombstone-based reconciliation tests still required |
+| Phase 9 Acceptance Gate | NOT PASSED | Do not begin Phase 10 |
+
+## Safety rules
+
+- Do not run destructive tests against fashion_house_mastermind, sti_ai, sample_mflix, or the existing shared strong_think_mastermind_test database.
+- New destructive Atlas tests must use a fresh, unique test database name and drop only that exact database in finally.
+- Do not alter live cluster tier, backup settings, IP access list, users or credentials without owner approval.
+- Do not merge PR #1, change main, or deploy production as part of this phase.
+- Phase 10 remains PENDING until the owner accepts the Phase 9 evidence and explicitly authorizes the next phase.
