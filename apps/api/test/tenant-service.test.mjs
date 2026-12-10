@@ -37,3 +37,18 @@ test("tenant service rejects malformed platform hostnames", async () => {
     (error) => error instanceof TenantError && error.code === "platform_domain_not_configured"
   );
 });
+
+
+test("tenant creation rejects hostnames that exceed DNS length limits", async () => {
+  const longDomain = ["a".repeat(63), "b".repeat(63), "c".repeat(63)].join(".");
+  const service = createTenantService({ db: unusedDb(), platformBaseDomain: longDomain });
+  await assert.rejects(
+    service.createTenant({
+      ownerUserId: "0123456789abcdef01234567",
+      name: "Long Domain Shop",
+      slug: "a".repeat(61) + "bc",
+      category: "fashion"
+    }),
+    (error) => error instanceof TenantError && error.code === "platform_domain_not_configured"
+  );
+});
