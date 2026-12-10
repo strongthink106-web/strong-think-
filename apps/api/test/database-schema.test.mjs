@@ -143,6 +143,33 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(await auth.revokeSession(verified.sessionToken), true);
     assert.equal(await auth.findActiveSession(verified.sessionToken), null);
 
+    // Existing accounts must use the login-purpose OTP; registration must not resend a signup code.
+    const otpBeforeExistingRegistration = deliveredOtp;
+    const existingRegistration = await auth.requestRegistrationOtp("phase4.user@example.test");
+    assert.equal(existingRegistration.accepted, true);
+    assert.equal(deliveredOtp, otpBeforeExistingRegistration);
+
+    await auth.requestLoginOtp("phase4.user@example.test", "en");
+    const loginOtp = deliveredOtp;
+    assert.match(loginOtp, /^\\d{6}$/);
+    await assert.rejects(
+      auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: loginOtp }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
+    const loginVerified = await auth.verifyLoginOtp({ email: "phase4.user@example.test", otp: loginOtp });
+    assert.equal(loginVerified.user.id, verified.user.id);
+    assert.ok(await auth.findActiveSession(loginVerified.sessionToken));
+
+    // Unknown login addresses receive the same accepted response but no email is sent.
+    const lastDeliveredOtp = deliveredOtp;
+    const unknownLogin = await auth.requestLoginOtp("unknown.account@example.test");
+    assert.equal(unknownLogin.accepted, true);
+    assert.equal(deliveredOtp, lastDeliveredOtp);
+    await assert.rejects(
+      auth.verifyLoginOtp({ email: "unknown.account@example.test", otp: lastDeliveredOtp }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
+
     const limitedAuth = createAuthService({
       db,
       mailer: { sendVerification: async ({ otp }) => { deliveredOtp = otp; } },
