@@ -744,11 +744,12 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
       owner.getMfaStatus({ userId: String(userId), email: "not-owner@example.test" }),
       (error) => error.code === "owner_access_denied" && error.statusCode === 403
     );
+    const firstCode = totpForTest(enrollment.secret, clock);
+    const invalidEnrollmentCode = firstCode === "999999" ? "000000" : String(Number(firstCode) + 1).padStart(6, "0");
     await assert.rejects(
-      owner.confirmMfaEnrollment({ userId: String(userId), email: ownerEmail, code: "000000" }),
+      owner.confirmMfaEnrollment({ userId: String(userId), email: ownerEmail, code: invalidEnrollmentCode }),
       (error) => error.code === "owner_mfa_invalid_code" && error.statusCode === 401
     );
-    const firstCode = totpForTest(enrollment.secret, clock);
     assert.deepEqual(await owner.confirmMfaEnrollment({ userId: String(userId), email: ownerEmail, code: firstCode }), { enabled: true });
     assert.equal((await owner.getMfaStatus({ userId: String(userId), email: ownerEmail })).enabled, true);
 
