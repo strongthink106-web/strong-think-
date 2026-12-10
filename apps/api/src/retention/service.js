@@ -16,6 +16,28 @@ const PRESERVED_AUDIT_ACTIONS = Object.freeze([
   "tenant.legal_hold.released"
 ]);
 
+function purgeFilter(collectionName, tenant) {
+  if (collectionName === "audit_logs") return { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } };
+  if (collectionName === "background_jobs") return { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } };
+  if (collectionName === "outbox_events") return { tenantId: tenant, eventType: { $not: /^tenant\.retention\./ } };
+  if (collectionName === "payment_records") return {
+    tenantId: tenant,
+    $or: [
+      { legalRetentionRequired: { $ne: true } },
+      { legalRetentionRequired: true, accountingSanitizedAt: { $exists: false } }
+    ]
+  };
+  return { tenantId: tenant };
+}
+
+async function countRemainingTenantRecords(db, tenant, session) {
+  let remaining = 0;
+  for (const name of PURGE_COLLECTIONS) {
+    remaining += await db.collection(name).countDocuments(purgeFilter(name, tenant), session ? { session } : {});
+  }
+  return remaining;
+}
+
 function objectId(value) {
   if (value instanceof ObjectId) return value;
   if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) throw new TypeError("Invalid tenantId");
@@ -145,7 +167,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     let outcome;
     try {
       await session.withTransaction(async () => {
-        const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
+        const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting", "finalizing"] } }, { session });
         if (!record) throw new Error("retention_case_not_found");
         if (record.legalHold) throw new Error("legal_hold_blocks_deletion");
         if (record.retentionEndsAt > at) throw new Error("tenant_retention_period_active");
@@ -154,44 +176,32 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
         const index = record.collectionIndex ?? 0;
         if (index >= PURGE_COLLECTIONS.length) {
-          const remaining = await Promise.all(PURGE_COLLECTIONS.map((name) =>
-            db.collection(name).countDocuments(
-              name === "audit_logs"
-                ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
-                : name === "payment_records"
-                  ? { tenantId: tenant, legalRetentionRequired: { $ne: true } }
-                  : name === "background_jobs"
-                    ? { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } }
-                    : { tenantId: tenant },
+          const remaining = await countRemainingTenantRecords(db, tenant, session);
+          if (remaining !== 0) throw new Error("tenant_purge_incomplete");
+          const backupRetentionEndsAt = record.backupRetentionEndsAt instanceof Date
+            ? record.backupRetentionEndsAt
+            : new Date(at.getTime() + 30 * DAY_MS);
+          if (record.state !== "finalizing") {
+            const finalizing = await cases.updateOne(
+              { _id: record._id, state: "deleting", legalHold: false, collectionIndex: PURGE_COLLECTIONS.length },
+              { $set: { state: "finalizing", deletionFinalizationStartedAt: at, backupRetentionEndsAt, updatedAt: at } },
               { session }
-            )
-          ));
-          if (remaining.some((count) => count !== 0)) throw new Error("tenant_purge_incomplete");
-          const backupRetentionEndsAt = new Date(at.getTime() + 30 * DAY_MS);
-          if (!tombstoneStore || typeof tombstoneStore.write !== "function") throw new Error("deletion_tombstone_store_not_configured");
-          const tombstone = await tombstoneStore.write({
-            tenantId: String(tenant),
-            tenantSlug: current.slug,
-            lifecycleKey,
-            deletedAt: at,
-            backupRetentionEndsAt
-          });
-          if (!tombstone || tombstone.recorded !== true) throw new Error("deletion_tombstone_not_confirmed");
-          const changed = await tenants.updateOne(
-            { _id: tenant, status: "suspended" },
-            { $set: { status: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
-            { session }
-          );
-          if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
-          await cases.updateOne(
-            { _id: record._id, legalHold: false, state: "deleting" },
-            { $set: { state: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
-            { session }
-          );
-          const metadata = { lifecycleKey, deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
-          await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.completed", metadata, session });
-          await audit.recordEvent({ eventType: "tenant.retention.completed", tenantId: tenant, payload: metadata, dedupeKey: "retention-complete:" + lifecycleKey, session });
-          outcome = { state: "deleted", deletedCount: 0, completed: true, backupRetentionEndsAt };
+            );
+            if (finalizing.modifiedCount !== 1) throw new Error("retention_case_state_changed");
+          }
+          outcome = {
+            state: "finalizing",
+            deletedCount: 0,
+            completed: false,
+            finalizeDeletion: true,
+            tombstone: {
+              tenantId: String(tenant),
+              tenantSlug: current.slug,
+              lifecycleKey,
+              deletedAt: at,
+              backupRetentionEndsAt
+            }
+          };
           return;
         }
 
@@ -204,16 +214,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
         const collectionName = PURGE_COLLECTIONS[index];
         const collection = db.collection(collectionName);
-        const batchFilter = collectionName === "audit_logs"
-          ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
-          : collectionName === "background_jobs"
-            ? { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } }
-            : collectionName === "payment_records"
-              ? { tenantId: tenant, $or: [
-                  { legalRetentionRequired: { $ne: true } },
-                  { legalRetentionRequired: true, accountingSanitizedAt: { $exists: false } }
-                ] }
-              : { tenantId: tenant };
+        const batchFilter = purgeFilter(collectionName, tenant);
         const ids = await collection.find(batchFilter, { session, projection: { _id: 1 }, sort: { _id: 1 }, limit: batchSize + 1 }).toArray();
         const hasMore = ids.length > batchSize;
         const batchIds = ids.slice(0, batchSize);
@@ -284,6 +285,49 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         outcome = { state: "deleting", collection: collectionName, deletedCount: deleted.deletedCount, completed: false };
       });
     } finally { await session.endSession(); }
+
+    if (outcome?.finalizeDeletion) {
+      if (!tombstoneStore || typeof tombstoneStore.write !== "function") throw new Error("deletion_tombstone_store_not_configured");
+      const tombstone = await tombstoneStore.write(outcome.tombstone);
+      if (!tombstone || tombstone.recorded !== true) throw new Error("deletion_tombstone_not_confirmed");
+
+      const finalizeSession = db.client.startSession();
+      try {
+        await finalizeSession.withTransaction(async () => {
+          const currentCase = await cases.findOne({
+            tenantId: tenant,
+            lifecycleKey,
+            state: "finalizing",
+            legalHold: false,
+            collectionIndex: PURGE_COLLECTIONS.length
+          }, { session: finalizeSession });
+          if (!currentCase) throw new Error("retention_case_not_finalizable");
+          const currentTenant = await tenants.findOne({ _id: tenant, status: "suspended" }, { session: finalizeSession });
+          if (!currentTenant) throw new Error("suspended_tenant_required");
+          const remaining = await countRemainingTenantRecords(db, tenant, finalizeSession);
+          if (remaining !== 0) throw new Error("tenant_purge_incomplete");
+          const backupRetentionEndsAt = currentCase.backupRetentionEndsAt ?? outcome.tombstone.backupRetentionEndsAt;
+          const changed = await tenants.updateOne(
+            { _id: tenant, status: "suspended" },
+            { $set: { status: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
+            { session: finalizeSession }
+          );
+          if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
+          const caseChanged = await cases.updateOne(
+            { _id: currentCase._id, state: "finalizing", legalHold: false },
+            { $set: { state: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
+            { session: finalizeSession }
+          );
+          if (caseChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
+          const metadata = { lifecycleKey, deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
+          await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.completed", metadata, session: finalizeSession });
+          await audit.recordEvent({ eventType: "tenant.retention.completed", tenantId: tenant, payload: metadata, dedupeKey: "retention-complete:" + lifecycleKey, session: finalizeSession });
+          outcome = { state: "deleted", deletedCount: 0, completed: true, backupRetentionEndsAt };
+        });
+      } finally {
+        await finalizeSession.endSession();
+      }
+    }
     return outcome;
   }
 
@@ -304,19 +348,24 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
       const current = await tenants.findOne({ _id: tenant });
       const record = await cases.findOne({ tenantId: tenant, lifecycleKey: tombstone.lifecycleKey });
-      const remaining = await Promise.all(PURGE_COLLECTIONS.map((name) =>
-        db.collection(name).countDocuments(
-          name === "audit_logs"
-            ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
-            : name === "payment_records"
-              ? { tenantId: tenant, legalRetentionRequired: { $ne: true } }
-              : name === "background_jobs"
-                ? { tenantId: tenant, jobType: { $not: /^tenant\.retention\./ } }
-                : { tenantId: tenant }
-        )
-      ));
+      const remaining = await countRemainingTenantRecords(db, tenant);
       if (current?.status === "deleted" && record?.state === "deleted" && remaining.every((count) => count === 0)) {
         summary.alreadyConsistent += 1;
+        continue;
+      }
+
+      if (record?.legalHold === true) {
+        const holdSession = db.client.startSession();
+        try {
+          await holdSession.withTransaction(async () => {
+            await tenants.updateOne(
+              { _id: tenant },
+              { $set: { status: "suspended", suspendedAt: tombstone.deletedAt, backupRetentionEndsAt: tombstone.backupRetentionEndsAt, updatedAt: at } },
+              { session: holdSession }
+            );
+          });
+        } finally { await holdSession.endSession(); }
+        summary.pending.push({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey, reason: "legal_hold" });
         continue;
       }
 
@@ -361,11 +410,12 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               schemaVersion: 1
             }, { session });
           } else {
-            await cases.updateOne(
-              { _id: existingCase._id, tenantId: tenant },
-              { $set: { state: "deleting", legalHold: false, collectionIndex: 0, retentionEndsAt: new Date(0), updatedAt: at, restoreReconciledAt: at } },
+            const changed = await cases.updateOne(
+              { _id: existingCase._id, tenantId: tenant, legalHold: { $ne: true } },
+              { $set: { state: "deleting", collectionIndex: 0, retentionEndsAt: new Date(0), updatedAt: at, restoreReconciledAt: at } },
               { session }
             );
+            if (changed.modifiedCount !== 1) throw new Error("legal_hold_blocks_restore_reconciliation");
           }
         });
       } finally {
