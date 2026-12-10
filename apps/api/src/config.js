@@ -51,6 +51,9 @@ export function loadConfig(env = process.env) {
   if (smtpConfigured && smtpSecure !== true) {
     throw new Error("SMTP_SECURE must be true; insecure SMTP transport is not allowed");
   }
+  if (smtpConfigured && emailFrom.toLowerCase() !== smtpUser.toLowerCase()) {
+    throw new Error("EMAIL_FROM must match SMTP_USER for authenticated SMTP");
+  }
   const emailConfigured = resendConfigured || smtpConfigured;
   const otpPepper = emailConfigured
     ? requiredSecret(env.OTP_PEPPER, "OTP_PEPPER")
