@@ -27,6 +27,15 @@ export function loadConfig(env = process.env) {
   const sessionSecret = appEnv === "production"
     ? requiredSecret(env.SESSION_SECRET, "SESSION_SECRET")
     : String(env.SESSION_SECRET ?? "");
+  const resendApiKey = String(env.RESEND_API_KEY ?? "").trim();
+  const emailFrom = String(env.EMAIL_FROM ?? "").trim();
+  const emailConfigured = Boolean(resendApiKey && emailFrom);
+  if (Boolean(resendApiKey) !== Boolean(emailFrom)) {
+    throw new Error("RESEND_API_KEY and EMAIL_FROM must be configured together");
+  }
+  const otpPepper = emailConfigured
+    ? requiredSecret(env.OTP_PEPPER, "OTP_PEPPER")
+    : String(env.OTP_PEPPER ?? "");
 
   if (appEnv === "production" && !mongodbUri) {
     throw new Error("MONGODB_URI is required in production; refusing to start without persistence");
@@ -58,6 +67,10 @@ export function loadConfig(env = process.env) {
     mongodbUri,
     databaseName,
     sessionSecret,
+    otpPepper,
+    resendApiKey,
+    emailFrom,
+    emailConfigured,
     allowedOrigins: Object.freeze(allowedOrigins),
     requestTimeoutMs: 15_000,
     headersTimeoutMs: 10_000,
