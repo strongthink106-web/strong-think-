@@ -507,9 +507,101 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     validDate(at, "at");
     if (!tombstoneStore || typeof tombstoneStore.list !== "function") throw new Error("deletion_tombstone_store_not_configured");
     if (!Number.isInteger(maxBatchesPerTenant) || maxBatchesPerTenant < 1 || maxBatchesPerTenant > 10_000) throw new TypeError("maxBatchesPerTenant must be 1–10000");
+    const legalHoldMarkers = typeof tombstoneStore.listLegalHolds === "function"
+      ? await tombstoneStore.listLegalHolds()
+      : [];
+    if (!Array.isArray(legalHoldMarkers)) throw new Error("legal_hold_marker_list_invalid");
     const tombstones = await tombstoneStore.list();
     if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
-    const summary = { examined: 0, reconciled: 0, alreadyConsistent: 0, pending: [] };
+    const summary = { examined: 0, reconciled: 0, alreadyConsistent: 0, legalHoldsRestored: 0, pending: [] };
+
+    for (const marker of legalHoldMarkers) {
+      const tenant = objectId(marker.tenantId);
+      validDate(marker.suspendedAt, "legalHold.suspendedAt");
+      validDate(marker.retentionEndsAt, "legalHold.retentionEndsAt");
+      validDate(marker.backupRetentionEndsAt, "legalHold.backupRetentionEndsAt");
+      validDate(marker.placedAt, "legalHold.placedAt");
+      const deletionInProgress = await backupManifests.findOne(
+        { tenantIdsIncluded: tenant, state: "deletion_in_progress" },
+        { projection: { _id: 1 } }
+      );
+      const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey });
+      if (deletionInProgress || currentCase?.mediaDeletionPending || ["finalizing", "deleted"].includes(currentCase?.state)) {
+        summary.pending.push({ tenantId: String(tenant), lifecycleKey: marker.lifecycleKey, reason: "legal_hold_marker_conflict" });
+        continue;
+      }
+      const holdSession = db.client.startSession();
+      try {
+        await holdSession.withTransaction(async () => {
+          const currentTenant = await tenants.findOne({ _id: tenant }, { session: holdSession });
+          if (!currentTenant) {
+            await tenants.insertOne({
+              _id: tenant,
+              slug: marker.tenantSlug,
+              status: "suspended",
+              suspendedAt: marker.suspendedAt,
+              retentionEndsAt: marker.retentionEndsAt,
+              backupRetentionEndsAt: marker.backupRetentionEndsAt,
+              createdAt: marker.suspendedAt,
+              updatedAt: at,
+              schemaVersion: 1
+            }, { session: holdSession });
+          } else {
+            await tenants.updateOne(
+              { _id: tenant },
+              { $set: { status: "suspended", suspendedAt: marker.suspendedAt, retentionEndsAt: marker.retentionEndsAt, backupRetentionEndsAt: marker.backupRetentionEndsAt, updatedAt: at } },
+              { session: holdSession }
+            );
+          }
+          const record = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey }, { session: holdSession });
+          if (!record) {
+            await cases.insertOne({
+              tenantId: tenant,
+              lifecycleKey: marker.lifecycleKey,
+              state: "retaining",
+              suspendedAt: marker.suspendedAt,
+              retentionEndsAt: marker.retentionEndsAt,
+              backupRetentionEndsAt: marker.backupRetentionEndsAt,
+              legalHold: true,
+              legalHoldReasonCode: marker.reasonCode,
+              legalHoldUpdatedAt: marker.placedAt,
+              collectionIndex: 0,
+              createdAt: marker.suspendedAt,
+              updatedAt: at,
+              schemaVersion: 1
+            }, { session: holdSession });
+          } else {
+            const changed = await cases.updateOne(
+              { _id: record._id, state: { $nin: ["finalizing", "deleted"] } },
+              { $set: {
+                state: record.state === "cancelled" ? "retaining" : record.state,
+                legalHold: true,
+                legalHoldReasonCode: marker.reasonCode,
+                legalHoldUpdatedAt: marker.placedAt,
+                updatedAt: at
+              } },
+              { session: holdSession }
+            );
+            if (changed.modifiedCount !== 1) throw new Error("legal_hold_marker_conflict");
+          }
+          await backupManifests.updateMany(
+            { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
+            { $inc: { legalHoldFence: 1 }, $set: { legalHoldUpdatedAt: marker.placedAt } },
+            { session: holdSession }
+          );
+          await audit.append({
+            actorType: "system",
+            tenantId: tenant,
+            action: "tenant.legal_hold.reconciled",
+            metadata: { lifecycleKey: marker.lifecycleKey, reasonCode: marker.reasonCode },
+            session: holdSession
+          });
+        });
+      } finally {
+        await holdSession.endSession();
+      }
+      summary.legalHoldsRestored += 1;
+    }
 
     for (const tombstone of tombstones) {
       summary.examined += 1;
