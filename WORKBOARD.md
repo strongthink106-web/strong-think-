@@ -4,7 +4,7 @@ Last updated: 2026-12-10
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current execution — PHASE 7: OWNER SUPER ADMIN SECURITY & CONTROL FOUNDATION — IN PROGRESS
+## Current execution — PHASE 8: AUDIT LOG, BACKGROUND JOBS & AUTOMATION FOUNDATION — IN PROGRESS
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -31,8 +31,9 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 4 | Email OTP Authentication & Sessions | COMPLETED — automated code acceptance passed; live email/production checks pending |
 | 5 | Tenant Registry & Store Ownership | COMPLETED — automated hardening and Atlas integration acceptance passed (Run #394); operational hostname/DNS/TLS gates pending |
 | 6 | Tenant Isolation & RBAC | EXISTING FOUNDATION IMPLEMENTED — no additional Phase 6 work started in this execution |
-| 7 | Owner Super Admin Security & Control Foundation | PENDING |
-| 8 | Audit Log, Background Jobs & Automation Foundation | PENDING |
+| 7 | Owner Super Admin Security & Control Foundation | COMPLETED — code-level CI acceptance passed; live operational gates remain |
+| 8 | Audit Log, Background Jobs & Automation Foundation | IN PROGRESS — centralized audit/outbox/queue/worker implementation and Atlas verification |
+
 | 9 | Backup, Data Retention & Deletion | PENDING |
 | 10 | Media Storage & Quota Management | PENDING |
 | 11 | Theme Engine & Storefront Foundation | PENDING |
@@ -185,7 +186,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ## Next action
 
-Phase 5 automated code work is complete for the current authorized scope. Manual operational checks (live Gmail OTP, deployment secrets, production HTTPS/session behavior, trusted proxy, platform base hostname, wildcard DNS/TLS and public host routing) are deferred to the owner. Tenant provisioning remains fail-closed until `PLATFORM_BASE_DOMAIN` is configured. Phase 6 is now authorized and under active implementation in the current work cycle. Phase 7 remains not started and requires separate authorization.
+Phase 5 automated code work is complete for the current authorized scope. Manual operational checks (live Gmail OTP, deployment secrets, production HTTPS/session behavior, trusted proxy, platform base hostname, wildcard DNS/TLS and public host routing) are deferred to the owner. Tenant provisioning remains fail-closed until `PLATFORM_BASE_DOMAIN` is configured. Phase 6 is now authorized and under active implementation in the current work cycle. Phase 7 code implementation and CI acceptance are complete; production MFA setup/recovery/browser checks remain pending. Phase 8 was explicitly authorized on 2026-12-10 and is now in progress.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
@@ -299,4 +300,20 @@ This is a code-level automated acceptance result, not a production security cert
 - Owner Panel UI and business operations (tenant/payment/subscription/emergency controls) remain later scope; Phase 7 implemented only the security boundary and API foundation.
 - Main branch remains untouched, PR #1 remains draft/unmerged, and no production deployment occurred.
 
-No Phase 8 work, merge or production deployment is authorized by this Phase 7 task.
+Phase 8 is explicitly authorized by the owner on 2026-12-10. Work remains confined to `production-foundation-audit`; no merge or production deployment is authorized.
+
+
+## PHASE 8 — Audit Log, Background Jobs & Automation Foundation — IMPLEMENTATION RECORD
+
+**Status: IN PROGRESS — implementation pushed to the draft branch; final CI acceptance pending.**
+
+- Added a centralized audit service with validated actor/action fields, bounded scalar metadata, prohibited sensitive-key rejection, and insert-only application API. It deliberately exposes no audit update/delete operation; this is application-level append-only behavior, not a claim of database-admin tamper-proof immutability.
+- Added a durable MongoDB outbox event writer. Events have unique event IDs, optional deduplication keys, bounded payload metadata, availability time, retry ceiling and persistent state. Event creation can participate in the caller's MongoDB transaction.
+- Tenant provisioning now records its audit entry and `tenant.created` outbox event in the same transaction as tenant/store/membership/settings creation.
+- Owner MFA enrollment, MFA enablement, Owner session issue and revocation now use the central audit service and write corresponding outbox events in the same transaction as the security state change.
+- Added a durable MongoDB background-job queue with required idempotency keys, bounded payloads, scheduling, atomic claim, lease owner/token/expiry, lease renewal, stale-lease recovery, completion, exponential retry and terminal dead-letter state. The queue does not execute browser-supplied or arbitrary code.
+- Added an allowlisted job worker. Unknown job types are terminally rejected; handler failures are retried only within the configured attempt ceiling. Multiple worker processes coordinate through MongoDB atomic claims.
+- Added an outbox worker with atomic leases, at-least-once delivery semantics, bounded retry and dead-letter state. Event handlers must be explicitly registered; no email/alert delivery is claimed until notification handlers and Owner preferences are implemented.
+- Added indexes for outbox deduplication/claim/lease scans and background-job idempotency/claim/lease scans. Existing collection validators were not rewritten, avoiding an unsafe silent schema migration.
+- Real Atlas integration tests cover audit metadata rejection, event deduplication, outbox delivery/retry, concurrent job claim, job idempotency, lease loss/reclaim, retry/dead-letter and worker execution.
+- Remaining Phase 8 checks: full CI result, inspect logs for all steps, verify latest branch/PR state, and update the final acceptance evidence. Alert recipient/category/severity UI remains Phase 15; live email delivery and production worker deployment remain operational gates.
