@@ -253,6 +253,25 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "otp_rate_limited" && error.statusCode === 429
     );
 
+    const burstAuth = createAuthService({
+      db,
+      mailer: rateMailer,
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date("2026-01-08T00:00:00.000Z"),
+      maxOtpRequestsPerEmailPerHour: 10,
+      maxOtpRequestsPerEmailPerDay: 10,
+      maxOtpRequestsPerHour: 5,
+      maxOtpRequestsPerDay: 10
+    });
+    const burstResults = await Promise.allSettled(
+      Array.from({ length: 20 }, (_, index) =>
+        burstAuth.requestRegistrationOtp("burst." + index + "@example.test")
+      )
+    );
+    assert.equal(burstResults.filter((result) => result.status === "fulfilled").length, 5);
+    assert.equal(burstResults.filter((result) => result.status === "rejected" && result.reason?.code === "otp_service_rate_limited").length, 15);
+
     let emailDailyClock = new Date("2026-01-01T00:00:00.000Z");
     const emailDailyLimitedAuth = createAuthService({
       db,
