@@ -68,6 +68,12 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       if (!existing || existing.lifecycleKey !== lifecycleKey) return { alreadyAbsent: true };
       legalHoldMarkers.set(tenantId, { ...existing, state: "released", releasedAt });
       return { released: true };
+    },
+    async deleteLegalHoldMarker({ tenantId, lifecycleKey }) {
+      const existing = legalHoldMarkers.get(tenantId);
+      if (!existing || existing.lifecycleKey !== lifecycleKey) return { alreadyAbsent: true };
+      legalHoldMarkers.delete(tenantId);
+      return { deleted: true };
     }
   };
 
@@ -438,9 +444,12 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(backupDeleteCalls, 2, "provider delete should be retried once after its lease expires, then idempotently stop");
     const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) });
     assert.equal(tombstoneCleanup.removed, 1, "only the fully deleted tenant tombstone may expire");
+    assert.equal(tombstoneCleanup.legalHoldMarkersRemoved, 1, "released legal-hold markers expire only after backup retention and deletion complete");
     assert.equal(tombstoneCleanup.retainedForIncompleteDeletion, 1, "a held restore tombstone must remain until the tenant is actually deleted");
     assert.equal(tombstones.size, 1);
     assert.ok(tombstones.has(String(heldTenant)));
+    assert.equal(legalHoldMarkers.size, 1);
+    assert.ok(legalHoldMarkers.has(String(heldTenant)));
 
     assert.ok(batches > 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
