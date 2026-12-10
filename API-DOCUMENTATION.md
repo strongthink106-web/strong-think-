@@ -45,12 +45,12 @@ Unknown paths return HTTP 404 with a stable machine-readable error field and a r
 
 ## Email authentication
 
-- POST /auth/register — accepts email and optional language ("bn" or "en"); sends a 6-digit OTP. OTP lifetime is 10 minutes, resend cooldown is 60 seconds, and verification is limited to five attempts.
+- POST /auth/register — accepts email and optional language ("bn" or "en"); sends a 6-digit OTP. OTP lifetime is 10 minutes, resend cooldown is 60 seconds, and verification is limited to five attempts. Requests are limited to 5 per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day using atomic MongoDB counters with hashed bucket keys and TTL cleanup.
 - POST /auth/verify — accepts email and OTP; consumes the OTP once and sets the `__Host-stm_session` Secure, HttpOnly, SameSite=Lax cookie.
 - GET /auth/me — returns the authenticated account from the server-side session cookie.
 - POST /auth/logout — revokes the current session and clears the cookie.
 - Sessions expire after 30 days. They are browser-cookie sessions, not indefinite sessions.
-- Configure exactly one email provider: Resend, or SMTP. For Gmail SMTP use SMTP_HOST=smtp.gmail.com, SMTP_PORT=465, SMTP_SECURE=true, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM (must match SMTP_USER), OTP_PEPPER and SESSION_SECRET. Use a Google App Password, never a Gmail sign-in password. Keep all credentials in hosting secrets.
+- Configure exactly one email provider: Resend, or SMTP. For Gmail SMTP use SMTP_HOST=smtp.gmail.com, SMTP_PORT=465, SMTP_SECURE=true, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM (must match SMTP_USER), OTP_PEPPER and SESSION_SECRET. SESSION_SECRET and OTP_PEPPER must be different random secrets of at least 32 characters. Use a Google App Password, never a Gmail sign-in password. Keep all credentials in hosting secrets. SMTP success is accepted only when the provider confirms the recipient.
 
 ## Tenant registry and store ownership
 
