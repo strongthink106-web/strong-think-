@@ -98,7 +98,7 @@ export function loadConfig(env = process.env) {
     .split(",")
     .map((email) => email.trim().toLowerCase())
     .filter(Boolean);
-  if (ownerEmails.some((email) => !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) {
+  if (ownerEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     throw new Error("OWNER_EMAILS must contain valid comma-separated email addresses");
   }
   if (new Set(ownerEmails).size !== ownerEmails.length) {
