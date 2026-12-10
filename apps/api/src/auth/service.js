@@ -95,9 +95,12 @@ export function createAuthService({
     if (!emailAllowed) throw new AuthError("otp_rate_limited", 429);
     const emailDailyAllowed = await consumeRateLimit(dailyEmailScope, emailNormalized, maxOtpRequestsPerEmailPerDay, issuedAt, rateLimitDayMs);
     if (!emailDailyAllowed) throw new AuthError("otp_daily_rate_limited", 429);
-    const globalAllowed = await consumeRateLimit("global-hour", "otp", maxOtpRequestsPerHour, issuedAt);
+    // Keep platform-wide signup and login budgets independent so anonymous
+    // registration traffic cannot exhaust the OTP capacity needed by customers
+    // who already have accounts.
+    const globalAllowed = await consumeRateLimit("global-hour-" + purpose, "otp", maxOtpRequestsPerHour, issuedAt);
     if (!globalAllowed) throw new AuthError("otp_service_rate_limited", 429);
-    const globalDailyAllowed = await consumeRateLimit("global-day", "otp", maxOtpRequestsPerDay, issuedAt, rateLimitDayMs);
+    const globalDailyAllowed = await consumeRateLimit("global-day-" + purpose, "otp", maxOtpRequestsPerDay, issuedAt, rateLimitDayMs);
     if (!globalDailyAllowed) throw new AuthError("otp_service_daily_rate_limited", 429);
   }
 
