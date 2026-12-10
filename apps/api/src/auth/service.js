@@ -1,0 +1,185 @@
+import { ObjectId } from "mongodb";
+import {
+  normalizeEmail,
+  generateOtp,
+  hashOtp,
+  verifyOtpHash,
+  createSessionToken,
+  hashSessionToken
+} from "./crypto.js";
+
+export class AuthError extends Error {
+  constructor(code, statusCode = 400) {
+    super(code);
+    this.name = "AuthError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+export function createAuthService({
+  db,
+  mailer,
+  otpPepper,
+  sessionSecret,
+  now = () => new Date(),
+  otpTtlMs = 10 * 60 * 1000,
+  resendCooldownMs = 60 * 1000,
+  maxOtpAttempts = 5,
+  sessionTtlMs = 7 * 24 * 60 * 60 * 1000
+}) {
+  if (!db || !mailer || typeof mailer.sendVerification !== "function") {
+    throw new TypeError("Auth service requires a database and verification email sender");
+  }
+  if (!otpPepper || String(otpPepper).length < 32) throw new Error("OTP_PEPPER must contain at least 32 characters");
+  if (!sessionSecret || String(sessionSecret).length < 32) throw new Error("SESSION_SECRET must contain at least 32 characters");
+
+  const otps = db.collection("email_otps");
+  const users = db.collection("users");
+  const sessions = db.collection("sessions");
+
+  async function requestRegistrationOtp(email, language = "en") {
+    const emailNormalized = normalizeEmail(email);
+    const issuedAt = now();
+    const otp = generateOtp();
+    const otpHash = hashOtp({ email: emailNormalized, purpose: "registration", otp, pepper: otpPepper });
+    try {
+      await otps.findOneAndUpdate(
+        {
+          emailNormalized,
+          purpose: "registration",
+          $or: [{ resendAfter: { $lte: issuedAt } }, { resendAfter: { $exists: false } }]
+        },
+        {
+          $set: {
+            otpHash,
+            expiresAt: new Date(issuedAt.getTime() + otpTtlMs),
+            resendAfter: new Date(issuedAt.getTime() + resendCooldownMs),
+            attempts: 0,
+            createdAt: issuedAt,
+            schemaVersion: 1
+          },
+          $unset: { consumedAt: "" }
+        },
+        { upsert: true, returnDocument: "after" }
+      );
+    } catch (error) {
+      if (error?.code === 11000) throw new AuthError("otp_resend_cooldown", 429);
+      throw error;
+    }
+
+    try {
+      await mailer.sendVerification({ to: emailNormalized, otp, language });
+    } catch {
+      await otps.updateOne(
+        { emailNormalized, purpose: "registration", otpHash, consumedAt: { $exists: false } },
+        { $set: { consumedAt: now() } }
+      );
+      throw new AuthError("verification_email_unavailable", 503);
+    }
+    return { accepted: true, expiresInSeconds: Math.floor(otpTtlMs / 1000) };
+  }
+
+  async function verifyRegistrationOtp({ email, otp }) {
+    const emailNormalized = normalizeEmail(email);
+    const verifiedAt = now();
+    const record = await otps.findOne({ emailNormalized, purpose: "registration" });
+    if (!record || record.consumedAt || record.expiresAt <= verifiedAt || record.attempts >= maxOtpAttempts) {
+      throw new AuthError("invalid_or_expired_otp");
+    }
+
+    if (!verifyOtpHash({
+      email: emailNormalized,
+      purpose: "registration",
+      otp,
+      pepper: otpPepper,
+      expectedHash: record.otpHash
+    })) {
+      const nextAttempts = record.attempts + 1;
+      await otps.updateOne(
+        { _id: record._id, consumedAt: { $exists: false }, attempts: record.attempts },
+        {
+          $inc: { attempts: 1 },
+          ...(nextAttempts >= maxOtpAttempts ? { $set: { consumedAt: verifiedAt } } : {})
+        }
+      );
+      throw new AuthError("invalid_or_expired_otp");
+    }
+
+    const consumed = await otps.findOneAndUpdate(
+      {
+        _id: record._id,
+        otpHash: record.otpHash,
+        consumedAt: { $exists: false },
+        expiresAt: { $gt: verifiedAt },
+        attempts: { $lt: maxOtpAttempts }
+      },
+      { $set: { consumedAt: verifiedAt } },
+      { returnDocument: "after" }
+    );
+    if (!consumed) throw new AuthError("invalid_or_expired_otp");
+
+    let user;
+    try {
+      user = await users.findOneAndUpdate(
+        { emailNormalized },
+        {
+          $setOnInsert: {
+            emailNormalized,
+            status: "active",
+            emailVerifiedAt: verifiedAt,
+            createdAt: verifiedAt,
+            updatedAt: verifiedAt,
+            schemaVersion: 1
+          }
+        },
+        { upsert: true, returnDocument: "after" }
+      );
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      user = await users.findOne({ emailNormalized });
+    }
+    if (!user || user.status !== "active") throw new AuthError("account_unavailable", 403);
+
+    const sessionToken = createSessionToken();
+    const expiresAt = new Date(verifiedAt.getTime() + sessionTtlMs);
+    await sessions.insertOne({
+      userId: user._id ?? new ObjectId(),
+      tokenHash: hashSessionToken(sessionToken, sessionSecret),
+      expiresAt,
+      createdAt: verifiedAt,
+      schemaVersion: 1
+    });
+
+    return {
+      user: { id: String(user._id), email: user.emailNormalized },
+      sessionToken,
+      expiresAt
+    };
+  }
+
+  async function revokeSession(sessionToken) {
+    const tokenHash = hashSessionToken(sessionToken, sessionSecret);
+    const result = await sessions.updateOne(
+      { tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: now() } },
+      { $set: { revokedAt: now() } }
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async function findActiveSession(sessionToken) {
+    if (typeof sessionToken !== "string" || sessionToken.length < 32) return null;
+    const tokenHash = hashSessionToken(sessionToken, sessionSecret);
+    const session = await sessions.findOne({
+      tokenHash,
+      revokedAt: { $exists: false },
+      expiresAt: { $gt: now() }
+    });
+    if (!session) return null;
+    const user = await users.findOne({ _id: session.userId, status: "active" });
+    if (!user) return null;
+    return { userId: String(user._id), email: user.emailNormalized, expiresAt: session.expiresAt };
+  }
+
+  return Object.freeze({ requestRegistrationOtp, verifyRegistrationOtp, revokeSession, findActiveSession });
+}
