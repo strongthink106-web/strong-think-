@@ -66,14 +66,15 @@ export function createLogicalArchiveProvider({
   async function createBackup() {
     const releaseWrites = await quiesceWrites({ reason: "phase9_consistent_backup", databaseName });
     if (typeof releaseWrites !== "function") throw new Error("backup_write_quiescence_not_confirmed");
-    const directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
-    const archivePath = path.join(directory, "mastermind.archive.gz");
+    let directory;
     try {
+      directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
+      const archivePath = path.join(directory, "mastermind.archive.gz");
       const createdAt = now();
       if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
       const tenantRows = await db.collection("tenants").find({ status: { $ne: "deleted" } }, { projection: { _id: 1 } }).toArray();
       const tenantIdsIncluded = tenantRows.map((row) => String(row._id));
-      const collectionRows = await db.listCollections({}, { nameOnly: true }).toArray();
+      const collectionRows = await db.listCollections({ type: "collection" }).toArray();
       const collectionCounts = {};
       const indexNames = {};
       for (const row of collectionRows.filter((item) => !item.name.startsWith("system.")).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -113,7 +114,7 @@ export function createLogicalArchiveProvider({
         archiveBytes: archiveInfo.size
       });
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      if (directory) await rm(directory, { recursive: true, force: true });
       await releaseWrites();
     }
   }
@@ -127,7 +128,7 @@ export function createLogicalArchiveProvider({
     return { exists: true, checksum: await hashStream(object.body) };
   }
 
-  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedCollectionCounts, expectedIndexes }) {
+  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedChecksum, expectedCollectionCounts, expectedIndexes }) {
     if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" || !/^phase9_restore_[a-z0-9_-]{1,48}$/i.test(targetDatabaseName)) {
       throw new Error("restore_target_must_be_isolated");
     }
@@ -143,11 +144,14 @@ export function createLogicalArchiveProvider({
     let targetCreated = false;
     try {
       await pipeline(object.body, createWriteStream(archivePath, { flags: "wx" }));
+      const archiveChecksum = await hashFile(archivePath);
+      if (typeof expectedChecksum !== "string" || archiveChecksum !== expectedChecksum) throw new Error("restore_archive_checksum_mismatch");
       await client.connect();
       connected = true;
       const target = client.db(targetDatabaseName);
       const existing = await target.listCollections({}, { nameOnly: true }).toArray();
       if (existing.length) throw new Error("restore_target_not_empty");
+      targetCreated = true;
       await runTool("mongorestore", [
         "--uri", mongoUri,
         "--archive", archivePath,
@@ -156,8 +160,6 @@ export function createLogicalArchiveProvider({
         "--nsTo", targetDatabaseName + ".*",
         "--stopOnError"
       ]);
-      targetCreated = true;
-
       const rows = await target.listCollections({}, { nameOnly: true }).toArray();
       const names = rows.map((row) => row.name).filter((name) => !name.startsWith("system.")).sort();
       const actualCounts = {};
