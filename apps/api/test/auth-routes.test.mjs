@@ -165,3 +165,41 @@ test("tenant detail endpoint returns not found for non-members", async () => {
     assert.equal((await response.json()).error, "tenant_not_found");
   }, tenants);
 });
+
+
+test("malformed session cookie is treated as unauthenticated instead of a server error", async () => {
+  let receivedToken;
+  const auth = {
+    findActiveSession: async (token) => { receivedToken = token; return null; }
+  };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/auth/me", {
+      headers: { cookie: "__Host-stm_session=%E0%A4%A" }
+    });
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).error, "unauthenticated");
+    assert.equal(receivedToken, "");
+  });
+});
+
+test("OTP delivery failures return a safe 503 response without provider details", async () => {
+  const auth = {
+    requestRegistrationOtp: async () => {
+      const error = new Error("SMTP password leaked");
+      error.code = "verification_email_unavailable";
+      error.statusCode = 503;
+      throw error;
+    }
+  };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "user@example.test" })
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 503);
+    assert.equal(payload.error, "verification_email_unavailable");
+    assert.equal(JSON.stringify(payload).includes("SMTP password"), false);
+  });
+});
