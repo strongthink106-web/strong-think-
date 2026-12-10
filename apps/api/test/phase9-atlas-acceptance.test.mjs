@@ -209,6 +209,13 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       /media_deletion_incomplete/
     );
     assert.equal(await db.collection("media_assets").countDocuments({ tenantId: tenantA }), 1);
+    const mediaPendingCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
+    assert.ok(mediaPendingCase.mediaDeletionPending, "media deletion intent must commit before R2 deletion begins");
+    await assert.rejects(
+      retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "media-race-hold", at: purgeAt }),
+      /media_deletion_in_progress_legal_hold_rejected/
+    );
+    assert.equal((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).legalHold, false);
     batches += 1;
     mediaDeleteMode = "success";
 
