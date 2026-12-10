@@ -155,7 +155,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
 
     await auth.requestLoginOtp("phase4.user@example.test", "en");
     const loginOtp = deliveredOtp;
-    assert.match(loginOtp, /^\\d{6}$/);
+    assert.match(loginOtp, /^\d{6}$/);
     await assert.rejects(
       auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: loginOtp }),
       (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
