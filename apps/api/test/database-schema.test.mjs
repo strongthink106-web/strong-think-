@@ -1190,10 +1190,15 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.equal((await retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt, at })).duplicate, true);
 
     const retentionEnd = created.retentionEndsAt;
-    await db.collection("products").insertOne({ tenantId, productKey: "phase9-delete-me", title: "Delete me", createdAt: at, updatedAt: at, schemaVersion: 1 });
+    await db.collection("products").insertMany([
+      { tenantId, productKey: "phase9-delete-me-1", title: "Delete me 1", createdAt: at, updatedAt: at, schemaVersion: 1 },
+      { tenantId, productKey: "phase9-delete-me-2", title: "Delete me 2", createdAt: at, updatedAt: at, schemaVersion: 1 },
+      { tenantId: renewalTenantId, productKey: "phase9-other-tenant", title: "Keep other tenant", createdAt: at, updatedAt: at, schemaVersion: 1 }
+    ]);
     await db.collection("customers").insertOne({ tenantId, customerKey: "phase9-customer", createdAt: at, updatedAt: at, schemaVersion: 1 });
     await db.collection("orders").insertOne({ tenantId, orderNumber: "PHASE9-KEEP", status: "completed", totalMinor: 1000, createdAt: at, updatedAt: at, schemaVersion: 1 });
     await db.collection("payment_records").insertOne({ tenantId, paymentReference: "PHASE9-KEEP", status: "verified", amountMinor: 1000, createdAt: at, updatedAt: at, schemaVersion: 1 });
+    await db.collection("media_assets").insertOne({ tenantId, objectKey: "phase9-preserve-until-phase10", mimeType: "image/jpeg", bytes: 100, createdAt: at, updatedAt: at, schemaVersion: 1 });
 
     const purgeAt = new Date(retentionEnd.getTime() + 1);
     await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: true, reasonCode: "legal_review", at: purgeAt });
@@ -1201,16 +1206,21 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: false, reasonCode: "review_complete", at: purgeAt });
 
     let result;
+    let maximumBatchDelete = 0;
     for (let i = 0; i < 40; i += 1) {
       result = await retention.purgeBatch({ tenantId: String(tenantId), lifecycleKey, at: purgeAt });
+      maximumBatchDelete = Math.max(maximumBatchDelete, result.deletedCount);
       if (result.completed) break;
     }
     assert.equal(result.completed, true);
+    assert.ok(maximumBatchDelete <= 1);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantId })).status, "deleted");
     assert.equal(await db.collection("products").countDocuments({ tenantId }), 0);
+    assert.equal(await db.collection("products").countDocuments({ tenantId: renewalTenantId }), 1);
     assert.equal(await db.collection("customers").countDocuments({ tenantId }), 0);
     assert.equal(await db.collection("orders").countDocuments({ tenantId }), 1);
     assert.equal(await db.collection("payment_records").countDocuments({ tenantId }), 1);
+    assert.equal(await db.collection("media_assets").countDocuments({ tenantId }), 1);
     assert.ok(await db.collection("audit_logs").findOne({ tenantId, action: "tenant.retention.completed" }));
 
     const renewal = await retention.createSuspensionCase({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, graceEndsAt, at });
@@ -1236,7 +1246,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       await db.collection("backup_manifests").deleteMany({ backupRef });
       await db.collection("audit_logs").deleteMany({ "metadata.backupRef": backupRef });
       await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId] } });
-      for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "audit_logs", "outbox_events"]) {
+      for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "media_assets", "audit_logs", "outbox_events"]) {
         await db.collection(name).deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
       }
     }
