@@ -32,10 +32,16 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
 
   async function claimNext() {
     const at = now();
-    await events.updateMany(
+    const exhausted = await events.updateMany(
       { state: "processing", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
-      { $set: { state: "dead", failedAt: at, lastErrorCode: "outbox_lease_exhausted" }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+      { $set: { state: "dead", failedAt: at, lastErrorCode: "outbox_lease_exhausted", updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
     );
+    if (exhausted.modifiedCount > 0) {
+      log.warn("Outbox events moved to dead-letter state after lease exhaustion", {
+        count: exhausted.modifiedCount,
+        reason: "outbox_lease_exhausted"
+      });
+    }
     const leaseToken = randomBytes(24).toString("base64url");
     return events.findOneAndUpdate(
       {
@@ -47,7 +53,7 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
         ]
       },
       {
-        $set: { state: "processing", leaseOwner: workerId, leaseToken, leaseUntil: new Date(at.getTime() + leaseMs) },
+        $set: { state: "processing", leaseOwner: workerId, leaseToken, leaseUntil: new Date(at.getTime() + leaseMs), updatedAt: at },
         $inc: { attempts: 1 }
       },
       { sort: { availableAt: 1, createdAt: 1 }, returnDocument: "after" }
@@ -58,7 +64,7 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
     const at = now();
     const result = await events.updateOne(
       { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
-      { $set: { leaseUntil: new Date(at.getTime() + leaseMs) } }
+      { $set: { leaseUntil: new Date(at.getTime() + leaseMs), updatedAt: at } }
     );
     if (result.matchedCount !== 1) throw new OutboxLeaseError();
   }
@@ -67,7 +73,7 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
     const at = now();
     const result = await events.updateOne(
       { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
-      { $set: { state: "delivered", deliveredAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+      { $set: { state: "delivered", deliveredAt: at, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
     );
     if (result.modifiedCount !== 1) throw new OutboxLeaseError();
   }
@@ -77,8 +83,8 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
     const terminal = retryable !== true || event.attempts >= event.maxAttempts;
     const delay = Math.min(1_000 * (2 ** Math.max(0, event.attempts - 1)), MAX_BACKOFF_MS);
     const update = terminal
-      ? { $set: { state: "dead", failedAt: at, lastErrorCode: safeCode(error) }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
-      : { $set: { state: "pending", availableAt: new Date(at.getTime() + delay), lastErrorCode: safeCode(error) }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
+      ? { $set: { state: "dead", failedAt: at, lastErrorCode: safeCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+      : { $set: { state: "pending", availableAt: new Date(at.getTime() + delay), lastErrorCode: safeCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
     const result = await events.updateOne(
       { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
       update
