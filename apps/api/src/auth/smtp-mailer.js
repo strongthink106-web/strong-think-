@@ -52,9 +52,11 @@ export function createSmtpMailer({
           text: email.text,
           html: email.html
         });
-        if (!result || (Array.isArray(result.rejected) && result.rejected.includes(to))) {
-          throw new Error("Recipient was rejected");
-        }
+        const acceptedRecipients = Array.isArray(result?.accepted) ? result.accepted : [];
+        const rejectedRecipients = Array.isArray(result?.rejected) ? result.rejected : [];
+        const accepted = acceptedRecipients.some((recipient) => String(recipient).toLowerCase() === to.toLowerCase());
+        const rejected = rejectedRecipients.some((recipient) => String(recipient).toLowerCase() === to.toLowerCase());
+        if (!accepted || rejected) throw new Error("Recipient was not accepted by the SMTP server");
         return { accepted: true };
       } catch {
         throw new Error("SMTP email delivery failed");
