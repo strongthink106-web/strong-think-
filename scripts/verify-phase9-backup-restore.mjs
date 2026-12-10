@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -14,6 +14,9 @@ const sourceName = "phase9_backup_src_" + suffix;
 const targetName = "phase9_restore_dst_" + suffix;
 const tempDir = await mkdtemp(path.join(tmpdir(), "mastermind-phase9-"));
 const archive = path.join(tempDir, "restore-probe.archive.gz");
+const mongoConfigPath = path.join(tempDir, "mongo-tools.yaml");
+await writeFile(mongoConfigPath, "uri: " + JSON.stringify(uri) + "\\n", { flag: "wx", mode: 0o600 });
+await chmod(mongoConfigPath, 0o600);
 const client = new MongoClient(uri, { appName: "strong-think-phase9-restore-drill", serverSelectionTimeoutMS: 10_000 });
 
 function run(command, args) {
@@ -44,12 +47,12 @@ try {
     { tenantId, productKey: "restore-b", title: "Restore probe B", priceMinor: 200 }
   ]);
 
-  await run("mongodump", ["--uri", uri, "--db", sourceName, "--archive", archive, "--gzip"]);
+  await run("mongodump", ["--config", mongoConfigPath, "--db", sourceName, "--archive", archive, "--gzip"]);
   const archiveInfo = await stat(archive);
   assert.ok(archiveInfo.size > 0);
   const digest = await checksum(archive);
   assert.match(digest, /^[a-f0-9]{64}$/);
-  await run("mongorestore", ["--uri", uri, "--archive", archive, "--gzip", "--nsFrom", sourceName + ".*", "--nsTo", targetName + ".*", "--stopOnError"]);
+  await run("mongorestore", ["--config", mongoConfigPath, "--archive", archive, "--gzip", "--nsFrom", sourceName + ".*", "--nsTo", targetName + ".*", "--stopOnError"]);
 
   const restored = client.db(targetName);
   const names = (await restored.listCollections({}, { nameOnly: true }).toArray()).map((item) => item.name).sort();
