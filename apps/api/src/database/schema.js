@@ -194,6 +194,7 @@ const definitions = {
       backupRef: string,
       databaseName: string,
       tenantIdsIncluded: { bsonType: "array", minItems: 1, maxItems: 50000, items: objectId },
+      collectionDigests: { bsonType: "object" },
       state: string,
       createdAt: date,
       expiresAt: date,
