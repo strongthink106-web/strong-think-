@@ -1176,9 +1176,18 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       { _id: tenantId, slug: "phase9-retention-" + tenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 },
       { _id: renewalTenantId, slug: "phase9-renewal-" + renewalTenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 }
     ]);
+    const deletionTombstones = new Map();
+    const tombstoneStore = {
+      write: async (entry) => {
+        deletionTombstones.set(entry.tenantId + ":" + entry.lifecycleKey, entry);
+        return { recorded: true };
+      },
+      list: async () => [...deletionTombstones.values()]
+    };
     const retention = createRetentionService({
       db, now, batchSize: 1,
-      deleteMediaObjects: async ({ objectKeys }) => ({ deletedObjectKeys: objectKeys })
+      deleteMediaObjects: async ({ objectKeys }) => ({ deletedObjectKeys: objectKeys }),
+      tombstoneStore
     });
     const graceEndsAt = new Date(at.getTime() - 1);
     await assert.rejects(
@@ -1234,6 +1243,21 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.equal(retainedPayment.customerId, undefined);
     const completedCase = await db.collection("retention_cases").findOne({ tenantId, lifecycleKey });
     assert.equal(completedCase.backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+    assert.equal(deletionTombstones.has(String(tenantId) + ":" + lifecycleKey), true);
+
+    // Simulate restoring a pre-deletion snapshot: the external tombstone must
+    // force the tenant back through the deletion lifecycle before it can be active.
+    await db.collection("tenants").updateOne({ _id: tenantId }, { $set: { status: "active" } });
+    await db.collection("products").insertOne({
+      tenantId, productKey: "phase9-restored-stale-product", title: "Must be purged after restore",
+      createdAt: at, updatedAt: at, schemaVersion: 1
+    });
+    const reconciliationAt = new Date(purgeAt.getTime() + 1_000);
+    const reconciled = await retention.reconcileRestoredTenants({ at: reconciliationAt, maxBatchesPerTenant: 100 });
+    assert.equal(reconciled.reconciled, 1);
+    assert.equal(await db.collection("products").countDocuments({ tenantId }), 0);
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantId })).status, "deleted");
+    assert.equal((await db.collection("retention_cases").findOne({ tenantId, lifecycleKey })).state, "deleted");
     assert.ok(await db.collection("audit_logs").findOne({ tenantId, action: "tenant.retention.completed" }));
 
     const renewal = await retention.createSuspensionCase({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, graceEndsAt, at });
