@@ -212,9 +212,16 @@ Phase 3 acceptance gate is passed. The owner authorized Phase 4 on 2026-12-10; P
 - Test coverage: real Atlas schema/index integration; OTP generation/hash/purpose binding; wrong, expired, replayed and concurrent OTP verification; stale OTP vs resend race; signup vs login purpose isolation; existing/unknown account behavior; email and platform hourly/daily quotas including a 20-request concurrency burst; failed mail invalidation; 30-day session expiry; logout/revocation; secure cookie routes; malformed cookie; bilingual templates; Resend/SMTP adapter mocks; sender/secrets/provider configuration.
 - CI test workflow is serialized because the Atlas integration test uses the dedicated destructive test database strong_think_mastermind_test. No other database is used by this integration test.
 - Live Gmail delivery remains NOT VERIFIED: no App Password is configured in a deployment environment and no independent recipient inbox has received an OTP. Do not enable public registration until this live inbox test passes.
-- Remaining hardening: trusted-proxy-aware IP rate limiting, deployment-specific CSRF review, account recovery and device/session management. These are explicitly not claimed as implemented.
+- Trusted-proxy-aware IP rate limiting is intentionally not enabled until the actual hosting proxy chain is known; trusting arbitrary forwarded headers would let clients spoof their IP. Configure the trusted proxy boundary and verify real client-IP extraction during deployment hardening.
+- Cookie-authenticated mutation routes enforce exact Origin checks; SameSite=Lax is also set. Re-check the final deployed HTTPS origin and browser behavior before public launch.
+- Account recovery and device/session management UI are not part of this backend OTP gate; they belong in the later customer dashboard UX scope.
+- Signup and login now have separate per-email and platform-wide hourly/daily quotas so anonymous signup traffic cannot consume the login allowance for existing customers.
 - No merge or production deployment performed. Main remains untouched; PR #1 remains unmerged.
 
 ## Phase 4 acceptance status
 
-Code-level automated acceptance is pending the latest full CI run after the separate login flow was added. External email delivery remains a separate operational gate and must be completed before production registration is enabled.
+**Automated code acceptance: PASSED** on GitHub Actions Run #390 (2026-12-10), commit `7a64dc4d89bca60f5ec7ee589bce65c35cc20d61`: Node.js 26 syntax checks passed; all **75 tests passed, 0 failed, 0 skipped**; real MongoDB Atlas integration test ran (not skipped); foundation policy checks and marketing/storefront verification passed; npm audit reported **0 vulnerabilities**.
+
+The run caught a test-fixture clock collision after signup/login quota isolation was added; the fixture was moved to an isolated UTC day and the full suite passed afterward. The new integration assertion confirms exhausting signup's global quota does not block an existing account's login OTP.
+
+This is a code-level automated acceptance result, not a production security certification. Manual/operational gates still required: configure deployment secrets and real Gmail SMTP, verify an OTP arrives in an independent inbox, validate production HTTPS cookie behavior and trusted-proxy/IP handling, and perform the final deployment-specific CSRF review. Keep public registration disabled until the live inbox test passes.
