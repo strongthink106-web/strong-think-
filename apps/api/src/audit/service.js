@@ -4,10 +4,10 @@ import { ObjectId } from "mongodb";
 const ACTION_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
 const FORBIDDEN_KEY = /password|secret|token|authorization|cookie|credential|otp|email|phone|address|uri|body|content|message/i;
 const SENSITIVE_VALUE_PATTERNS = [
-  /\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b/i,
-  /(?:\\+?\\d[\\d\\s().-]{7,}\\d)/,
-  /(?:https?:\\/\\/|www\\.)\\S+/i,
-  /\\b(?:bearer\\s+|eyJ[A-Za-z0-9_-]{10,}\\.)/i
+  /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
+  /(?:\+?\d[\d\s().-]{7,}\d)/,
+  /(?:https?:\/\/|www\.)\S+/i,
+  /\b(?:bearer\s+|eyJ[A-Za-z0-9_-]{10,}\.)/i
 ];
 
 function objectIdOrNull(value, field) {
@@ -34,7 +34,7 @@ export function sanitizeAuditMetadata(input = {}) {
       if (value.length > 200) throw new TypeError("Audit metadata value is too long");
       if (
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value) ||
-        /^\\d{7,}$/.test(value) ||
+        /^\d{7,}$/.test(value) ||
         SENSITIVE_VALUE_PATTERNS.some((pattern) => pattern.test(value))
       ) {
         throw new TypeError("Audit metadata contains a prohibited sensitive value or non-machine string");
