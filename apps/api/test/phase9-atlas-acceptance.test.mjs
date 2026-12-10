@@ -54,17 +54,20 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       return { deleted: true };
     },
     async writeLegalHold(entry) {
-      legalHoldMarkers.set(entry.tenantId, structuredClone(entry));
+      legalHoldMarkers.set(entry.tenantId, { ...structuredClone(entry), state: "active" });
       return { recorded: true };
     },
     async listLegalHolds() {
+      return [...legalHoldMarkers.values()].filter((entry) => entry.state === "active").map((entry) => structuredClone(entry));
+    },
+    async listLegalHoldMarkers() {
       return [...legalHoldMarkers.values()].map((entry) => structuredClone(entry));
     },
-    async removeLegalHold({ tenantId, lifecycleKey }) {
+    async removeLegalHold({ tenantId, lifecycleKey, releasedAt = now }) {
       const existing = legalHoldMarkers.get(tenantId);
       if (!existing || existing.lifecycleKey !== lifecycleKey) return { alreadyAbsent: true };
-      legalHoldMarkers.delete(tenantId);
-      return { deleted: true };
+      legalHoldMarkers.set(tenantId, { ...existing, state: "released", releasedAt });
+      return { released: true };
     }
   };
 
