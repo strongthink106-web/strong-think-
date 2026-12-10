@@ -6,6 +6,9 @@ import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
 import { createAuthService, AuthError } from "../src/auth/service.js";
 import { createTenantService, TenantError } from "../src/tenants/service.js";
+import { createAuditService } from "../src/audit/service.js";
+import { createJobQueue, JobLeaseError } from "../src/jobs/queue.js";
+import { createJobWorker } from "../src/jobs/worker.js";
 
 
 function totpForTest(secret, at) {
@@ -848,6 +851,143 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
       await db.collection("owner_sessions").deleteMany({ userId: secondaryUserId });
       await db.collection("audit_logs").deleteMany({ actorId: secondaryUserId });
       await db.collection("users").deleteOne({ _id: secondaryUserId });
+    }
+    await database.close();
+  }
+});
+
+
+test("real MongoDB audit, outbox, job leases, idempotency and worker retries", { skip: skipReason }, async () => {
+  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  const actorId = new ObjectId();
+  const tenantId = new ObjectId();
+  const clock = { value: new Date("2026-12-10T12:00:00.000Z") };
+  const now = () => new Date(clock.value);
+  try {
+    const db = await database.connect();
+    await ensureDatabaseSchema(db);
+    const audit = createAuditService({ db, now });
+    const queue = createJobQueue({ db, now, leaseMs: 5_000 });
+
+    await audit.append({
+      actorType: "user",
+      actorId,
+      tenantId,
+      action: "tenant.audit_test",
+      metadata: { source: "integration", count: 1 }
+    });
+    const storedAudit = await db.collection("audit_logs").findOne({ actorId, action: "tenant.audit_test" });
+    assert.equal(storedAudit.actorType, "user");
+    assert.equal(storedAudit.metadata.source, "integration");
+    await assert.rejects(
+      audit.append({ actorType: "user", actorId, action: "auth.audit_test", metadata: { email: "private@example.test" } }),
+      /prohibited field/
+    );
+
+    const event = await audit.recordEvent({
+      eventType: "tenant.audit_test",
+      tenantId,
+      actorId,
+      payload: { source: "integration" },
+      dedupeKey: "phase8-event-" + tenantId.toHexString()
+    });
+    const duplicateEvent = await audit.recordEvent({
+      eventType: "tenant.audit_test",
+      tenantId,
+      actorId,
+      payload: { source: "integration" },
+      dedupeKey: "phase8-event-" + tenantId.toHexString()
+    });
+    assert.equal(event.duplicate, false);
+    assert.equal(duplicateEvent.duplicate, true);
+    assert.equal(await db.collection("outbox_events").countDocuments({ eventId: event.eventId }), 1);
+
+    const key = "phase8-job-" + tenantId.toHexString();
+    const enqueued = await queue.enqueue({
+      jobType: "test.integration",
+      tenantId,
+      payload: { source: "integration", sequence: 1 },
+      idempotencyKey: key
+    });
+    const duplicateJob = await queue.enqueue({
+      jobType: "test.integration",
+      tenantId,
+      payload: { source: "integration", sequence: 1 },
+      idempotencyKey: key
+    });
+    assert.equal(enqueued.duplicate, false);
+    assert.equal(duplicateJob.duplicate, true);
+
+    const [claimA, claimB] = await Promise.all([
+      queue.claimNext({ workerId: "phase8-worker-a" }),
+      queue.claimNext({ workerId: "phase8-worker-b" })
+    ]);
+    const firstClaim = claimA ?? claimB;
+    assert.ok(firstClaim);
+    assert.equal(Boolean(claimA) && Boolean(claimB), false);
+    await assert.rejects(
+      queue.complete({ jobId: firstClaim._id, leaseToken: "wrong-lease-token" }),
+      (error) => error instanceof JobLeaseError
+    );
+    const retry = await queue.fail({
+      jobId: firstClaim._id,
+      leaseToken: firstClaim.leaseToken,
+      error: { code: "temporary_provider_failure" },
+      retryable: true
+    });
+    assert.equal(retry.state, "queued");
+    clock.value = new Date(retry.retryAt.getTime() + 1);
+    const secondClaim = await queue.claimNext({ workerId: "phase8-worker-c" });
+    assert.equal(String(secondClaim._id), String(firstClaim._id));
+    assert.equal(secondClaim.attempts, 2);
+    const terminal = await queue.fail({
+      jobId: secondClaim._id,
+      leaseToken: secondClaim.leaseToken,
+      error: { code: "permanent_provider_failure" },
+      retryable: false
+    });
+    assert.equal(terminal.state, "dead");
+    assert.equal(await queue.claimNext({ workerId: "phase8-worker-d" }), null);
+
+    const leaseJob = await queue.enqueue({
+      jobType: "test.lease",
+      payload: { source: "lease-test" },
+      idempotencyKey: "phase8-lease-" + tenantId.toHexString()
+    });
+    const expiredLease = await queue.claimNext({ workerId: "phase8-worker-old" });
+    assert.equal(String(expiredLease._id), leaseJob.id);
+    clock.value = new Date(clock.value.getTime() + 5_001);
+    const reclaimed = await queue.claimNext({ workerId: "phase8-worker-new" });
+    assert.equal(String(reclaimed._id), leaseJob.id);
+    await assert.rejects(
+      queue.complete({ jobId: reclaimed._id, leaseToken: expiredLease.leaseToken }),
+      (error) => error instanceof JobLeaseError
+    );
+    await queue.complete({ jobId: reclaimed._id, leaseToken: reclaimed.leaseToken });
+
+    let handled = 0;
+    await queue.enqueue({
+      jobType: "test.worker",
+      payload: { source: "worker-test" },
+      idempotencyKey: "phase8-worker-" + tenantId.toHexString()
+    });
+    const worker = createJobWorker({
+      queue,
+      workerId: "phase8-worker-test",
+      handlers: { "test.worker": async (payload) => { assert.equal(payload.source, "worker-test"); handled += 1; } },
+      log: { info() {}, warn() {}, error() {} }
+    });
+    assert.equal(await worker.runOne(), true);
+    assert.equal(handled, 1);
+    assert.equal(await db.collection("background_jobs").countDocuments({ jobType: "test.worker", state: "succeeded" }), 1);
+    assert.equal(await db.collection("background_jobs").countDocuments({ _id: new ObjectId(enqueued.id), state: "dead" }), 1);
+  } finally {
+    const db = database.getDb();
+    if (db) {
+      await db.collection("audit_logs").deleteMany({ actorId });
+      await db.collection("outbox_events").deleteMany({ actorId });
+      await db.collection("background_jobs").deleteMany({ tenantId });
+      await db.collection("background_jobs").deleteMany({ idempotencyKey: { $regex: "^phase8-" } });
     }
     await database.close();
   }
