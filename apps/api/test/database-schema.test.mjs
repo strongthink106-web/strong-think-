@@ -1060,6 +1060,29 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     );
     await queue.complete({ jobId: reclaimed._id, leaseToken: reclaimed.leaseToken });
 
+    // A worker crash on the final allowed attempt must become an observable,
+    // transactionally audited dead-letter transition when its lease expires.
+    const exhaustedJob = await queue.enqueue({
+      jobType: "test.exhausted",
+      tenantId,
+      payload: { source: "lease-exhaustion-test" },
+      idempotencyKey: "phase8-exhausted-" + tenantId.toHexString(),
+      maxAttempts: 1
+    });
+    const finalAttempt = await queue.claimNext({ workerId: "phase8-worker-crashed" });
+    assert.equal(String(finalAttempt._id), exhaustedJob.id);
+    clock.value = new Date(clock.value.getTime() + 5_001);
+    assert.equal(await queue.claimNext({ workerId: "phase8-worker-reaper" }), null);
+    const exhaustedRecord = await db.collection("background_jobs").findOne({ _id: new ObjectId(exhaustedJob.id) });
+    assert.equal(exhaustedRecord.state, "dead");
+    assert.equal(exhaustedRecord.lastErrorCode, "job_lease_exhausted");
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId, action: "background_job.dead", "metadata.errorCode": "job_lease_exhausted"
+    }), 1);
+    assert.equal(await db.collection("outbox_events").countDocuments({
+      tenantId, eventType: "background_job.dead", "payload.errorCode": "job_lease_exhausted"
+    }), 1);
+
     let handled = 0;
     await queue.enqueue({
       jobType: "test.worker",
