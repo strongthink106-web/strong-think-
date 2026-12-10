@@ -9,6 +9,28 @@ import { createTenantService, TenantError } from "../src/tenants/service.js";
 const uri = process.env.MONGODB_TEST_URI;
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
 
+function databaseWithInsertFailure(db, failingCollection, capturedTenantIds) {
+  return {
+    client: db.client,
+    collection(name) {
+      const collection = db.collection(name);
+      return new Proxy(collection, {
+        get(target, property) {
+          if (property === "insertOne") {
+            return async (document, options) => {
+              if (name === "tenants") capturedTenantIds.push(document._id);
+              if (name === failingCollection) throw new Error("injected transaction failure");
+              return target.insertOne(document, options);
+            };
+          }
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+      });
+    }
+  };
+}
+
 test("real MongoDB schema, indexes, validation and unique constraints", { skip: skipReason }, async () => {
   const databaseName = "strong_think_mastermind_test";
   const database = createDatabase({
@@ -74,6 +96,78 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id }),
       (error) => error?.code === "tenant_not_found" && error?.statusCode === 404
     );
+
+    // A provisioning store is not publicly resolvable until its store is active.
+    const resolverOwner = new ObjectId();
+    const resolverTenant = await tenantService.createTenant({
+      ownerUserId: String(resolverOwner),
+      name: "Resolver Test Store",
+      slug: "resolver-test-store",
+      category: "general"
+    });
+    assert.equal(await tenantService.resolveActiveStoreByHostname("resolver-test-store.platform.example.test"), null);
+    await db.collection("stores").updateOne(
+      { _id: new ObjectId(resolverTenant.store.id), tenantId: new ObjectId(resolverTenant.id) },
+      { $set: { status: "active" } }
+    );
+    const resolvedStore = await tenantService.resolveActiveStoreByHostname("RESOLVER-TEST-STORE.platform.example.test.");
+    assert.equal(resolvedStore.id, resolverTenant.id);
+    assert.equal(resolvedStore.store.host, "resolver-test-store.platform.example.test");
+    assert.equal(await tenantService.resolveActiveStoreByHostname("resolver-test-store.platform.example.test:443"), null);
+    assert.equal(await tenantService.resolveActiveStoreByHostname("resolver-test-store.platform.example.test.attacker.test"), null);
+    assert.equal(await tenantService.resolveActiveStoreByHostname("unknown.platform.example.test"), null);
+    await db.collection("tenants").updateOne(
+      { _id: new ObjectId(resolverTenant.id) },
+      { $set: { status: "suspended" } }
+    );
+    assert.equal(await tenantService.resolveActiveStoreByHostname("resolver-test-store.platform.example.test"), null);
+
+    // Unique indexes must arbitrate concurrent attempts to claim the same global slug.
+    const concurrentOwner = new ObjectId();
+    const concurrentCreates = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, index) => tenantService.createTenant({
+        ownerUserId: String(concurrentOwner),
+        name: "Concurrent Store " + index,
+        slug: "concurrent-unique-store",
+        category: "general"
+      }))
+    );
+    assert.equal(concurrentCreates.filter((result) => result.status === "fulfilled").length, 1);
+    const concurrentFailures = concurrentCreates.filter((result) => result.status === "rejected");
+    assert.equal(concurrentFailures.length, 7);
+    for (const result of concurrentFailures) {
+      assert.ok(result.reason instanceof TenantError);
+      assert.equal(result.reason.code, "store_slug_unavailable");
+      assert.equal(result.reason.statusCode, 409);
+    }
+    assert.equal(await db.collection("tenants").countDocuments({ slug: "concurrent-unique-store" }), 1);
+    assert.equal(await db.collection("stores").countDocuments({ canonicalHost: "concurrent-unique-store.platform.example.test" }), 1);
+    assert.equal(await db.collection("memberships").countDocuments({ userId: concurrentOwner, status: "active" }), 1);
+
+    // Inject failures after earlier writes, using real MongoDB transactions, and
+    // verify every tenant-owned row is rolled back (including an audit failure).
+    for (const failingCollection of ["store_settings", "audit_logs"]) {
+      const failureOwner = new ObjectId();
+      const capturedTenantIds = [];
+      const failureDb = databaseWithInsertFailure(db, failingCollection, capturedTenantIds);
+      const failureService = createTenantService({ db: failureDb, platformBaseDomain: "platform.example.test" });
+      await assert.rejects(
+        failureService.createTenant({
+          ownerUserId: String(failureOwner),
+          name: "Rollback Test Store",
+          slug: "rollback-" + failingCollection.replace("_", "-"),
+          category: "general"
+        }),
+        /injected transaction failure/
+      );
+      assert.equal(capturedTenantIds.length, 1);
+      const failedTenantId = capturedTenantIds[0];
+      assert.equal(await db.collection("tenants").countDocuments({ _id: failedTenantId }), 0);
+      assert.equal(await db.collection("memberships").countDocuments({ tenantId: failedTenantId }), 0);
+      assert.equal(await db.collection("stores").countDocuments({ tenantId: failedTenantId }), 0);
+      assert.equal(await db.collection("store_settings").countDocuments({ tenantId: failedTenantId }), 0);
+      assert.equal(await db.collection("audit_logs").countDocuments({ tenantId: failedTenantId }), 0);
+    }
 
     const tenants = db.collection("tenants");
     const tenant = { slug: "integration-tenant", status: "active", createdAt: new Date(), updatedAt: new Date(), schemaVersion: 1 };

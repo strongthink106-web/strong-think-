@@ -181,5 +181,32 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
     return tenantView(tenant, store);
   }
 
-  return Object.freeze({ createTenant, listTenantsForUser, getTenantForUser });
+  // Resolve only a canonical platform hostname that exists in the server-owned
+  // store registry. This helper never reads X-Forwarded-Host; callers must use
+  // the request Host value accepted by the trusted edge/proxy boundary.
+  async function resolveActiveStoreByHostname(hostname) {
+    if (typeof hostname !== "string") return null;
+    let baseDomain;
+    try { baseDomain = validateBaseDomain(platformBaseDomain); }
+    catch { return null; }
+
+    const normalizedHostname = hostname.trim().toLowerCase().replace(/\.$/, "");
+    const suffix = "." + baseDomain;
+    if (!normalizedHostname || normalizedHostname.length > 253 ||
+        normalizedHostname.includes(":") || normalizedHostname.includes("/") ||
+        normalizedHostname.includes("@") || normalizedHostname.includes(",") ||
+        !normalizedHostname.endsWith(suffix)) return null;
+
+    const slug = normalizedHostname.slice(0, -suffix.length);
+    try { validateSlug(slug); }
+    catch { return null; }
+
+    const store = await stores.findOne({ canonicalHost: normalizedHostname, status: "active" });
+    if (!store) return null;
+    const tenant = await tenants.findOne({ _id: store.tenantId, status: "active" });
+    if (!tenant) return null;
+    return tenantView(tenant, store);
+  }
+
+  return Object.freeze({ createTenant, listTenantsForUser, getTenantForUser, resolveActiveStoreByHostname });
 }

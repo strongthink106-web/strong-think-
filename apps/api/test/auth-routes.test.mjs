@@ -266,3 +266,26 @@ test("login OTP request and verification create the same secure browser session"
     assert.match(verify.headers.get("set-cookie"), /Secure/);
   });
 });
+
+test("tenant creation rejects missing and untrusted browser origins", async () => {
+  let sessionLookups = 0;
+  let tenantCreates = 0;
+  const auth = { findActiveSession: async () => { sessionLookups += 1; return { userId: "verified-owner-id" }; } };
+  const tenants = { createTenant: async () => { tenantCreates += 1; return { id: "tenant-1" }; } };
+  await withAuthServer(auth, async (base) => {
+    const cookie = "__Host-stm_session=" + "s".repeat(43);
+    for (const origin of [null, "https://attacker.example.test"]) {
+      const headers = { "content-type": "application/json", cookie };
+      if (origin) headers.origin = origin;
+      const response = await fetch(base + "/tenants", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "Blocked Shop", slug: "blocked-shop", category: "general" })
+      });
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).error, "origin_not_allowed");
+    }
+    assert.equal(sessionLookups, 0);
+    assert.equal(tenantCreates, 0);
+  }, tenants);
+});
