@@ -29,8 +29,8 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 2 | API Foundation & Request Security | COMPLETED — CI run #76/#77 passed |
 | 3 | Database Engine & Data Model | COMPLETED — real Atlas integration acceptance passed (Run #116) |
 | 4 | Email OTP Authentication & Sessions | IN PROGRESS — owner authorized 2026-12-10 |
-| 5 | Tenant Registry & Store Ownership | PENDING |
-| 6 | Tenant Isolation & RBAC | PENDING |
+| 5 | Tenant Registry & Store Ownership | IMPLEMENTED — acceptance held until Phase 4 gate |
+| 6 | Tenant Isolation & RBAC | IMPLEMENTED — acceptance held until Phase 4 gate |
 | 7 | Owner Super Admin Security & Control Foundation | PENDING |
 | 8 | Audit Log, Background Jobs & Automation Foundation | PENDING |
 | 9 | Backup, Data Retention & Deletion | PENDING |
@@ -50,11 +50,14 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ### Phase 4 scope and current findings
 
-- Owner explicitly authorized Phase 4 on 2026-12-10.
-- Repository currently has `users` and `sessions` collections but no OTP collection, auth routes, OTP service, mail transport, or session middleware.
-- Existing `SESSION_SECRET` is only required in production config; session lifecycle and token hashing are not implemented.
-- Email provider credentials/configuration are not yet present in the repository. Use a provider-neutral adapter and never commit credentials. Real outbound delivery remains blocked until the Owner supplies/configures an approved SMTP or email API provider through deployment secrets.
-- Do not implement tenant ownership/RBAC (Phases 5–6), Owner Panel (Phase 15), or global incident alert delivery (Phase 8/15) as part of Phase 4.
+- Owner explicitly authorized Phase 4 on 2026-12-10. This phase is being tested independently before accepting Phases 5–6.
+- Implemented: MongoDB-backed 6-digit OTP registration, bilingual email templates, Resend and Gmail-compatible SMTP adapters, HMAC OTP/session hashing, single-use verification, 10-minute OTP expiry, 60-second resend cooldown, five failed-attempt lockout, and 30-day browser sessions with secure HttpOnly cookies and logout revocation.
+- Implemented durable MongoDB OTP request quotas: 5 per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day. Bucket keys are HMAC-derived; counters are atomic and TTL-cleaned.
+- Provider startup configuration requires valid sender identity, independent 32+ character SESSION_SECRET and OTP_PEPPER, exactly one email provider, and TLS-only Gmail SMTP on port 465. SMTP reports success only when the recipient is accepted by the server.
+- Automated tests include Atlas integration, provider mocks, concurrent OTP replay, stale-OTP/resend race, wrong-code lockout, expired OTP/session, delivery failure invalidation, concurrent signup quota burst, bilingual templates, route/cookie behavior and configuration fail-closed checks.
+- Live SMTP/Gmail delivery remains NOT VERIFIED: no deployment App Password is configured and no independent recipient inbox receipt has been confirmed. Never enable public registration until this live test passes.
+- Trusted-proxy-aware IP throttling, deployment-specific CSRF review, account recovery and device/session management remain future hardening items.
+- Do not implement Owner Panel (Phase 15) or global incident alert delivery (Phase 8/15) as part of Phase 4.
 
 ## Existing static marketing/demo baseline (not production Gate 2 completion)
 
