@@ -179,6 +179,58 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
     );
 
+    // A stale failed verification must not increment attempts on a newly issued OTP.
+    let staleClock = new Date("2026-01-07T00:00:00.000Z");
+    let staleOtp;
+    let releaseStaleRead;
+    let notifyStaleRead;
+    const staleReadReady = new Promise((resolve) => { notifyStaleRead = resolve; });
+    const staleReadGate = new Promise((resolve) => { releaseStaleRead = resolve; });
+    let pauseNextOtpRead = true;
+    const staleOtpDb = {
+      collection(name) {
+        const collection = db.collection(name);
+        if (name !== "email_otps") return collection;
+        return new Proxy(collection, {
+          get(target, property) {
+            if (property === "findOne") {
+              return async (...args) => {
+                const result = await target.findOne(...args);
+                if (pauseNextOtpRead && args[0]?.emailNormalized === "stale.verify@example.test") {
+                  pauseNextOtpRead = false;
+                  notifyStaleRead();
+                  await staleReadGate;
+                }
+                return result;
+              };
+            }
+            const value = Reflect.get(target, property);
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+        });
+      }
+    };
+    const staleOtpAuth = createAuthService({
+      db: staleOtpDb,
+      mailer: { sendVerification: async ({ otp }) => { staleOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(staleClock)
+    });
+    await staleOtpAuth.requestRegistrationOtp("stale.verify@example.test");
+    const staleVerification = staleOtpAuth.verifyRegistrationOtp({
+      email: "stale.verify@example.test",
+      otp: staleOtp === "000000" ? "000001" : "000000"
+    });
+    await staleReadReady;
+    staleClock = new Date(staleClock.getTime() + 61_000);
+    await staleOtpAuth.requestRegistrationOtp("stale.verify@example.test");
+    releaseStaleRead();
+    await assert.rejects(staleVerification, (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp");
+    const freshOtpRecord = await db.collection("email_otps").findOne({ emailNormalized: "stale.verify@example.test" });
+    assert.equal(freshOtpRecord.attempts, 0);
+    assert.notEqual(freshOtpRecord.otpHash, staleOtp);
+
     // Phase 4 abuse controls: per-email and platform-wide hourly request ceilings.
     let rateClock = new Date("2026-01-01T00:00:00.000Z");
     const rateMailer = { sendVerification: async ({ otp }) => { deliveredOtp = otp; } };
