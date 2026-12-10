@@ -795,6 +795,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       examined: tombstones.length,
       removed: 0,
       legalHoldMarkersRemoved: 0,
+      backupManifestsRemoved: 0,
       retentionJobsRemoved: 0,
       retentionOutboxEventsRemoved: 0,
       retainedForBackup: 0,
@@ -862,6 +863,12 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       }
       summary.removed += 1;
     }
+
+    const expiredBackupManifests = await backupManifests.deleteMany({
+      state: "deleted",
+      expiresAt: { $lte: at }
+    });
+    summary.backupManifestsRemoved = expiredBackupManifests.deletedCount ?? 0;
 
     if (typeof tombstoneStore.deleteLegalHoldMarker === "function") {
       for (const marker of legalHoldMarkers.filter((item) => item.state === "released")) {
