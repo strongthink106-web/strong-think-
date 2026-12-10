@@ -30,6 +30,14 @@ export function loadConfig(env = process.env) {
   const r2SecretAccessKey = String(env.R2_SECRET_ACCESS_KEY ?? "").trim();
   const r2Values = [r2AccountId, r2Bucket, r2AccessKeyId, r2SecretAccessKey];
   const r2Configured = r2Values.every(Boolean);
+  const retentionPurgeRaw = String(env.RETENTION_PURGE_ENABLED ?? "false").trim().toLowerCase();
+  if (retentionPurgeRaw !== "true" && retentionPurgeRaw !== "false") {
+    throw new Error("RETENTION_PURGE_ENABLED must be exactly true or false");
+  }
+  const retentionPurgeEnabled = retentionPurgeRaw === "true";
+  if (retentionPurgeEnabled && !r2Configured) {
+    throw new Error("RETENTION_PURGE_ENABLED requires complete R2 configuration");
+  }
   if (r2Values.some(Boolean) && !r2Configured) {
     throw new Error("R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be configured together");
   }
@@ -163,6 +171,7 @@ export function loadConfig(env = process.env) {
     mongodbUri,
     databaseName,
     r2Configured,
+    retentionPurgeEnabled,
     r2: r2Configured ? Object.freeze({ accountId: r2AccountId, bucket: r2Bucket, accessKeyId: r2AccessKeyId, secretAccessKey: r2SecretAccessKey }) : null,
     platformBaseDomain,
     sessionSecret,
