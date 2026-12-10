@@ -122,6 +122,17 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       return;
     }
 
+    // Cookie-authenticated state changes require a browser Origin on the exact
+    // allowlist. SameSite=Lax remains defense in depth; missing Origin is not trusted.
+    const isSessionMutation = request.method !== "GET" && request.method !== "HEAD" &&
+      request.method !== "OPTIONS" &&
+      (pathname === "/auth/logout" || pathname === "/tenants" || pathname.startsWith("/tenants/"));
+    if (isSessionMutation && (!origin || !config.allowedOrigins?.includes(origin))) {
+      sendJson(response, 403, { error: "origin_not_allowed", requestId }, { connection: "close" });
+      response.once("finish", () => request.destroy());
+      return;
+    }
+
     if (!ALLOWED_METHODS.has(request.method ?? "")) {
       sendJson(response, 405, { error: "method_not_allowed", requestId }, {
         allow: ALLOW_METHODS_HEADER,
