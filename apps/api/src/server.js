@@ -21,6 +21,8 @@ const tenantUnavailable = () => new TenantError("tenant_service_unavailable", 50
 const auth = Object.freeze({
   requestRegistrationOtp: (...args) => authService ? authService.requestRegistrationOtp(...args) : Promise.reject(authUnavailable()),
   verifyRegistrationOtp: (...args) => authService ? authService.verifyRegistrationOtp(...args) : Promise.reject(authUnavailable()),
+  requestLoginOtp: (...args) => authService ? authService.requestLoginOtp(...args) : Promise.reject(authUnavailable()),
+  verifyLoginOtp: (...args) => authService ? authService.verifyLoginOtp(...args) : Promise.reject(authUnavailable()),
   findActiveSession: (...args) => authService ? authService.findActiveSession(...args) : Promise.reject(authUnavailable()),
   revokeSession: (...args) => authService ? authService.revokeSession(...args) : Promise.reject(authUnavailable())
 });
