@@ -1,4 +1,3 @@
-import { ObjectId } from "mongodb";
 import { createAuditService } from "../audit/service.js";
 
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
@@ -114,6 +113,12 @@ export function createBackupService({ db, now = () => new Date(), verifyRestore,
       if (existing) return { state: "deleted", duplicate: true };
       throw new Error("backup_not_expiry_eligible");
     }
+    const held = await retentionCases.findOne({
+      tenantId: { $in: manifest.tenantIdsIncluded ?? [] },
+      legalHold: true,
+      state: { $in: ["retaining", "deleting"] }
+    }, { projection: { _id: 1 } });
+    if (held) throw new Error("legal_hold_blocks_backup_expiry");
     const result = await deleteProviderBackup({
       provider: manifest.provider,
       backupRef,
