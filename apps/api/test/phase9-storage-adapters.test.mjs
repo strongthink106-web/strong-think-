@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { ObjectId } from "mongodb";
-import { createRetentionJobHandlers } from "../src/retention/runtime.js";
+import { createRetentionJobHandlers, createRetentionRuntime } from "../src/retention/runtime.js";
 import { createLogicalArchiveProvider } from "../src/backup/logical-archive-provider.js";
 import { createR2ObjectStorage } from "../src/storage/r2-object-storage.js";
 import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "../src/retention/r2-deletion-adapters.js";
@@ -254,4 +254,37 @@ test("logical archive provider always releases the write gate after dump failure
     storage: { putObject: async () => ({}), getObject: async () => ({ found: false }), deleteObject: async () => ({ alreadyAbsent: true }) },
     quiesceWrites: undefined
   }), /backup_write_quiescence_adapter_required/);
+});
+
+
+test("retention runtime reconciles tombstones but does not start destructive purge worker by default", async () => {
+  let jobWrites = 0;
+  const db = {
+    client: { startSession: () => { throw new Error("unexpected_transaction"); } },
+    collection: () => ({
+      find: () => ({ toArray: async () => [] }),
+      findOne: async () => null,
+      insertOne: async () => { jobWrites += 1; return { insertedId: new ObjectId() }; }
+    })
+  };
+  const runtime = createRetentionRuntime({
+    db,
+    r2Config: {
+      ...r2Config,
+      fetchImpl: async () => new Response(
+        "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+        { status: 200, headers: { "content-type": "application/xml" } }
+      )
+    },
+    log,
+    workerId: "phase9-disabled-worker"
+  });
+  const started = await runtime.start();
+  assert.equal(started.started, true);
+  assert.equal(started.purgeEnabled, false);
+  assert.deepEqual(started.restoreReconciliation, {
+    examined: 0, reconciled: 0, alreadyConsistent: 0, pending: []
+  });
+  assert.equal(jobWrites, 0, "no retention sweep job may be enqueued while purge is disabled");
+  assert.equal(await runtime.stop(), true);
 });
