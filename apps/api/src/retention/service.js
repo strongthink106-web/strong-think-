@@ -757,14 +757,17 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     }
     const tombstones = await tombstoneStore.list();
     if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
-    const legalHoldMarkers = typeof tombstoneStore.listLegalHolds === "function"
-      ? await tombstoneStore.listLegalHolds()
-      : [];
+    const legalHoldMarkers = typeof tombstoneStore.listLegalHoldMarkers === "function"
+      ? await tombstoneStore.listLegalHoldMarkers()
+      : typeof tombstoneStore.listLegalHolds === "function"
+        ? (await tombstoneStore.listLegalHolds()).map((marker) => ({ ...marker, state: "active" }))
+        : [];
     if (!Array.isArray(legalHoldMarkers)) throw new Error("legal_hold_marker_list_invalid");
-    const markerTenantIds = new Set(legalHoldMarkers.map((marker) => String(marker.tenantId).toLowerCase()));
+    const markerTenantIds = new Set(legalHoldMarkers.filter((marker) => marker.state !== "released").map((marker) => String(marker.tenantId).toLowerCase()));
     const summary = {
       examined: tombstones.length,
       removed: 0,
+      legalHoldMarkersRemoved: 0,
       retainedForBackup: 0,
       retainedForLegalHold: 0,
       retainedForIncompleteDeletion: 0
@@ -808,6 +811,32 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         throw new Error("deletion_tombstone_removal_unconfirmed");
       }
       summary.removed += 1;
+    }
+
+    if (typeof tombstoneStore.deleteLegalHoldMarker === "function") {
+      for (const marker of legalHoldMarkers.filter((item) => item.state === "released")) {
+        const tenant = objectId(marker.tenantId);
+        const matchingTombstone = tombstones.find((item) => item.tenantId.toLowerCase() === String(tenant).toLowerCase() && item.lifecycleKey === marker.lifecycleKey);
+        const expiry = matchingTombstone?.backupRetentionEndsAt ?? marker.backupRetentionEndsAt;
+        validDate(expiry, "legalHold.backupRetentionEndsAt");
+        if (expiry > at) continue;
+        const tenantRecord = await tenants.findOne({ _id: tenant }, { projection: { status: 1 } });
+        const retentionRecord = await cases.findOne(
+          { tenantId: tenant, lifecycleKey: marker.lifecycleKey },
+          { projection: { state: 1 } }
+        );
+        if (tenantRecord?.status !== "deleted" || retentionRecord?.state !== "deleted") continue;
+        const retainedBackup = await backupManifests.findOne(
+          { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
+          { projection: { _id: 1 } }
+        );
+        if (retainedBackup) continue;
+        const result = await tombstoneStore.deleteLegalHoldMarker({ tenantId: String(tenant), lifecycleKey: marker.lifecycleKey });
+        if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) {
+          throw new Error("legal_hold_marker_deletion_unconfirmed");
+        }
+        summary.legalHoldMarkersRemoved += 1;
+      }
     }
     return summary;
   }
