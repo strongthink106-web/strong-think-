@@ -140,11 +140,11 @@ test("read-only permission contexts cannot write through the scoped adapter", as
   });
   const scoped = access.collectionForAccess(context, "products");
   await scoped.findOne({});
-  await assert.rejects(scoped.insertOne({ title: "no" }),
+  assert.throws(() => scoped.insertOne({ title: "no" }),
     (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
-  await assert.rejects(scoped.updateOne({}, { $set: { title: "no" } }),
+  assert.throws(() => scoped.updateOne({}, { $set: { title: "no" } }),
     (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
-  await assert.rejects(scoped.deleteOne({}),
+  assert.throws(() => scoped.deleteOne({}),
     (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
 });
 
