@@ -60,7 +60,11 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
       const body = objects.get(key);
       return body ? { found: true, body: Readable.from([body]) } : { found: false, body: null };
     },
-    listObjects: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)), nextContinuationToken: null })
+    listObjects: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)), nextContinuationToken: null }),
+    deleteObject: async ({ key }) => {
+      const existed = objects.delete(key);
+      return existed ? { deleted: true } : { alreadyAbsent: true };
+    }
   };
   const tombstones = createR2DeletionTombstoneStore({ storage });
   const entry = {
@@ -77,6 +81,9 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
   assert.equal(listed[0].tenantSlug, entry.tenantSlug);
   assert.equal(listed[0].deletedAt.toISOString(), entry.deletedAt.toISOString());
   await assert.rejects(tombstones.write({ ...entry, tenantSlug: "../unsafe" }), /Invalid tombstone tenantSlug/);
+  assert.equal((await tombstones.remove({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).deleted, true);
+  assert.equal((await tombstones.remove({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).alreadyAbsent, true);
+  assert.equal((await tombstones.list()).length, 0);
 });
 
 test("R2 media deletion adapter is bounded and treats already-absent objects as deleted", async () => {
@@ -158,7 +165,9 @@ test("retention sweep schedules the next daily sweep", async () => {
   const queue = { enqueue: async (job) => { calls.push(job); return { duplicate: false }; } };
   const db = { collection: () => ({ find: () => ({ toArray: async () => [] }) }) };
   const handlers = createRetentionJobHandlers({ db, queue, retention: { purgeBatch: async () => ({ completed: true }) }, now: () => now });
-  assert.deepEqual(await handlers["tenant.retention.sweep"](), { due: 0, enqueued: 0 });
+  assert.deepEqual(await handlers["tenant.retention.sweep"](), {
+    due: 0, enqueued: 0, tombstoneCleanup: { examined: 0, removed: 0, skipped: true }
+  });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].jobType, "tenant.retention.sweep");
   assert.equal(calls[0].runAt.toISOString(), "2026-12-11T12:00:00.000Z");
