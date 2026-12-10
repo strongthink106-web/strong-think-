@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
-import { sanitizeAuditMetadata } from "../audit/service.js";
+import { createAuditService, sanitizeAuditMetadata } from "../audit/service.js";
 
 const JOB_TYPE = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
 const DEFAULT_MAX_ATTEMPTS = 8;
@@ -30,6 +30,7 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
   if (!db || typeof db.collection !== "function") throw new TypeError("Job queue requires MongoDB");
   if (!Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 300_000) throw new TypeError("leaseMs must be 5s–5m");
   const jobs = db.collection("background_jobs");
+  const audit = createAuditService({ db, now });
 
   async function enqueue({ jobType, payload = {}, tenantId, idempotencyKey, runAt = now(), maxAttempts = DEFAULT_MAX_ATTEMPTS }) {
     if (typeof jobType !== "string" || !JOB_TYPE.test(jobType) || jobType.length > 100) throw new TypeError("Invalid jobType");
@@ -118,16 +119,51 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
 
   async function fail({ jobId, leaseToken, error, retryable = true, at = now() }) {
     const id = asObjectId(jobId);
-    const job = await jobs.findOne({ _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } });
-    if (!job) throw new JobLeaseError();
-    const terminal = retryable !== true || job.attempts >= job.maxAttempts;
-    const delay = Math.min(1_000 * (2 ** Math.max(0, job.attempts - 1)), MAX_BACKOFF_MS);
-    const update = terminal
-      ? { $set: { state: "dead", failedAt: at, lastErrorCode: safeErrorCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
-      : { $set: { state: "queued", runAt: new Date(at.getTime() + delay), lastErrorCode: safeErrorCode(error), updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
-    const result = await jobs.updateOne({ _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } }, update);
-    if (result.modifiedCount !== 1) throw new JobLeaseError();
-    return { state: terminal ? "dead" : "queued", retryAt: terminal ? null : new Date(at.getTime() + delay) };
+    const session = db.client?.startSession?.();
+    if (!session) throw new JobLeaseError("job_transaction_unavailable");
+    let outcome;
+    try {
+      await session.withTransaction(async () => {
+        const job = await jobs.findOne(
+          { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
+          { session }
+        );
+        if (!job) throw new JobLeaseError();
+        const terminal = retryable !== true || job.attempts >= job.maxAttempts;
+        const errorCode = safeErrorCode(error);
+        const delay = Math.min(1_000 * (2 ** Math.max(0, job.attempts - 1)), MAX_BACKOFF_MS);
+        const nextRunAt = terminal ? null : new Date(at.getTime() + delay);
+        const update = terminal
+          ? { $set: { state: "dead", failedAt: at, lastErrorCode: errorCode, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+          : { $set: { state: "queued", runAt: nextRunAt, lastErrorCode: errorCode, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
+        const changed = await jobs.updateOne(
+          { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
+          update,
+          { session }
+        );
+        if (changed.modifiedCount !== 1) throw new JobLeaseError();
+        const action = terminal ? "background_job.dead" : "background_job.retry_scheduled";
+        const metadata = { jobType: job.jobType, attempt: job.attempts, errorCode };
+        await audit.append({
+          actorType: "system",
+          tenantId: job.tenantId,
+          action,
+          metadata,
+          session
+        });
+        await audit.recordEvent({
+          eventType: action,
+          tenantId: job.tenantId,
+          payload: metadata,
+          dedupeKey: "phase8-background-job:" + String(id) + ":" + String(job.attempts),
+          session
+        });
+        outcome = { state: terminal ? "dead" : "queued", retryAt: nextRunAt };
+      });
+    } finally {
+      await session.endSession();
+    }
+    return outcome;
   }
 
   return Object.freeze({ enqueue, claimNext, heartbeat, complete, fail, leaseMs });
