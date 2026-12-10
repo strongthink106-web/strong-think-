@@ -549,5 +549,43 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     return summary;
   }
 
-  return Object.freeze({ createSuspensionCase, placeLegalHold, cancelForRenewal, purgeBatch, reconcileRestoredTenants, purgeCollections: PURGE_COLLECTIONS });
+  async function cleanupExpiredTombstones({ at = now() } = {}) {
+    validDate(at, "at");
+    if (typeof tombstoneStore?.remove !== "function") {
+      return { examined: 0, removed: 0, skipped: true };
+    }
+    const tombstones = await tombstoneStore.list();
+    if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
+    const summary = { examined: tombstones.length, removed: 0, retainedForBackup: 0, retainedForLegalHold: 0 };
+    for (const tombstone of tombstones) {
+      validDate(tombstone.backupRetentionEndsAt, "tombstone.backupRetentionEndsAt");
+      if (tombstone.backupRetentionEndsAt > at) continue;
+      const tenant = objectId(tombstone.tenantId);
+      const held = await cases.findOne({
+        tenantId: tenant,
+        legalHold: true,
+        state: { $in: ["retaining", "deleting", "finalizing"] }
+      }, { projection: { _id: 1 } });
+      if (held) {
+        summary.retainedForLegalHold += 1;
+        continue;
+      }
+      const retainedBackup = await backupManifests.findOne(
+        { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
+        { projection: { _id: 1, state: 1 } }
+      );
+      if (retainedBackup) {
+        summary.retainedForBackup += 1;
+        continue;
+      }
+      const result = await tombstoneStore.remove({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey });
+      if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) {
+        throw new Error("deletion_tombstone_removal_unconfirmed");
+      }
+      summary.removed += 1;
+    }
+    return summary;
+  }
+
+  return Object.freeze({ createSuspensionCase, placeLegalHold, cancelForRenewal, purgeBatch, reconcileRestoredTenants, cleanupExpiredTombstones, purgeCollections: PURGE_COLLECTIONS });
 }
