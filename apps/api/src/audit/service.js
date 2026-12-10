@@ -1,0 +1,116 @@
+import { randomUUID } from "node:crypto";
+import { ObjectId } from "mongodb";
+
+const ACTION_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
+const FORBIDDEN_KEY = /password|secret|token|authorization|cookie|credential|otp|email|phone|address|uri|body|content|message/i;
+
+function objectIdOrNull(value, field) {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value instanceof ObjectId) return value;
+  if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) {
+    throw new TypeError(field + " must be a MongoDB ObjectId");
+  }
+  return new ObjectId(value);
+}
+
+export function sanitizeAuditMetadata(input = {}) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new TypeError("Audit metadata must be an object");
+  }
+  const entries = Object.entries(input);
+  if (entries.length > 30) throw new TypeError("Audit metadata has too many fields");
+  const output = {};
+  for (const [key, value] of entries) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,49}$/.test(key) || FORBIDDEN_KEY.test(key)) {
+      throw new TypeError("Audit metadata contains a prohibited field");
+    }
+    if (typeof value === "string") {
+      if (value.length > 200) throw new TypeError("Audit metadata value is too long");
+      output[key] = value;
+    } else if (typeof value === "number" && Number.isFinite(value)) {
+      output[key] = value;
+    } else if (typeof value === "boolean" || value === null) {
+      output[key] = value;
+    } else {
+      throw new TypeError("Audit metadata supports only short scalar values");
+    }
+  }
+  return output;
+}
+
+export function createAuditService({ db, now = () => new Date() }) {
+  if (!db || typeof db.collection !== "function") throw new TypeError("Audit service requires MongoDB");
+  const auditLogs = db.collection("audit_logs");
+  const outbox = db.collection("outbox_events");
+
+  async function append({
+    actorType = "system", actorId, tenantId, action, targetType, targetId,
+    reason, metadata = {}, requestId, session
+  }) {
+    if (!["system", "user", "owner"].includes(actorType)) throw new TypeError("Invalid audit actor type");
+    if (typeof action !== "string" || !ACTION_PATTERN.test(action) || action.length > 100) {
+      throw new TypeError("Invalid audit action");
+    }
+    for (const [field, value] of Object.entries({ targetType, targetId, reason, requestId })) {
+      if (value !== undefined && (typeof value !== "string" || value.length > (field === "reason" ? 160 : 120))) {
+        throw new TypeError("Invalid audit " + field);
+      }
+    }
+    const createdAt = now();
+    const document = {
+      actorType,
+      action,
+      metadata: sanitizeAuditMetadata(metadata),
+      createdAt,
+      schemaVersion: 1
+    };
+    const actor = objectIdOrNull(actorId, "actorId");
+    const tenant = objectIdOrNull(tenantId, "tenantId");
+    if (actor) document.actorId = actor;
+    if (tenant) document.tenantId = tenant;
+    if (targetType !== undefined) document.targetType = targetType;
+    if (targetId !== undefined) document.targetId = targetId;
+    if (reason !== undefined) document.reason = reason;
+    if (requestId !== undefined) document.requestId = requestId;
+    const result = await auditLogs.insertOne(document, session ? { session } : {});
+    return { id: String(result.insertedId), createdAt };
+  }
+
+  async function recordEvent({
+    eventType, tenantId, actorId, payload = {}, dedupeKey, availableAt, session
+  }) {
+    if (typeof eventType !== "string" || !ACTION_PATTERN.test(eventType) || eventType.length > 100) {
+      throw new TypeError("Invalid outbox event type");
+    }
+    if (dedupeKey !== undefined && (typeof dedupeKey !== "string" || dedupeKey.length < 1 || dedupeKey.length > 160)) {
+      throw new TypeError("Invalid outbox deduplication key");
+    }
+    const createdAt = now();
+    const document = {
+      eventId: randomUUID(),
+      eventType,
+      state: "pending",
+      payload: sanitizeAuditMetadata(payload),
+      attempts: 0,
+      availableAt: availableAt instanceof Date ? availableAt : createdAt,
+      createdAt,
+      schemaVersion: 1
+    };
+    const tenant = objectIdOrNull(tenantId, "tenantId");
+    const actor = objectIdOrNull(actorId, "actorId");
+    if (tenant) document.tenantId = tenant;
+    if (actor) document.actorId = actor;
+    if (dedupeKey) document.dedupeKey = dedupeKey;
+    try {
+      const result = await outbox.insertOne(document, session ? { session } : {});
+      return { id: String(result.insertedId), eventId: document.eventId, duplicate: false };
+    } catch (error) {
+      if (error?.code !== 11000 || !dedupeKey) throw error;
+      const existing = await outbox.findOne({ dedupeKey }, session ? { session } : {});
+      if (!existing) throw error;
+      return { id: String(existing._id), eventId: existing.eventId, duplicate: true };
+    }
+  }
+
+  return Object.freeze({ append, recordEvent });
+}
