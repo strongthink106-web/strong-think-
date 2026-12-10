@@ -56,6 +56,7 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
 
   async function list() {
     const entries = [];
+    const tenantIds = new Set();
     let continuationToken;
     do {
       const page = await storage.listObjects({ prefix: prefix + "/", continuationToken });
@@ -75,6 +76,11 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
           backupRetentionEndsAt: new Date(parsed.backupRetentionEndsAt)
         };
         validateTombstone(tombstone);
+        const expectedKey = prefix + "/" + tombstone.tenantId.toLowerCase() + "/" + encodeURIComponent(tombstone.lifecycleKey) + ".json";
+        if (key !== expectedKey) throw new Error("deletion_tombstone_key_mismatch");
+        const normalizedTenantId = tombstone.tenantId.toLowerCase();
+        if (tenantIds.has(normalizedTenantId)) throw new Error("deletion_tombstone_duplicate_tenant");
+        tenantIds.add(normalizedTenantId);
         entries.push(tombstone);
         if (entries.length > 100_000) throw new Error("deletion_tombstone_limit_exceeded");
       }
