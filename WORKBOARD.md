@@ -249,7 +249,7 @@ This is a code-level automated acceptance result, not a production security cert
 
 ### Implemented in code
 
-- Explicit server-side `OWNER_EMAILS` bootstrap allowlist; customer tenant roles and browser-supplied identity/role fields never grant platform-owner status.
+- Explicit server-side `OWNER_EMAILS` bootstrap allowlist restricted to one verified platform-owner account; customer tenant roles and browser-supplied identity/role fields never grant platform-owner status.
 - Owner MFA encryption key is a separate, canonical Base64-encoded 32-byte `OWNER_MFA_ENCRYPTION_KEY`; it is required with an owner allowlist and must be independent from `SESSION_SECRET` and `OTP_PEPPER`.
 - RFC 6238 TOTP using 20-byte random Base32 secrets, SHA-1/6-digit/30-second codes, ±1 time-step tolerance, AES-256-GCM encryption at rest, and a 10-minute pending-enrollment expiry.
 - TOTP replay protection through an atomic `lastUsedStep` update; an already-used code cannot enroll or issue another owner session.
