@@ -54,7 +54,7 @@ export function createAuthService({
       .digest("hex");
     try {
       const bucket = await rateLimits.findOneAndUpdate(
-        { _id: id, count: { $lt: limit } },
+        { _id: id },
         {
           $inc: { count: 1 },
           $setOnInsert: {
@@ -69,7 +69,14 @@ export function createAuthService({
       );
       return Boolean(bucket && bucket.count <= limit);
     } catch (error) {
-      if (error?.code === 11000) return false;
+      if (error?.code === 11000) {
+        const retried = await rateLimits.findOneAndUpdate(
+          { _id: id },
+          { $inc: { count: 1 } },
+          { returnDocument: "after" }
+        );
+        return Boolean(retried && retried.count <= limit);
+      }
       throw error;
     }
   }
