@@ -21,7 +21,7 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 
 ## Identity and sessions (Phase 4 implemented; live email operation pending)
 
-- Customer authentication is email OTP only; no Gmail password or customer account password is collected.
+- Customer authentication is email OTP only; no Gmail password or customer account password is collected. Signup and existing-account login use separate OTP purposes; unknown and existing addresses receive generic accepted responses to reduce account enumeration.
 - OTPs and session tokens are HMAC-hashed at rest with separate secrets; OTP expires after 10 minutes, allows five verification attempts, has a 60-second resend cooldown and is single-use.
 - MongoDB-backed atomic OTP quotas: 5 requests per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day. Rate-limit bucket identifiers are HMAC-derived and expire by TTL. This is not an IP-based rate limiter; trusted-proxy-aware IP controls remain a hardening item.
 - Session tokens contain 256 bits of random entropy, are HMAC-hashed at rest, expire after 30 days, and can be revoked on logout. Browser cookies are Secure, HttpOnly, SameSite=Lax, Path=/ and use the __Host- prefix.
