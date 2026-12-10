@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createApp } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
+
+const config = loadConfig({
+  APP_ENV: "test",
+  HOST: "127.0.0.1",
+  PORT: "3000",
+  ALLOWED_ORIGINS: "https://app.example.test"
+});
+const logger = { info() {}, warn() {}, error() {} };
+
+async function withAuthServer(auth, run) {
+  const server = createApp({ config, log: logger, auth });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  try {
+    await run("http://127.0.0.1:" + address.port);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+test("registration route sends a generic verification response", async () => {
+  let received;
+  const auth = {
+    requestRegistrationOtp: async (...args) => { received = args; return { accepted: true, expiresInSeconds: 600 }; }
+  };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "User@example.test", language: "bn" })
+    });
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json().then(({ status, expiresInSeconds }) => ({ status, expiresInSeconds })), {
+      status: "verification_sent",
+      expiresInSeconds: 600
+    });
+    assert.deepEqual(received, ["User@example.test", "bn"]);
+  });
+});
+
+test("verification creates a secure HttpOnly cookie without returning the session token", async () => {
+  const auth = {
+    verifyRegistrationOtp: async ({ email, otp }) => ({
+      user: { id: "user-1", email },
+      sessionToken: "s".repeat(43),
+      expiresAt: new Date(Date.now() + 60_000)
+    })
+  };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/auth/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "user@example.test", otp: "123456" })
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).user, { id: "user-1", email: "user@example.test" });
+    const cookie = response.headers.get("set-cookie");
+    assert.match(cookie, /__Host-stm_session=/);
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /Secure/);
+    assert.match(cookie, /SameSite=Lax/);
+    assert.equal(JSON.stringify(await response.json()).includes("sessionToken"), false);
+  });
+});
+
+test("session endpoint reads HttpOnly cookie and logout revokes it", async () => {
+  let revoked;
+  const auth = {
+    findActiveSession: async (token) => token === "s".repeat(43)
+      ? { userId: "user-2", email: "user2@example.test", expiresAt: new Date(Date.now() + 60_000) }
+      : null,
+    revokeSession: async (token) => { revoked = token; return true; }
+  };
+  await withAuthServer(auth, async (base) => {
+    const me = await fetch(base + "/auth/me", { headers: { cookie: "__Host-stm_session=" + "s".repeat(43) } });
+    assert.equal(me.status, 200);
+    assert.deepEqual((await me.json()).user, { id: "user-2", email: "user2@example.test" });
+
+    const logout = await fetch(base + "/auth/logout", {
+      method: "POST",
+      headers: { cookie: "__Host-stm_session=" + "s".repeat(43) }
+    });
+    assert.equal(logout.status, 200);
+    assert.equal(revoked, "s".repeat(43));
+    assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
+  });
+});
+
+test("invalid JSON is rejected on authentication endpoints", async () => {
+  await withAuthServer({ requestRegistrationOtp: async () => assert.fail("must not run") }, async (base) => {
+    const response = await fetch(base + "/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{bad json"
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, "invalid_json");
+  });
+});
