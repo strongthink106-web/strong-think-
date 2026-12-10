@@ -152,13 +152,61 @@ const definitions = {
   retention_cases: {
     bsonType: "object",
     required: ["tenantId", "lifecycleKey", "state", "suspendedAt", "retentionEndsAt", "backupRetentionEndsAt", "legalHold", "collectionIndex", "createdAt", "updatedAt", "schemaVersion"],
-    properties: { tenantId: objectId, lifecycleKey: string, state: string, suspendedAt: date, retentionEndsAt: date, backupRetentionEndsAt: date, legalHold: bool, legalHoldReasonCode: string, collectionIndex: { bsonType: "int", minimum: 0 }, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    properties: {
+      tenantId: objectId,
+      lifecycleKey: string,
+      state: string,
+      suspendedAt: date,
+      retentionEndsAt: date,
+      backupRetentionEndsAt: date,
+      legalHold: bool,
+      legalHoldReasonCode: string,
+      collectionIndex: { bsonType: "int", minimum: 0 },
+      mediaDeletionPending: {
+        bsonType: "object",
+        required: ["assetIds", "assets", "objectKeys", "idempotencyKey", "hasMore", "startedAt"],
+        properties: {
+          assetIds: { bsonType: "array", maxItems: 500, items: objectId },
+          assets: { bsonType: "array", maxItems: 500, items: {
+            bsonType: "object",
+            required: ["id", "objectKey", "derivedObjectKeys"],
+            properties: { id: string, objectKey: string, derivedObjectKeys: { bsonType: "array", maxItems: 100, items: string } },
+            additionalProperties: false
+          } },
+          objectKeys: { bsonType: "array", maxItems: 1000, items: string },
+          idempotencyKey: string,
+          hasMore: bool,
+          startedAt: date
+        },
+        additionalProperties: false
+      },
+      createdAt: date,
+      updatedAt: date,
+      schemaVersion: { bsonType: "int", minimum: 1 }
+    },
     additionalProperties: true
   },
   backup_manifests: {
     bsonType: "object",
-    required: ["provider", "backupRef", "databaseName", "state", "createdAt", "expiresAt", "schemaVersion"],
-    properties: { provider: string, backupRef: string, databaseName: string, state: string, createdAt: date, expiresAt: date, verifiedAt: date, restoreVerifiedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    required: ["provider", "backupRef", "databaseName", "tenantIdsIncluded", "state", "createdAt", "expiresAt", "schemaVersion"],
+    properties: {
+      provider: string,
+      backupRef: string,
+      databaseName: string,
+      tenantIdsIncluded: { bsonType: "array", minItems: 1, maxItems: 50000, items: objectId },
+      state: string,
+      createdAt: date,
+      expiresAt: date,
+      verifiedAt: date,
+      restoreVerifiedAt: date,
+      deletionStartedAt: date,
+      deletionLeaseToken: string,
+      deletionLeaseUntil: date,
+      deletedAt: date,
+      legalHoldFence: number,
+      legalHoldUpdatedAt: date,
+      schemaVersion: { bsonType: "int", minimum: 1 }
+    },
     additionalProperties: true
   }
 };
@@ -268,6 +316,8 @@ const indexes = {
   backup_manifests: [
     { key: { provider: 1, backupRef: 1 }, name: "uq_backup_provider_reference", unique: true },
     { key: { state: 1, expiresAt: 1 }, name: "ix_backup_state_expiry" },
+    { key: { state: 1, deletionLeaseUntil: 1 }, name: "ix_backup_deletion_lease" },
+    { key: { tenantIdsIncluded: 1, state: 1 }, name: "ix_backup_tenant_hold_state" },
     { key: { databaseName: 1, createdAt: -1 }, name: "ix_backup_database_created" }
   ]
 };
