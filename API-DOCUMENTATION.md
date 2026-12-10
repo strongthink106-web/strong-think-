@@ -77,3 +77,11 @@ Unknown paths return HTTP 404 with a stable machine-readable error field and a r
 - /admin/* — platform owner controls with explicit platform authorization.
 
 Every tenant-facing endpoint will derive tenant scope from trusted server-side context and enforce membership/role checks. The remaining planned route list is not evidence those routes exist today. Real external Gmail delivery still requires deployment secrets and an independent recipient-inbox test before customer registration is enabled.
+
+## Tenant authorization and scoped data access
+
+Tenant authority is derived from the authenticated server-side session user plus an active membership and non-deleted tenant. The browser does not establish authority by supplying tenantId.
+
+The access service issues a server-minted context for one explicit permission. Tenant-owned collections are accessed through `collectionForAccess(context, collectionName)`; the adapter scopes reads, counts, inserts, updates and deletes to the authorized tenant, and maps each resource collection to its allowed permissions. Do not call raw tenant-owned collections from request handlers.
+
+Read permissions and data-export permission cannot mutate. Suspended tenants retain only tenant-status read and customer data export during retention. Platform Owner Super Admin permissions are separate and are not granted by tenant membership. Future resource APIs must use the scoped adapter; product, order, customer and media routes are not yet implemented.
