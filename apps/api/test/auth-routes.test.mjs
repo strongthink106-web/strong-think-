@@ -68,7 +68,7 @@ test("verification creates a secure HttpOnly cookie without returning the sessio
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /Secure/);
     assert.match(cookie, /SameSite=Lax/);
-    const maxAge = Number(cookie.match(/Max-Age=(\\d+)/)?.[1]);
+    const maxAge = Number(cookie.match(/Max-Age=(\d+)/)?.[1]);
     assert.ok(maxAge > 29 * 24 * 60 * 60 && maxAge <= 30 * 24 * 60 * 60);
     assert.equal(JSON.stringify(payload).includes("sessionToken"), false);
   });
