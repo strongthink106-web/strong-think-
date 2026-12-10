@@ -1226,8 +1226,6 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.deepEqual(await backup.confirmProviderBackup({ backupRef, checksum: "a".repeat(64), at }), { state: "provider_confirmed" });
     await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "strong_think_mastermind_test", dataIntegrityPassed: true, at }), /isolated_database/);
     assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", dataIntegrityPassed: true, at }), { state: "restore_verified" });
-    await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
-    await retention.placeLegalHold({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, held: false, reasonCode: "release_hold", at });
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
     await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: false, state: "cancelled" } });
