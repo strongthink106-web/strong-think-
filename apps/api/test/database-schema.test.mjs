@@ -909,14 +909,14 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
       /prohibited field/
     );
 
+    const eventKey = "phase8-event-shared-key";
     const event = await audit.recordEvent({
       eventType: "tenant.audit_test",
       tenantId,
       actorId,
       payload: { source: "integration" },
-      dedupeKey: "phase8-event-" + tenantId.toHexString()
+      dedupeKey: eventKey
     });
-    const eventKey = "phase8-event-shared-key";
     const duplicateEvent = await audit.recordEvent({
       eventType: "tenant.audit_test",
       tenantId,
