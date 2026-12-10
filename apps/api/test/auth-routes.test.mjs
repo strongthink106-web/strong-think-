@@ -372,3 +372,18 @@ test("owner APIs fail closed when owner security is not configured", async () =>
     assert.equal((await response.json()).error, "owner_security_unavailable");
   });
 });
+
+
+test("customer session cannot substitute for the separate Owner Super Admin session", async () => {
+  let ownerToken;
+  const auth = { findActiveSession: async (token) => token === "s".repeat(43) ? { userId: "0123456789abcdef01234567", email: "customer@example.test" } : null };
+  const ownerSecurity = { findOwnerSession: async (token) => { ownerToken = token; return null; } };
+  await withAuthServer(auth, async (base) => {
+    const response = await fetch(base + "/owner/me", {
+      headers: { cookie: "__Host-stm_session=" + "s".repeat(43) }
+    });
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).error, "owner_unauthenticated");
+    assert.equal(ownerToken, "");
+  }, undefined, ownerSecurity);
+});
