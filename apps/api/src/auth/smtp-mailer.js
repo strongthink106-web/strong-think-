@@ -10,7 +10,7 @@ export function createSmtpMailer({
   if (!host || !user || !appPassword) throw new Error("SMTP credentials are not configured");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("SMTP_PORT is invalid");
   if (secure !== true) throw new Error("SMTP transport must use TLS");
-  if (typeof from !== "string" || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(from)) {
+  if (typeof from !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)) {
     throw new Error("EMAIL_FROM must be a valid sender address");
   }
 
@@ -38,7 +38,7 @@ export function createSmtpMailer({
 
   return Object.freeze({
     async sendVerification({ to, otp, language = "en" }) {
-      if (typeof to !== "string" || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)) {
+      if (typeof to !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
         throw new TypeError("A valid recipient email is required");
       }
       const { renderVerificationEmail } = await import("./email-template.js");
