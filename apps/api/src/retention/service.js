@@ -245,7 +245,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     const tenant = objectId(tenantId);
     validDate(at, "at");
     if (typeof lifecycleKey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(lifecycleKey)) throw new TypeError("Invalid lifecycleKey");
-    if (typeof tombstoneStore?.listLegalHolds === "function") {
+    if (typeof tombstoneStore?.write !== "function") throw new Error("deletion_tombstone_store_not_configured");
+    if (typeof tombstoneStore?.listLegalHolds !== "function") throw new Error("legal_hold_marker_store_not_configured");
+    if (typeof tombstoneStore.listLegalHolds === "function") {
       const markers = await tombstoneStore.listLegalHolds();
       if (!Array.isArray(markers)) throw new Error("legal_hold_marker_list_invalid");
       const marker = markers.find((item) =>
