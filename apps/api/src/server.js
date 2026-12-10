@@ -3,6 +3,8 @@ import { createApp } from "./app.js";
 import { logger } from "./logger.js";
 import { createDatabase } from "./database/client.js";
 import { ensureDatabaseSchema } from "./database/schema.js";
+import { createAuthService, AuthError } from "./auth/service.js";
+import { createResendMailer } from "./auth/resend-mailer.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -10,10 +12,19 @@ const database = createDatabase({
   databaseName: config.databaseName,
   log: logger
 });
+let authService = null;
+const authUnavailable = () => new AuthError("authentication_unavailable", 503);
+const auth = Object.freeze({
+  requestRegistrationOtp: (...args) => authService ? authService.requestRegistrationOtp(...args) : Promise.reject(authUnavailable()),
+  verifyRegistrationOtp: (...args) => authService ? authService.verifyRegistrationOtp(...args) : Promise.reject(authUnavailable()),
+  findActiveSession: (...args) => authService ? authService.findActiveSession(...args) : Promise.reject(authUnavailable()),
+  revokeSession: (...args) => authService ? authService.revokeSession(...args) : Promise.reject(authUnavailable())
+});
 const server = createApp({
   config,
   log: logger,
-  readiness: database.readiness
+  readiness: database.readiness,
+  auth
 });
 
 server.requestTimeout = config.requestTimeoutMs;
@@ -33,6 +44,17 @@ server.listen(config.port, config.host, () => {
       .then((db) => ensureDatabaseSchema(db))
       .then((result) => {
         database.markSchemaReady();
+        if (config.emailConfigured) {
+          authService = createAuthService({
+            db,
+            mailer: createResendMailer({ apiKey: config.resendApiKey, from: config.emailFrom }),
+            otpPepper: config.otpPepper,
+            sessionSecret: config.sessionSecret
+          });
+          logger.info("Email OTP authentication is configured", { provider: "resend" });
+        } else {
+          logger.warn("Email OTP authentication is disabled; configure RESEND_API_KEY and EMAIL_FROM");
+        }
         logger.info("MongoDB schema is ready", result);
       })
       .catch((error) => {
