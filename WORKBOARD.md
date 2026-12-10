@@ -156,9 +156,9 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ### Phase 4–6 verification evidence
 
-- GitHub Actions Run #259: https://github.com/strongthink106-web/strong-think-/actions/runs/48487504950
-- Verified commit: `8ada7254a7f830924da48ebd728c635540907c34`.
-- Node.js 26 syntax checks passed; **64 tests passed, 0 failed, 0 skipped**; foundation policy checks and marketing/storefront verification passed; npm audit reported **0 vulnerabilities**.
+- GitHub Actions Run #268: https://github.com/strongthink106-web/strong-think-/actions/runs/48487788454
+- Verified implementation commit: `fb1fc7c5bfc916c321fcb4782c9a14abbd65695b`.
+- Node.js 26 syntax checks passed; **65 tests passed, 0 failed, 0 skipped**; foundation policy checks and marketing/storefront verification passed; npm audit reported **0 vulnerabilities**.
 - The real MongoDB Atlas integration test ran using the dedicated `strong_think_mastermind_test` database and verified the tenant provisioning transaction and membership boundaries.
 - Phase 4 automated code acceptance, Phase 5 tenant registry acceptance, and Phase 6 current-scope RBAC acceptance are passed.
 - Operational blocker: Gmail SMTP has not been configured in a deployment environment and no independent recipient inbox has yet received an OTP. Public registration must remain disabled until this live delivery check passes.
