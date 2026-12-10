@@ -13,7 +13,7 @@
   "scripts": {
     "dev:api": "node --watch apps/api/src/server.js",
     "start:api": "node apps/api/src/server.js",
-    "check": "node --check apps/api/src/config.js && node --check apps/api/src/logger.js && node --check apps/api/src/database/client.js && node --check apps/api/src/database/schema.js && node --check apps/api/src/app.js && node --check apps/api/src/server.js && node --check apps/api/test/health.test.mjs && node --check apps/api/test/database-schema.test.mjs && node --check scripts/verify-foundation.mjs && node --check apps/web/store-preview.js && node --check apps/web/test/store-preview.test.mjs && node --check apps/web/app.js && node --check apps/web/test/site.test.mjs && node --check scripts/verify-web.mjs",
+    "check": "node --check apps/api/src/config.js && node --check apps/api/src/logger.js && node --check apps/api/src/database/client.js && node --check apps/api/src/database/schema.js && node --check apps/api/src/app.js && node --check apps/api/src/auth/crypto.js && node --check apps/api/src/auth/email-template.js && node --check apps/api/src/auth/resend-mailer.js && node --check apps/api/src/auth/service.js && node --check apps/api/src/server.js && node --check apps/api/test/health.test.mjs && node --check apps/api/test/database-schema.test.mjs && node --check scripts/verify-foundation.mjs && node --check apps/web/store-preview.js && node --check apps/web/test/store-preview.test.mjs && node --check apps/web/app.js && node --check apps/web/test/site.test.mjs && node --check scripts/verify-web.mjs",
     "test": "node --test apps/api/test/*.test.mjs apps/web/test/*.test.mjs",
     "test:database": "node --test apps/api/test/database-schema.test.mjs",
     "verify:foundation": "node scripts/verify-foundation.mjs",
