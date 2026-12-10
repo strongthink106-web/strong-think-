@@ -186,3 +186,9 @@ test("tenant-scoped aggregation prepends tenant match and blocks cross-collectio
   assert.throws(() => scoped.aggregate([{ $unionWith: "customers" }]), /not allowed/);
   assert.throws(() => scoped.aggregate([{ $merge: "exfiltration" }]), /not allowed/);
 });
+
+test("tenant-scoped filters reject server-side JavaScript query operators", () => {
+  const tenantId = new ObjectId();
+  assert.throws(() => tenantScopedFilter(String(tenantId), { $where: "return true" }), /Server-side query code/);
+  assert.throws(() => tenantScopedFilter(String(tenantId), { $expr: { $function: { body: "x", args: [], lang: "js" } } }), /Server-side query code/);
+});
