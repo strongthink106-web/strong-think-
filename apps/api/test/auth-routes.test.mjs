@@ -51,7 +51,7 @@ test("verification creates a secure HttpOnly cookie without returning the sessio
     verifyRegistrationOtp: async ({ email, otp }) => ({
       user: { id: "user-1", email },
       sessionToken: "s".repeat(43),
-      expiresAt: new Date(Date.now() + 60_000)
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
     })
   };
   await withAuthServer(auth, async (base) => {
@@ -68,6 +68,8 @@ test("verification creates a secure HttpOnly cookie without returning the sessio
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /Secure/);
     assert.match(cookie, /SameSite=Lax/);
+    const maxAge = Number(cookie.match(/Max-Age=(\\d+)/)?.[1]);
+    assert.ok(maxAge > 29 * 24 * 60 * 60 && maxAge <= 30 * 24 * 60 * 60);
     assert.equal(JSON.stringify(payload).includes("sessionToken"), false);
   });
 });
