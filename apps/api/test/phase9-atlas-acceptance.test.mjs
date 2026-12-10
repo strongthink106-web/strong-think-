@@ -1,0 +1,295 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { MongoClient, ObjectId } from "mongodb";
+import { ensureDatabaseSchema } from "../src/database/schema.js";
+import { createRetentionService } from "../src/retention/service.js";
+import { createBackupService } from "../src/backup/service.js";
+
+const uri = process.env.MONGODB_TEST_URI;
+const DAY = 24 * 60 * 60 * 1000;
+
+test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolation, tombstone reconciliation and backup lifecycle", {
+  skip: !uri
+}, async () => {
+  const suffix = randomUUID().replaceAll("-", "");
+  const databaseName = "phase9_retention_" + suffix;
+  const client = new MongoClient(uri, {
+    appName: "strong-think-phase9-retention-acceptance",
+    serverSelectionTimeoutMS: 10_000,
+    retryWrites: true
+  });
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const db = client.db(databaseName);
+  const tombstones = new Map();
+  const deletedMediaKeys = [];
+  let backupDeleteCalls = 0;
+
+  const tombstoneStore = {
+    async write(entry) {
+      const existing = tombstones.get(entry.tenantId);
+      if (existing && (existing.lifecycleKey !== entry.lifecycleKey ||
+          existing.deletedAt.getTime() !== entry.deletedAt.getTime())) {
+        throw new Error("tombstone_conflict");
+      }
+      tombstones.set(entry.tenantId, structuredClone(entry));
+      return { recorded: true };
+    },
+    async list() {
+      return [...tombstones.values()].map((entry) => structuredClone(entry));
+    }
+  };
+
+  const retention = createRetentionService({
+    db,
+    now: () => now,
+    batchSize: 1,
+    tombstoneStore,
+    deleteMediaObjects: async ({ objectKeys, idempotencyKey }) => {
+      assert.ok(idempotencyKey);
+      deletedMediaKeys.push(...objectKeys);
+      return { deletedObjectKeys: [...objectKeys] };
+    }
+  });
+
+  async function seedTenant(label, expiry) {
+    const tenantId = new ObjectId();
+    await db.collection("tenants").insertOne({
+      _id: tenantId,
+      slug: "phase9-" + label + "-" + suffix.slice(0, 8),
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+      schemaVersion: 1
+    });
+    await db.collection("subscriptions").insertOne({
+      tenantId,
+      plan: "standard",
+      status: "expired",
+      expiresAt: expiry,
+      createdAt: now,
+      updatedAt: now,
+      schemaVersion: 1
+    });
+    return tenantId;
+  }
+
+  async function seedTenantOwnedData(tenantId, label) {
+    const base = { tenantId, createdAt: now, updatedAt: now, schemaVersion: 1 };
+    const docs = {
+      products: { ...base, productKey: label + "-product", title: "Probe product", priceMinor: 100 },
+      categories: { ...base, categoryKey: label + "-category", name: "Probe category" },
+      inventory: { ...base, productId: new ObjectId(), available: 1, reserved: 0 },
+      stock_movements: { ...base, movementType: "adjustment", quantity: 1 },
+      orders: { ...base, orderNumber: label + "-order", status: "new", totalMinor: 100 },
+      customers: { ...base, customerKey: label + "-customer" },
+      integrations: { ...base, provider: "test-provider", state: "connected" },
+      sync_jobs: { ...base, provider: "test-provider", state: "pending", idempotencyKey: label + "-sync" },
+      theme_configs: { ...base, themeKey: "test-theme", config: {} },
+      store_settings: { ...base, settingsKey: "default" },
+      stores: { ...base, storeKey: "primary", canonicalHost: label + ".phase9.invalid", status: "active" },
+      memberships: { ...base, userId: new ObjectId(), role: "owner", status: "active" },
+      media_assets: { ...base, objectKey: "media/" + label + "/original.jpg", derivedObjectKeys: ["media/" + label + "/thumb.jpg"], mimeType: "image/jpeg", bytes: 1234 },
+      outbox_events: { tenantId, eventId: randomUUID(), eventType: "probe.created", state: "pending", createdAt: now, schemaVersion: 1 },
+      background_jobs: { tenantId, jobType: "probe.cleanup", state: "pending", runAt: now, createdAt: now, schemaVersion: 1 },
+      audit_logs: { tenantId, action: "probe.created", createdAt: now, schemaVersion: 1 }
+    };
+    for (const [name, document] of Object.entries(docs)) {
+      await db.collection(name).insertOne(document);
+    }
+    await db.collection("payment_records").insertMany([
+      {
+        ...base, paymentReference: label + "-retain", status: "approved", amountMinor: 80000,
+        currency: "BDT", plan: "standard", payerEmail: "private@example.invalid",
+        customerPhone: "+8801700000000", legalRetentionRequired: true,
+        legalRetentionReasonCode: "accounting_required"
+      },
+      {
+        ...base, paymentReference: label + "-delete", status: "rejected", amountMinor: 80000,
+        payerEmail: "remove@example.invalid", legalRetentionRequired: false
+      }
+    ]);
+  }
+
+  try {
+    await client.connect();
+    await ensureDatabaseSchema(db);
+
+    const expiry = new Date(now.getTime() - 7 * DAY);
+    const tenantA = await seedTenant("primary", expiry);
+    const tenantB = await seedTenant("other", expiry);
+    await seedTenantOwnedData(tenantA, "primary");
+    await seedTenantOwnedData(tenantB, "other");
+
+    const lifecycleKey = "phase9-retention-" + suffix.slice(0, 20);
+    const graceEndsAt = new Date(expiry.getTime() + 7 * DAY);
+    await assert.rejects(
+      retention.createSuspensionCase({
+        tenantId: tenantA, lifecycleKey, graceEndsAt, at: new Date(graceEndsAt.getTime() - 1)
+      }),
+      /tenant_grace_period_not_finished/
+    );
+    await assert.rejects(
+      retention.createSuspensionCase({
+        tenantId: tenantA, lifecycleKey, graceEndsAt: new Date(graceEndsAt.getTime() - 1), at: graceEndsAt
+      }),
+      /tenant_grace_boundary_mismatch/
+    );
+
+    const started = await retention.createSuspensionCase({ tenantId: tenantA, lifecycleKey, graceEndsAt, at: graceEndsAt });
+    assert.equal(started.state, "retaining");
+    assert.equal(started.duplicate, false);
+    assert.equal(started.retentionEndsAt.getTime(), graceEndsAt.getTime() + 30 * DAY);
+    assert.equal((await retention.createSuspensionCase({ tenantId: tenantA, lifecycleKey, graceEndsAt, at: graceEndsAt })).duplicate, true);
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "suspended");
+
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "dispute_hold", at: now });
+    await assert.rejects(
+      retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: started.retentionEndsAt }),
+      /legal_hold_blocks_deletion/
+    );
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "dispute_resolved", at: now });
+    await assert.rejects(
+      retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: new Date(started.retentionEndsAt.getTime() - 1) }),
+      /tenant_retention_period_active/
+    );
+
+    const cancelTenant = await seedTenant("renewal", expiry);
+    const cancelKey = "phase9-renewal-" + suffix.slice(0, 20);
+    const cancelCase = await retention.createSuspensionCase({
+      tenantId: cancelTenant,
+      lifecycleKey: cancelKey,
+      graceEndsAt,
+      at: graceEndsAt
+    });
+    assert.equal((await retention.cancelForRenewal({
+      tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "renewal_paid", at: now
+    })).state, "cancelled");
+    assert.equal((await db.collection("tenants").findOne({ _id: cancelTenant })).status, "active");
+    await assert.rejects(
+      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "duplicate", at: now }),
+      /retention_case_not_cancellable/
+    );
+
+    const purgeAt = started.retentionEndsAt;
+    let completed = false;
+    let batches = 0;
+    while (!completed && batches < 200) {
+      const result = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
+      completed = result.completed === true;
+      batches += 1;
+    }
+    assert.equal(completed, true, "purge must finish through bounded resumable batches");
+    assert.ok(batches > 18, "batch size 1 should exercise cursor progression");
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "deleted");
+    assert.equal((await db.collection("products").countDocuments({ tenantId: tenantA })), 0);
+    assert.equal((await db.collection("orders").countDocuments({ tenantId: tenantA })), 0);
+    assert.equal((await db.collection("customers").countDocuments({ tenantId: tenantA })), 0);
+    assert.equal((await db.collection("media_assets").countDocuments({ tenantId: tenantA })), 0);
+    assert.equal((await db.collection("products").countDocuments({ tenantId: tenantB })), 1);
+    assert.equal((await db.collection("orders").countDocuments({ tenantId: tenantB })), 1);
+    assert.deepEqual(new Set(deletedMediaKeys), new Set(["media/primary/original.jpg", "media/primary/thumb.jpg"]));
+
+    const retainedPayment = await db.collection("payment_records").findOne({ tenantId: tenantA, paymentReference: "primary-retain" });
+    assert.ok(retainedPayment);
+    assert.equal(retainedPayment.legalRetentionRequired, true);
+    assert.equal(retainedPayment.accountingSanitizedAt instanceof Date, true);
+    assert.equal("payerEmail" in retainedPayment, false);
+    assert.equal("customerPhone" in retainedPayment, false);
+    assert.equal(await db.collection("payment_records").countDocuments({ tenantId: tenantA, paymentReference: "primary-delete" }), 0);
+    assert.ok(await db.collection("audit_logs").countDocuments({ tenantId: tenantA, action: "tenant.retention.completed" }));
+    assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
+    assert.equal((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).state, "deleted");
+
+    // A backup restore can resurrect stale tenant rows. The external tombstone must force a second purge.
+    await db.collection("tenants").updateOne({ _id: tenantA }, { $set: { status: "active" } });
+    await db.collection("products").insertOne({
+      tenantId: tenantA, productKey: "restored-stale", title: "Must be purged",
+      createdAt: now, updatedAt: now, schemaVersion: 1
+    });
+    const reconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 1) });
+    assert.equal(reconciliation.reconciled, 1);
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "deleted");
+    assert.equal(await db.collection("products").countDocuments({ tenantId: tenantA }), 0);
+
+    // Backup manifest lifecycle uses real Atlas collections and transaction-capable DB,
+    // while provider verification/deletion are explicit test adapters.
+    const heldTenant = await seedTenant("held-backup", expiry);
+    const heldLifecycle = "phase9-backup-hold-" + suffix.slice(0, 16);
+    await retention.createSuspensionCase({ tenantId: heldTenant, lifecycleKey: heldLifecycle, graceEndsAt, at: graceEndsAt });
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "legal_hold", at: now });
+
+    const backupRef = "phase9-backup-" + suffix;
+    const checksum = "a".repeat(64);
+    const expiresAt = new Date(now.getTime() + 30 * DAY);
+    const backup = createBackupService({
+      db,
+      now: () => now,
+      verifyBackup: async () => ({ exists: true, checksum }),
+      verifyRestore: async ({ backupRef: source, targetDatabaseName }) => ({
+        passed: true,
+        sourceBackupRef: source,
+        targetDatabaseName,
+        collectionCount: 2,
+        integrityDigest: "b".repeat(64)
+      }),
+      deleteProviderBackup: async () => {
+        backupDeleteCalls += 1;
+        return { deleted: true, alreadyAbsent: false };
+      }
+    });
+    const registered = await backup.register({
+      provider: "logical-archive",
+      backupRef,
+      databaseName,
+      tenantIdsIncluded: [tenantA, heldTenant],
+      collectionCounts: { tenants: 3 },
+      indexNames: { tenants: ["_id_", "uq_tenants_slug"] },
+      createdAt: now,
+      expiresAt
+    });
+    assert.equal(registered.duplicate, false);
+    assert.equal((await backup.register({
+      provider: "logical-archive",
+      backupRef,
+      databaseName,
+      tenantIdsIncluded: [tenantA, heldTenant],
+      collectionCounts: { tenants: 3 },
+      indexNames: { tenants: ["_id_", "uq_tenants_slug"] },
+      createdAt: now,
+      expiresAt
+    })).duplicate, true);
+    await assert.rejects(backup.register({
+      provider: "logical-archive",
+      backupRef: "phase9-too-long-" + suffix,
+      databaseName,
+      tenantIdsIncluded: [tenantA, tenantA],
+      createdAt: now,
+      expiresAt
+    }), /must not contain duplicates/);
+    assert.equal((await backup.confirmProviderBackup({ backupRef, checksum })).state, "provider_confirmed");
+    assert.equal((await backup.recordRestoreVerification({
+      backupRef,
+      restoreCheckId: "phase9-restore-check-" + suffix.slice(0, 16),
+      isolatedDatabaseName: "phase9_restore_" + suffix.slice(0, 16)
+    })).state, "restore_verified");
+    await assert.rejects(
+      backup.markExpiryEligible({ backupRef, at: expiresAt }),
+      /legal_hold_blocks_backup_expiry/
+    );
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold_released", at: expiresAt });
+    assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
+    assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).state, "deleted");
+    assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).duplicate, true);
+    assert.equal(backupDeleteCalls, 1);
+
+    assert.ok(batches > 0);
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "suspended");
+    assert.equal((await db.collection("retention_cases").findOne({ tenantId: cancelTenant, lifecycleKey: cancelKey })).state, "cancelled");
+    assert.equal(cancelCase.state, "retaining");
+    assert.ok(await db.collection("audit_logs").countDocuments({ action: "backup.restore_verified" }));
+  } finally {
+    await client.db(databaseName).dropDatabase().catch(() => {});
+    await client.close().catch(() => {});
+  }
+});
