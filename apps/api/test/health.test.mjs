@@ -296,3 +296,13 @@ test("email configuration rejects insecure SMTP and simultaneous providers", () 
   assert.throws(() => loadConfig({ ...base, RESEND_API_KEY: "re_test" }), /only one email provider/);
   assert.throws(() => loadConfig({ ...base, EMAIL_FROM: "spoofed@example.com" }), /EMAIL_FROM must match SMTP_USER/);
 });
+
+
+test("platform base domain accepts only a hostname", () => {
+  const config = loadConfig({ APP_ENV: "test", PLATFORM_BASE_DOMAIN: "Store.Example.test" });
+  assert.equal(config.platformBaseDomain, "store.example.test");
+  assert.throws(
+    () => loadConfig({ APP_ENV: "test", PLATFORM_BASE_DOMAIN: "https://store.example.test/path" }),
+    /must be a hostname only/
+  );
+});
