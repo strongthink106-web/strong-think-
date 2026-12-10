@@ -98,7 +98,7 @@ Latest automated branch verification: Run #394 (https://github.com/strongthink10
 
 - Platform-owner eligibility is derived only from the server-side `OWNER_EMAILS` bootstrap allowlist plus an existing active, email-verified user. Tenant membership, customer role, request body fields and URL values do not grant Owner access.
 - Owner MFA uses RFC 6238 TOTP. Random 20-byte Base32 secrets are encrypted with AES-256-GCM under a separate 32-byte `OWNER_MFA_ENCRYPTION_KEY`; plaintext secret is returned only during enrollment and is not stored.
-- Enrollment expires after 10 minutes. Confirmation and login enforce TOTP replay protection through a MongoDB atomic step counter. Failed MFA attempts are limited to five per user per 15-minute window.
+- Enrollment expires after 10 minutes and pending MFA records have a partial TTL cleanup index. Confirmation and login enforce TOTP replay protection through a MongoDB atomic step counter. Failed MFA attempts are limited to five per user per 15-minute window.
 - Owner sessions are separate from customer sessions and use a different cookie and collection. The random 256-bit token is HMAC-hashed at rest; the cookie is Secure, HttpOnly, SameSite=Strict, Path=/, and the server enforces a fixed eight-hour expiry and revocation.
 - MFA enablement, owner session issuance and revocation are transactionally coupled to audit events. Owner mutation routes require exact allowlisted Origin.
 - Owner identity and MFA are rechecked on every owner session lookup. If the account is disabled, removed from the allowlist, or MFA is no longer enabled, the owner session is rejected.
