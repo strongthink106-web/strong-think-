@@ -92,6 +92,7 @@ export function createAuditService({ db, now = () => new Date() }) {
       state: "pending",
       payload: sanitizeAuditMetadata(payload),
       attempts: 0,
+      maxAttempts: 8,
       availableAt: availableAt instanceof Date ? availableAt : createdAt,
       createdAt,
       schemaVersion: 1
