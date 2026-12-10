@@ -294,4 +294,5 @@ test("email configuration rejects insecure SMTP and simultaneous providers", () 
   };
   assert.throws(() => loadConfig({ ...base, SMTP_SECURE: "false" }), /SMTP_SECURE must be true/);
   assert.throws(() => loadConfig({ ...base, RESEND_API_KEY: "re_test" }), /only one email provider/);
+  assert.throws(() => loadConfig({ ...base, EMAIL_FROM: "spoofed@example.com" }), /EMAIL_FROM must match SMTP_USER/);
 });
