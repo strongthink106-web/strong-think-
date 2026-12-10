@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
+import { ObjectId } from "mongodb";
+import { createRetentionJobHandlers } from "../src/retention/runtime.js";
 import { createR2ObjectStorage } from "../src/storage/r2-object-storage.js";
 import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "../src/retention/r2-deletion-adapters.js";
 
@@ -87,4 +89,72 @@ test("R2 media deletion adapter is bounded and treats already-absent objects as 
   const result = await adapter({ objectKeys: keys });
   assert.deepEqual(new Set(result.deletedObjectKeys), new Set(keys));
   assert.equal(seen.length, 3);
+});
+
+
+test("retention scheduler queues due tenants with tenant-scoped idempotency", async () => {
+  const tenantId = new ObjectId();
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const dueCase = {
+    tenantId,
+    lifecycleKey: "phase9-scheduled-retention",
+    batchSequence: 4,
+    legalHoldUpdatedAt: new Date("2026-12-10T11:00:00.000Z"),
+    retentionEndsAt: new Date(now.getTime() - 1)
+  };
+  const calls = [];
+  const queue = { enqueue: async (job) => { calls.push(job); return { duplicate: false }; } };
+  const db = {
+    collection: (name) => ({
+      find: (filter) => ({
+        toArray: async () => name === "retention_cases" && filter.legalHold === false ? [dueCase] : []
+      }),
+      findOne: async () => ({ ...dueCase, batchSequence: 5 })
+    })
+  };
+  const retention = { purgeBatch: async () => ({ state: "deleting", completed: false }) };
+  const handlers = createRetentionJobHandlers({ db, queue, retention, now: () => now });
+  const scheduled = await handlers.scheduleDueRetentionCases(now);
+  assert.deepEqual(scheduled, { due: 1, enqueued: 1 });
+  assert.equal(calls[0].jobType, "tenant.retention.purge");
+  assert.equal(String(calls[0].tenantId), String(tenantId));
+  assert.equal(calls[0].payload.lifecycleKey, dueCase.lifecycleKey);
+  assert.match(calls[0].idempotencyKey, /^retention-purge:[a-f0-9]{64}$/);
+});
+
+test("retention purge worker derives tenant scope from the claimed job and queues the next batch", async () => {
+  const tenantId = new ObjectId();
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const calls = [];
+  const queue = { enqueue: async (job) => { calls.push(job); return { duplicate: false }; } };
+  const nextCase = {
+    tenantId,
+    lifecycleKey: "phase9-next-batch",
+    batchSequence: 9,
+    legalHoldUpdatedAt: now,
+    retentionEndsAt: new Date(now.getTime() - 1)
+  };
+  const db = { collection: () => ({ findOne: async () => nextCase }) };
+  const seen = [];
+  const retention = { purgeBatch: async (args) => { seen.push(args); return { state: "deleting", completed: false }; } };
+  const handlers = createRetentionJobHandlers({ db, queue, retention, now: () => now });
+  await handlers["tenant.retention.purge"]({ lifecycleKey: nextCase.lifecycleKey }, { tenantId: String(tenantId) });
+  assert.equal(String(seen[0].tenantId), String(tenantId));
+  assert.equal(seen[0].lifecycleKey, nextCase.lifecycleKey);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].jobType, "tenant.retention.purge");
+  assert.equal(String(calls[0].tenantId), String(tenantId));
+  assert.match(calls[0].idempotencyKey, /^retention-purge:[a-f0-9]{64}$/);
+});
+
+test("retention sweep schedules the next daily sweep", async () => {
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const calls = [];
+  const queue = { enqueue: async (job) => { calls.push(job); return { duplicate: false }; } };
+  const db = { collection: () => ({ find: () => ({ toArray: async () => [] }) }) };
+  const handlers = createRetentionJobHandlers({ db, queue, retention: { purgeBatch: async () => ({ completed: true }) }, now: () => now });
+  assert.deepEqual(await handlers["tenant.retention.sweep"](), { due: 0, enqueued: 0 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].jobType, "tenant.retention.sweep");
+  assert.equal(calls[0].runAt.toISOString(), "2026-12-11T12:00:00.000Z");
 });
