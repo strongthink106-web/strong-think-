@@ -389,17 +389,18 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       expiresAt
     }), /at least one tenant/);
     assert.equal((await backup.confirmProviderBackup({ backupRef, checksum })).state, "provider_confirmed");
-    assert.equal((await backup.recordRestoreVerification({
-      backupRef,
-      restoreCheckId: "phase9-restore-check-" + suffix.slice(0, 16),
-      isolatedDatabaseName: "phase9_restore_" + suffix.slice(0, 16)
-    })).state, "restore_verified");
+    assert.equal((await backup.confirmProviderBackup({ backupRef, checksum })).duplicate, true);
+    const restoreCheckId = "phase9-restore-check-" + suffix.slice(0, 16);
+    const isolatedDatabaseName = "phase9_restore_" + suffix.slice(0, 16);
+    assert.equal((await backup.recordRestoreVerification({ backupRef, restoreCheckId, isolatedDatabaseName })).state, "restore_verified");
+    assert.equal((await backup.recordRestoreVerification({ backupRef, restoreCheckId, isolatedDatabaseName })).duplicate, true);
     await assert.rejects(
       backup.markExpiryEligible({ backupRef, at: expiresAt }),
       /legal_hold_blocks_backup_expiry/
     );
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
+    assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).duplicate, true);
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold", at: expiresAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "late-hold-released", at: expiresAt });
