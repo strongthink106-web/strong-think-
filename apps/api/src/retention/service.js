@@ -433,7 +433,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       const current = await tenants.findOne({ _id: tenant });
       const record = await cases.findOne({ tenantId: tenant, lifecycleKey: tombstone.lifecycleKey });
       const remaining = await countRemainingTenantRecords(db, tenant);
-      if (current?.status === "deleted" && record?.state === "deleted" && remaining.every((count) => count === 0)) {
+      if (current?.status === "deleted" && record?.state === "deleted" && remaining === 0) {
         summary.alreadyConsistent += 1;
         continue;
       }
