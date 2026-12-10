@@ -39,6 +39,17 @@ const definitions = {
       schemaVersion: { bsonType: "int", minimum: 1 }
     }
   },
+  auth_rate_limits: {
+    required: ["scope", "count", "windowEndsAt", "expiresAt", "createdAt", "schemaVersion"],
+    properties: {
+      scope: string,
+      count: { bsonType: "int", minimum: 0 },
+      windowEndsAt: date,
+      expiresAt: date,
+      createdAt: date,
+      schemaVersion: { bsonType: "int", minimum: 1 }
+    }
+  },
   tenants: {
     required: ["slug", "status", "createdAt", "updatedAt", "schemaVersion"],
     properties: { slug: string, status: string, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } }
@@ -130,6 +141,10 @@ const indexes = {
   email_otps: [
     { key: { emailNormalized: 1, purpose: 1 }, name: "uq_email_otps_email_purpose", unique: true },
     { key: { expiresAt: 1 }, name: "ttl_email_otps_expires_at", expireAfterSeconds: 0 }
+  ],
+  auth_rate_limits: [
+    { key: { expiresAt: 1 }, name: "ttl_auth_rate_limits_expires_at", expireAfterSeconds: 0 },
+    { key: { scope: 1, windowEndsAt: 1 }, name: "ix_auth_rate_limits_scope_window" }
   ],
   tenants: [
     { key: { slug: 1 }, name: "uq_tenants_slug", unique: true },
