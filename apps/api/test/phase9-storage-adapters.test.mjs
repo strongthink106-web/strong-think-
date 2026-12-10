@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
+import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { createRetentionJobHandlers } from "../src/retention/runtime.js";
+import { createLogicalArchiveProvider } from "../src/backup/logical-archive-provider.js";
 import { createR2ObjectStorage } from "../src/storage/r2-object-storage.js";
 import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "../src/retention/r2-deletion-adapters.js";
 
@@ -157,4 +160,90 @@ test("retention sweep schedules the next daily sweep", async () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].jobType, "tenant.retention.sweep");
   assert.equal(calls[0].runAt.toISOString(), "2026-12-11T12:00:00.000Z");
+});
+
+
+test("logical archive provider requires write quiescence and creates a checksummed 30-day backup", async () => {
+  const objects = new Map();
+  const calls = [];
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  let writesPaused = false;
+  let writesReleased = false;
+  const storage = {
+    putObject: async ({ key, body, sha256 }) => {
+      const chunks = [];
+      for await (const chunk of body) chunks.push(Buffer.from(chunk));
+      const bytes = Buffer.concat(chunks);
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256);
+      objects.set(key, bytes);
+      return { etag: '"archive"' };
+    },
+    getObject: async ({ key }) => {
+      const bytes = objects.get(key);
+      return bytes ? { found: true, body: Readable.from([bytes]) } : { found: false, body: null };
+    },
+    deleteObject: async ({ key }) => {
+      const existed = objects.delete(key);
+      return existed ? { deleted: true } : { alreadyAbsent: true };
+    }
+  };
+  const db = {
+    collection: (name) => ({
+      find: () => ({ toArray: async () => name === "tenants" ? [{ _id: new ObjectId() }] : [] }),
+      countDocuments: async () => name === "products" ? 2 : 1,
+      listIndexes: async () => ({ toArray: async () => [{ name: "_id_" }, { name: "tenantId_1" }] })
+    }),
+    listCollections: () => ({ toArray: async () => [{ name: "products", type: "collection" }, { name: "tenants", type: "collection" }] })
+  };
+  const provider = createLogicalArchiveProvider({
+    mongoUri: "mongodb://test.invalid",
+    databaseName: "mastermind_test",
+    db,
+    storage,
+    now: () => now,
+    quiesceWrites: async () => {
+      writesPaused = true;
+      return async () => { writesPaused = false; writesReleased = true; };
+    },
+    runCommand: async (command, args) => {
+      calls.push(command);
+      assert.equal(writesPaused, true);
+      assert.equal(command, "mongodump");
+      const archivePath = args[args.indexOf("--archive") + 1];
+      await writeFile(archivePath, Buffer.from("isolated-logical-archive-probe"));
+    }
+  });
+  const backup = await provider.createBackup();
+  assert.deepEqual(calls, ["mongodump"]);
+  assert.equal(writesPaused, false);
+  assert.equal(writesReleased, true);
+  assert.equal(backup.provider, "logical-archive");
+  assert.equal(backup.tenantIdsIncluded.length, 1);
+  assert.deepEqual(backup.collectionCounts, { products: 2, tenants: 1 });
+  assert.deepEqual(backup.indexNames.products, ["_id_", "tenantId_1"]);
+  assert.equal(backup.expiresAt.getTime(), now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  assert.deepEqual(await provider.verifyBackup({ backupRef: backup.backupRef, databaseName: backup.databaseName }), {
+    exists: true, checksum: backup.checksum
+  });
+  assert.deepEqual(await provider.deleteProviderBackup({ backupRef: backup.backupRef, databaseName: backup.databaseName }), {
+    deleted: true, alreadyAbsent: false
+  });
+});
+
+test("logical archive provider always releases the write gate after dump failure", async () => {
+  let released = false;
+  const provider = createLogicalArchiveProvider({
+    mongoUri: "mongodb://test.invalid",
+    databaseName: "mastermind_test",
+    db: { collection: () => ({ find: () => ({ toArray: async () => [] }) }), listCollections: () => ({ toArray: async () => [] }) },
+    storage: { putObject: async () => ({}), getObject: async () => ({ found: false }), deleteObject: async () => ({ alreadyAbsent: true }) },
+    quiesceWrites: async () => async () => { released = true; },
+    runCommand: async () => { throw new Error("simulated_dump_failure"); }
+  });
+  await assert.rejects(provider.createBackup(), /simulated_dump_failure/);
+  assert.equal(released, true);
+  assert.throws(() => createLogicalArchiveProvider({
+    mongoUri: "mongodb://test.invalid", databaseName: "mastermind_test",
+    db: { collection: () => ({}) }, storage: {}, quiesceWrites: undefined
+  }), /backup_write_quiescence_adapter_required/);
 });
