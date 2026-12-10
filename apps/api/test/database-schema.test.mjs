@@ -617,6 +617,14 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
       { tenantId: tenantA, productKey: "shared-sku", title: "A private product", createdAt: now, updatedAt: now, schemaVersion: 1 },
       { tenantId: tenantB, productKey: "shared-sku", title: "B private product", createdAt: now, updatedAt: now, schemaVersion: 1 }
     ]);
+    await db.collection("orders").insertMany([
+      { tenantId: tenantA, orderNumber: "A-ORDER-1", status: "New", createdAt: now, updatedAt: now, schemaVersion: 1 },
+      { tenantId: tenantB, orderNumber: "B-ORDER-1", status: "New", createdAt: now, updatedAt: now, schemaVersion: 1 }
+    ]);
+    await db.collection("customers").insertMany([
+      { tenantId: tenantA, customerKey: "A-CUSTOMER-1", name: "A private customer", createdAt: now, updatedAt: now, schemaVersion: 1 },
+      { tenantId: tenantB, customerKey: "B-CUSTOMER-1", name: "B private customer", createdAt: now, updatedAt: now, schemaVersion: 1 }
+    ]);
     const access = createTenantAccessService({ db });
     const a = await access.authorizeTenantAccess({ userId: String(userA), tenantId: String(tenantA), permission: "catalog:write" });
     const b = await access.authorizeTenantAccess({ userId: String(userB), tenantId: String(tenantB), permission: "catalog:write" });
@@ -635,6 +643,21 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
     assert.equal(await db.collection("products").countDocuments({ tenantId: tenantB }), 1);
     const scopedB = access.collectionForAccess(b, "products");
     assert.equal((await scopedB.findOne({ productKey: "shared-sku" })).title, "B private product");
+
+    const ordersA = await access.authorizeTenantAccess({ userId: String(userA), tenantId: String(tenantA), permission: "orders:manage" });
+    const scopedOrdersA = access.collectionForAccess(ordersA, "orders");
+    assert.equal(await scopedOrdersA.countDocuments({}), 1);
+    assert.equal(await scopedOrdersA.findOne({ orderNumber: "B-ORDER-1" }), null);
+    await scopedOrdersA.updateOne({ orderNumber: "A-ORDER-1" }, { $set: { status: "Processing" } });
+    assert.equal(await db.collection("orders").findOne({ tenantId: tenantB, orderNumber: "B-ORDER-1", status: "New" }) !== null, true);
+
+    const customersA = await access.authorizeTenantAccess({ userId: String(userA), tenantId: String(tenantA), permission: "customers:manage" });
+    const scopedCustomersA = access.collectionForAccess(customersA, "customers");
+    assert.equal(await scopedCustomersA.countDocuments({}), 1);
+    assert.equal(await scopedCustomersA.findOne({ customerKey: "B-CUSTOMER-1" }), null);
+    await scopedCustomersA.updateOne({ customerKey: "A-CUSTOMER-1" }, { $set: { name: "A updated customer" } });
+    assert.equal(await db.collection("customers").findOne({ tenantId: tenantB, customerKey: "B-CUSTOMER-1", name: "B private customer" }) !== null, true);
+
     await assert.rejects(scopedA.updateMany({}, { $set: { tenantId: tenantB } }), /server-controlled/);
     await assert.rejects(scopedA.deleteMany({ tenantId: tenantB }), /server-controlled/);
   } finally {
