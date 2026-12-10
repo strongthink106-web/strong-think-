@@ -319,7 +319,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "expiry_eligible");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).state, "deleted");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).duplicate, true);
-    assert.equal(backupDeleteCalls, 1);
+    assert.equal(backupDeleteCalls, 2, "provider delete should be retried once, then idempotently stop");
 
     assert.ok(batches > 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
