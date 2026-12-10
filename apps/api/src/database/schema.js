@@ -189,7 +189,12 @@ export async function ensureDatabaseSchema(db) {
   let createdCollections = 0;
 
   for (const [name, schema] of Object.entries(definitions)) {
-    const validator = { $jsonSchema: { bsonType: "object", ...schema } };
+    const jsonSchema = {
+      bsonType: "object",
+      ...schema,
+      ...(Array.isArray(schema.required) ? { required: [...new Set(schema.required)] } : {})
+    };
+    const validator = { $jsonSchema: jsonSchema };
     const current = existing.get(name);
     if (!current) {
       await db.createCollection(name, { validator, validationLevel: "strict", validationAction: "error" });
