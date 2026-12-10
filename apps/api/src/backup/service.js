@@ -5,8 +5,8 @@ const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_BACKUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 function normalizeTenantIds(values) {
-  if (!Array.isArray(values) || values.length === 0 || values.length > 50_000) {
-    throw new TypeError("tenantIdsIncluded must be a non-empty bounded array");
+  if (!Array.isArray(values) || values.length > 50_000) {
+    throw new TypeError("tenantIdsIncluded must be a bounded array");
   }
   const ids = values.map((value) => {
     if (value instanceof ObjectId) return value;
@@ -18,6 +18,24 @@ function normalizeTenantIds(values) {
   return ids;
 }
 
+function validateCollectionManifest(collectionCounts = {}, indexNames = {}) {
+  if (!collectionCounts || typeof collectionCounts !== "object" || Array.isArray(collectionCounts) ||
+      !indexNames || typeof indexNames !== "object" || Array.isArray(indexNames)) {
+    throw new TypeError("Invalid backup collection manifest");
+  }
+  const names = Object.keys(collectionCounts).sort();
+  if (names.length > 2_000 || names.some((name) => !/^[A-Za-z0-9_-]{1,120}$/.test(name))) throw new TypeError("Invalid backup collection names");
+  if (JSON.stringify(names) !== JSON.stringify(Object.keys(indexNames).sort())) throw new TypeError("Backup index manifest must match collections");
+  for (const name of names) {
+    if (!Number.isSafeInteger(collectionCounts[name]) || collectionCounts[name] < 0) throw new TypeError("Invalid backup collection count");
+    if (!Array.isArray(indexNames[name]) || indexNames[name].length < 1 || indexNames[name].length > 100 ||
+        indexNames[name].some((index) => typeof index !== "string" || index.length > 128)) {
+      throw new TypeError("Invalid backup index names");
+    }
+  }
+  return { collectionCounts: structuredClone(collectionCounts), indexNames: structuredClone(indexNames) };
+}
+
 export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup service requires transactional MongoDB");
   if (verifyBackup !== undefined && typeof verifyBackup !== "function") throw new TypeError("verifyBackup must be a function");
@@ -27,14 +45,15 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   const retentionCases = db.collection("retention_cases");
   const audit = createAuditService({ db, now });
 
-  async function register({ provider, backupRef, databaseName, tenantIdsIncluded, createdAt = now(), expiresAt }) {
+  async function register({ provider, backupRef, databaseName, tenantIdsIncluded, collectionCounts = {}, indexNames = {}, createdAt = now(), expiresAt }) {
     if (provider !== "mongodb-atlas" && provider !== "logical-archive") throw new TypeError("Unsupported backup provider");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("backupRef must be an opaque provider reference");
     if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
     if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime())) throw new TypeError("Backup timestamps must be valid Dates");
     if (expiresAt <= createdAt || expiresAt.getTime() > createdAt.getTime() + MAX_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must not exceed 30 days");
     const tenantIds = normalizeTenantIds(tenantIdsIncluded);
-    const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
+    const collectionManifest = validateCollectionManifest(collectionCounts, indexNames);
+    const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, ...collectionManifest, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
     try {
       const inserted = await manifests.insertOne(document);
       return { id: String(inserted.insertedId), state: document.state, duplicate: false };
@@ -42,7 +61,9 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       if (error?.code !== 11000) throw error;
       const existing = await manifests.findOne({ provider, backupRef });
       const sameTenants = existing && existing.tenantIdsIncluded?.map(String).sort().join(",") === tenantIds.map(String).sort().join(",");
-      if (!existing || existing.databaseName !== databaseName || !sameTenants || existing.createdAt.getTime() !== createdAt.getTime() || existing.expiresAt.getTime() !== expiresAt.getTime()) throw new Error("backup_manifest_conflict");
+      const sameCollections = existing && JSON.stringify(existing.collectionCounts ?? {}) === JSON.stringify(collectionManifest.collectionCounts) &&
+        JSON.stringify(existing.indexNames ?? {}) === JSON.stringify(collectionManifest.indexNames);
+      if (!existing || existing.databaseName !== databaseName || !sameTenants || !sameCollections || existing.createdAt.getTime() !== createdAt.getTime() || existing.expiresAt.getTime() !== expiresAt.getTime()) throw new Error("backup_manifest_conflict");
       return { id: String(existing._id), state: existing.state, duplicate: true };
     }
   }
@@ -57,7 +78,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       if (existing?.state === "provider_confirmed" && existing.checksum === checksum.toLowerCase()) return { state: "provider_confirmed", duplicate: true };
       throw new Error("backup_manifest_not_confirmable");
     }
-    const evidence = await verifyBackup({ provider: manifest.provider, backupRef, databaseName: manifest.databaseName });
+    const evidence = await verifyBackup({ provider: manifest.provider, backupRef, databaseName: manifest.databaseName, expectedChecksum: checksum.toLowerCase() });
     if (!evidence || evidence.exists !== true || typeof evidence.checksum !== "string" || evidence.checksum.toLowerCase() !== checksum.toLowerCase()) {
       throw new Error("provider_backup_verification_failed");
     }
@@ -78,7 +99,15 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     const manifest = await manifests.findOne({ backupRef, state: "provider_confirmed" });
     if (!manifest) throw new Error("provider_confirmed_backup_required");
     if (isolatedDatabaseName === manifest.databaseName) throw new Error("restore_must_use_isolated_database");
-    const evidence = await verifyRestore({ backupRef, sourceDatabaseName: manifest.databaseName, targetDatabaseName: isolatedDatabaseName, tenantIdsIncluded: manifest.tenantIdsIncluded.map(String) });
+    const evidence = await verifyRestore({
+      backupRef,
+      sourceDatabaseName: manifest.databaseName,
+      targetDatabaseName: isolatedDatabaseName,
+      tenantIdsIncluded: manifest.tenantIdsIncluded.map(String),
+      expectedChecksum: manifest.checksum,
+      expectedCollectionCounts: manifest.collectionCounts ?? {},
+      expectedIndexes: manifest.indexNames ?? {}
+    });
     if (!evidence || evidence.passed !== true || evidence.sourceBackupRef !== backupRef || evidence.targetDatabaseName !== isolatedDatabaseName || !Number.isInteger(evidence.collectionCount) || evidence.collectionCount < 1 || typeof evidence.integrityDigest !== "string" || !/^[a-f0-9]{64}$/i.test(evidence.integrityDigest)) {
       throw new Error("restore_integrity_check_failed");
     }
