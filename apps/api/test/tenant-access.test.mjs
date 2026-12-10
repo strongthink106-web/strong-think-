@@ -122,3 +122,28 @@ test("tenant roles cannot acquire platform-owner permissions", async () => {
       (e) => e instanceof TenantAccessError && e.statusCode === 403);
   }
 });
+
+test("read-only permission contexts cannot write through the scoped adapter", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const collection = {
+    findOne: async () => null,
+    insertOne: async () => assert.fail("write must be denied"),
+    updateOne: async () => assert.fail("write must be denied"),
+    deleteOne: async () => assert.fail("write must be denied")
+  };
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" },
+    tenant: { _id: tenantId, status: "active" }, collection
+  })});
+  const context = await access.authorizeTenantAccess({
+    userId: String(userId), tenantId: String(tenantId), permission: "catalog:read"
+  });
+  const scoped = access.collectionForAccess(context, "products");
+  await scoped.findOne({});
+  await assert.rejects(scoped.insertOne({ title: "no" }),
+    (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
+  await assert.rejects(scoped.updateOne({}, { $set: { title: "no" } }),
+    (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
+  await assert.rejects(scoped.deleteOne({}),
+    (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
+});
