@@ -147,3 +147,19 @@ test("read-only permission contexts cannot write through the scoped adapter", as
   await assert.rejects(scoped.deleteOne({}),
     (e) => e instanceof TenantAccessError && e.code === "tenant_write_permission_required");
 });
+
+test("tenant permission is bound to its resource collection", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" },
+    tenant: { _id: tenantId, status: "active" }
+  })});
+  const orders = await access.authorizeTenantAccess({
+    userId: String(userId), tenantId: String(tenantId), permission: "orders:manage"
+  });
+  assert.throws(() => access.collectionForAccess(orders, "products"),
+    (e) => e instanceof TenantAccessError && e.code === "tenant_permission_mismatch");
+  assert.throws(() => access.collectionForAccess(orders, "audit_logs"), TenantAccessError);
+  assert.throws(() => access.collectionForAccess(orders, "not_a_tenant_collection"), TenantAccessError);
+  assert.doesNotThrow(() => access.collectionForAccess(orders, "orders"));
+});
