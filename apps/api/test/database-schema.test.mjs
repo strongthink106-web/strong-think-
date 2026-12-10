@@ -70,7 +70,10 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       { $set: { status: "revoked" } }
     );
     assert.equal((await tenantService.listTenantsForUser(String(ownerA))).length, 0);
-    assert.equal(await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id }), null);
+    await assert.rejects(
+      tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id }),
+      (error) => error?.code === "tenant_not_found" && error?.statusCode === 404
+    );
 
     const tenants = db.collection("tenants");
     const tenant = { slug: "integration-tenant", status: "active", createdAt: new Date(), updatedAt: new Date(), schemaVersion: 1 };
