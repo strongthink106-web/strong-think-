@@ -64,6 +64,29 @@ function assertSafeUpdate(update) {
     throw new TypeError("Tenant scope cannot be renamed");
   }
 }
+const BLOCKED_AGGREGATION_STAGES = new Set([
+  "$lookup", "$unionWith", "$graphLookup", "$out", "$merge",
+  "$search", "$vectorSearch", "$geoNear", "$changeStream",
+  "$collStats", "$indexStats", "$documents", "$currentOp",
+  "$listSessions", "$listLocalSessions", "$where", "$function", "$accumulator"
+]);
+function assertSafePipeline(value) {
+  if (!Array.isArray(value)) throw new TypeError("Tenant aggregation pipeline must be an array");
+  const inspect = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { for (const child of node) inspect(child); return; }
+    for (const [key, child] of Object.entries(node)) {
+      if (key === "tenantId" || key.startsWith("tenantId.")) {
+        throw new TypeError("Tenant scope is server-controlled and cannot appear in aggregation");
+      }
+      if (BLOCKED_AGGREGATION_STAGES.has(key)) {
+        throw new TypeError("Aggregation stage is not allowed in tenant-scoped pipelines: " + key);
+      }
+      inspect(child);
+    }
+  };
+  inspect(value);
+}
 function scopedCollection(collection, tenantId, canWrite) {
   const filter = (criteria) => tenantScopedFilter(tenantId, criteria ?? {});
   const assertWritable = () => {
@@ -74,6 +97,10 @@ function scopedCollection(collection, tenantId, canWrite) {
     findOne: (criteria = {}, options = {}) => collection.findOne(filter(criteria), options),
     countDocuments: (criteria = {}, options = {}) => collection.countDocuments(filter(criteria), options),
     distinct: (field, criteria = {}, options = {}) => collection.distinct(field, filter(criteria), options),
+    aggregate: (pipeline = [], options = {}) => {
+      assertSafePipeline(pipeline);
+      return collection.aggregate([{ $match: { tenantId } }, ...pipeline], options);
+    },
     insertOne: (document, options = {}) => {
       assertWritable();
       if (!document || typeof document !== "object" || Array.isArray(document)) throw new TypeError("Tenant-scoped insert requires a document");
