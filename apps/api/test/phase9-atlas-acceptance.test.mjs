@@ -455,7 +455,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       updatedAt: purgeAt,
       schemaVersion: 1
     });
-    assert.ok(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: /^tenant\\.retention\\./ }));
+    assert.ok(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: /^tenant\.retention\./ }));
     const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) });
     assert.equal(tombstoneCleanup.removed, 1, "only the fully deleted tenant tombstone may expire");
     assert.equal(tombstoneCleanup.legalHoldMarkersRemoved, 1, "released legal-hold markers expire only after backup retention and deletion complete");
