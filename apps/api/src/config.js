@@ -33,13 +33,14 @@ export function loadConfig(env = process.env) {
       throw new Error("PLATFORM_BASE_DOMAIN must be a hostname only, without protocol, path or port");
     }
   }
-  const sessionSecret = appEnv === "production"
-    ? requiredSecret(env.SESSION_SECRET, "SESSION_SECRET")
-    : String(env.SESSION_SECRET ?? "");
+  const sessionSecretValue = String(env.SESSION_SECRET ?? "");
   const resendApiKey = String(env.RESEND_API_KEY ?? "").trim();
   const smtpHost = String(env.SMTP_HOST ?? "").trim();
   const smtpUser = String(env.SMTP_USER ?? "").trim();
-  const smtpAppPassword = String(env.SMTP_APP_PASSWORD ?? "").trim();
+  const rawSmtpAppPassword = String(env.SMTP_APP_PASSWORD ?? "").trim();
+  const smtpAppPassword = smtpHost.toLowerCase() === "smtp.gmail.com"
+    ? rawSmtpAppPassword.replace(/\\s+/g, "")
+    : rawSmtpAppPassword;
   const smtpPort = Number(env.SMTP_PORT ?? 465);
   const smtpSecure = String(env.SMTP_SECURE ?? "true").toLowerCase() === "true";
   const emailFrom = String(env.EMAIL_FROM ?? "").trim();
@@ -64,6 +65,18 @@ export function loadConfig(env = process.env) {
     throw new Error("EMAIL_FROM must match SMTP_USER for authenticated SMTP");
   }
   const emailConfigured = resendConfigured || smtpConfigured;
+  const sessionSecret = appEnv === "production" || emailConfigured
+    ? requiredSecret(sessionSecretValue, "SESSION_SECRET")
+    : sessionSecretValue;
+  if (emailConfigured && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(emailFrom)) {
+    throw new Error("EMAIL_FROM must be a valid sender email address");
+  }
+  if (resendConfigured && !resendApiKey.startsWith("re_")) {
+    throw new Error("RESEND_API_KEY must be a valid Resend API key");
+  }
+  if (smtpConfigured && smtpHost.toLowerCase() === "smtp.gmail.com" && smtpPort !== 465) {
+    throw new Error("Gmail SMTP with implicit TLS must use port 465");
+  }
   const otpPepper = emailConfigured
     ? requiredSecret(env.OTP_PEPPER, "OTP_PEPPER")
     : String(env.OTP_PEPPER ?? "");
