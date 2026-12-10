@@ -667,8 +667,8 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
     await scopedCustomersA.updateOne({ customerKey: "A-CUSTOMER-1" }, { $set: { name: "A updated customer" } });
     assert.equal(await db.collection("customers").findOne({ tenantId: tenantB, customerKey: "B-CUSTOMER-1", name: "B private customer" }) !== null, true);
 
-    await assert.rejects(scopedA.updateMany({}, { $set: { tenantId: tenantB } }), /server-controlled/);
-    await assert.rejects(scopedA.deleteMany({ tenantId: tenantB }), /server-controlled/);
+    assert.throws(() => scopedA.updateMany({}, { $set: { tenantId: tenantB } }), /server-controlled/);
+    assert.throws(() => scopedA.deleteMany({ tenantId: tenantB }), /server-controlled/);
   } finally {
     await database.close();
   }
