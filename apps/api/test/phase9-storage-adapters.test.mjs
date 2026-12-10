@@ -244,6 +244,8 @@ test("logical archive provider always releases the write gate after dump failure
   assert.equal(released, true);
   assert.throws(() => createLogicalArchiveProvider({
     mongoUri: "mongodb://test.invalid", databaseName: "mastermind_test",
-    db: { collection: () => ({}) }, storage: {}, quiesceWrites: undefined
+    db: { collection: () => ({}) },
+    storage: { putObject: async () => ({}), getObject: async () => ({ found: false }), deleteObject: async () => ({ alreadyAbsent: true }) },
+    quiesceWrites: undefined
   }), /backup_write_quiescence_adapter_required/);
 });
