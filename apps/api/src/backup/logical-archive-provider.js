@@ -6,7 +6,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
-import { EJSON, MongoClient } from "mongodb";
+import { BSON, MongoClient } from "mongodb";
+
+const { EJSON } = BSON;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
