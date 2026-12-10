@@ -262,7 +262,8 @@ test("Gmail SMTP configuration requires all credentials and a strong OTP pepper"
   );
   assert.throws(
     () => loadConfig({
-      APP_ENV: "test", SMTP_HOST: "smtp.gmail.com", SMTP_USER: "sender@gmail.com",
+      APP_ENV: "test", SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
+      SMTP_HOST: "smtp.gmail.com", SMTP_USER: "sender@gmail.com",
       SMTP_APP_PASSWORD: "app-password", EMAIL_FROM: "sender@gmail.com"
     }),
     /OTP_PEPPER must contain at least 32 characters/
