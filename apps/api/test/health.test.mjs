@@ -240,7 +240,7 @@ test("Resend configuration requires a key and sender together", () => {
     /RESEND_API_KEY and EMAIL_FROM must be configured together/
   );
   assert.throws(
-    () => loadConfig({ APP_ENV: "test", RESEND_API_KEY: "re_test", EMAIL_FROM: "verify@example.test" }),
+    () => loadConfig({ APP_ENV: "test", SESSION_SECRET: "test-session-secret-with-at-least-32-characters", RESEND_API_KEY: "re_test", EMAIL_FROM: "verify@example.test" }),
     /OTP_PEPPER must contain at least 32 characters/
   );
   const configured = loadConfig({
@@ -345,4 +345,15 @@ test("Gmail app-password spaces are normalized and Gmail TLS uses port 465", () 
     EMAIL_FROM: "sender@gmail.com",
     OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
   }), /Gmail SMTP with implicit TLS must use port 465/);
+});
+
+
+test("email provider configuration rejects malformed sender identities", () => {
+  assert.throws(() => loadConfig({
+    APP_ENV: "test",
+    SESSION_SECRET: "test-session-secret-with-at-least-32-characters",
+    RESEND_API_KEY: "re_test",
+    EMAIL_FROM: "not-an-email",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  }), /EMAIL_FROM must be a valid sender email address/);
 });
