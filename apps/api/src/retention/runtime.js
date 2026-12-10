@@ -105,23 +105,29 @@ export function createRetentionRuntime({ db, r2Config, log, workerId, now = () =
   const handlers = createRetentionJobHandlers({ db, queue, retention, now });
   const worker = createJobWorker({ queue, handlers, workerId, log, pollIntervalMs });
   let started = false;
+  let workerStarted = false;
 
-  async function start() {
-    if (started) return { started: false };
+  async function start({ enablePurge = false } = {}) {
+    if (started) return { started: false, purgeEnabled: workerStarted };
+    if (typeof enablePurge !== "boolean") throw new TypeError("enablePurge must be boolean");
     const restoreReconciliation = await retention.reconcileRestoredTenants({ at: now() });
-    await queue.enqueue({
-      jobType: "tenant.retention.sweep",
-      idempotencyKey: "retention-sweep-start:" + randomUUID(),
-      runAt: now()
-    });
-    worker.start();
+    if (enablePurge) {
+      await queue.enqueue({
+        jobType: "tenant.retention.sweep",
+        idempotencyKey: "retention-sweep-start:" + randomUUID(),
+        runAt: now()
+      });
+      worker.start();
+      workerStarted = true;
+    }
     started = true;
-    return { started: true, restoreReconciliation };
+    return { started: true, purgeEnabled: workerStarted, restoreReconciliation };
   }
 
   async function stop() {
     if (!started) return false;
-    await worker.stop();
+    if (workerStarted) await worker.stop();
+    workerStarted = false;
     started = false;
     return true;
   }
