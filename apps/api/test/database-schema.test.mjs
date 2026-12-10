@@ -57,11 +57,15 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     assert.equal(repeated.createdCollections, 0);
     assert.equal(repeated.createdIndexes, 0);
 
+    // Clean the isolated test database before closing the client.
+    const collections = await db.listCollections({}, { nameOnly: true }).toArray();
+    for (const { name } of collections) await db.collection(name).drop();
+
     // Simulate the database becoming unavailable after a successful real connection.
     await database.close();
     assert.deepEqual(await database.readiness(), { database: "unavailable" });
   } finally {
-    // This dedicated test database is serialized by the workflow; remove only its test collections.
+    // Also clean up if an assertion fails before the normal cleanup above.
     const testDb = database.getDb();
     if (testDb) {
       const collections = await testDb.listCollections({}, { nameOnly: true }).toArray();
