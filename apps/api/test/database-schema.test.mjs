@@ -1145,6 +1145,8 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     if (db) {
       await db.collection("audit_logs").deleteMany({ actorId });
       await db.collection("audit_logs").deleteMany({ tenantId, action: /^background_job\./ });
+      await db.collection("audit_logs").deleteMany({ "metadata.jobType": "test.worker" });
+      await db.collection("audit_logs").deleteMany({ "metadata.eventType": { $in: ["tenant.audit_retry", "tenant.audit_lease_exhausted"] } });
       await db.collection("outbox_events").deleteMany({ actorId });
       await db.collection("outbox_events").deleteMany({ dedupeKey: { $regex: "^phase8-" } });
       await db.collection("background_jobs").deleteMany({ tenantId });
