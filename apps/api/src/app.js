@@ -46,9 +46,11 @@ async function enforceBodyLimit(request, response, maxBytes, requestId) {
   }
 
   let received = 0;
+  const chunks = [];
   try {
     for await (const chunk of request) {
       received += chunk.length;
+      chunks.push(Buffer.from(chunk));
       if (received > maxBytes) {
         sendJson(response, 413, { error: "payload_too_large", requestId }, { connection: "close" });
         response.once("finish", () => request.destroy());
@@ -66,10 +68,29 @@ async function enforceBodyLimit(request, response, maxBytes, requestId) {
     sendJson(response, 400, { error: "bad_request", requestId });
     return false;
   }
-  return true;
+  return Buffer.concat(chunks);
 }
 
-export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }) }) {
+function parseJsonBody(buffer) {
+  if (!buffer.length) return {};
+  try {
+    const value = JSON.parse(buffer.toString("utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function readSessionCookie(request) {
+  const cookie = request.headers.cookie ?? "";
+  for (const part of cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === "__Host-stm_session") return decodeURIComponent(value.join("="));
+  }
+  return "";
+}
+
+export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth }) {
   if (!config || !log) throw new TypeError("createApp requires validated config and a logger");
 
   return createServer(async (request, response) => {
@@ -107,8 +128,8 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       return;
     }
 
-    const bodyWithinLimit = await enforceBodyLimit(request, response, config.maxRequestBytes, requestId);
-    if (!bodyWithinLimit) return;
+    const requestBody = await enforceBodyLimit(request, response, config.maxRequestBytes, requestId);
+    if (requestBody === false) return;
 
     if (request.method === "OPTIONS") {
       response.setHeader("access-control-allow-methods", ALLOW_METHODS_HEADER);
@@ -117,6 +138,56 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       response.writeHead(204);
       response.end();
       return;
+    }
+
+
+    if (pathname.startsWith("/auth/")) {
+      if (!auth) {
+        sendJson(response, 503, { error: "authentication_unavailable", requestId });
+        return;
+      }
+      const body = parseJsonBody(requestBody);
+      if (request.method === "POST" && ["/auth/register", "/auth/verify"].includes(pathname) && body === null) {
+        sendJson(response, 400, { error: "invalid_json", requestId });
+        return;
+      }
+      try {
+        if (request.method === "POST" && pathname === "/auth/register") {
+          const result = await auth.requestRegistrationOtp(body.email, body.language === "bn" ? "bn" : "en");
+          sendJson(response, 202, { status: "verification_sent", expiresInSeconds: result.expiresInSeconds, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/auth/verify") {
+          const result = await auth.verifyRegistrationOtp({ email: body.email, otp: body.otp });
+          const maxAge = Math.max(0, Math.floor((result.expiresAt.getTime() - Date.now()) / 1000));
+          const cookie = "__Host-stm_session=" + encodeURIComponent(result.sessionToken) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + maxAge;
+          response.setHeader("set-cookie", cookie);
+          sendJson(response, 200, { user: result.user, requestId });
+          return;
+        }
+        if (request.method === "GET" && pathname === "/auth/me") {
+          const session = await auth.findActiveSession(readSessionCookie(request));
+          if (!session) {
+            sendJson(response, 401, { error: "unauthenticated", requestId });
+            return;
+          }
+          sendJson(response, 200, { user: { id: session.userId, email: session.email }, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/auth/logout") {
+          const sessionToken = readSessionCookie(request);
+          if (sessionToken) await auth.revokeSession(sessionToken);
+          response.setHeader("set-cookie", "__Host-stm_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+          sendJson(response, 200, { status: "logged_out", requestId });
+          return;
+        }
+      } catch (error) {
+        const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+        const code = typeof error?.code === "string" && /^[a-z0-9_]+$/.test(error.code) ? error.code : "authentication_failed";
+        if (status >= 500) log.error("Authentication operation failed", { requestId, errorName: error?.name ?? "Error" });
+        sendJson(response, status, { error: code, requestId });
+        return;
+      }
     }
 
     if (request.method === "GET" && pathname === "/healthz") {
