@@ -23,7 +23,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
   const db = client.db(databaseName);
   const tombstones = new Map();
   const deletedMediaKeys = [];
+  let mediaDeleteMode = "success";
   let backupDeleteCalls = 0;
+  let failBackupDeleteOnce = true;
 
   const tombstoneStore = {
     async write(entry) {
@@ -48,6 +50,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     tombstoneStore,
     deleteMediaObjects: async ({ objectKeys, idempotencyKey }) => {
       assert.ok(idempotencyKey);
+      if (mediaDeleteMode === "fail") return { deletedObjectKeys: [] };
       deletedMediaKeys.push(...objectKeys);
       return { deletedObjectKeys: [...objectKeys] };
     }
@@ -171,8 +174,33 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "duplicate", at: now }),
       /retention_case_not_cancellable/
     );
+    await assert.rejects(
+      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "too-late", at: cancelCase.retentionEndsAt }),
+      /retention_case_not_cancellable/
+    );
 
     const purgeAt = started.retentionEndsAt;
+    const firstBatch = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
+    assert.equal(firstBatch.collection, "products");
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "mid-purge-hold", at: purgeAt });
+    await assert.rejects(
+      retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt }),
+      /legal_hold_blocks_deletion/
+    );
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "mid-purge-release", at: purgeAt });
+
+    const mediaIndex = retention.purgeCollections.indexOf("media_assets");
+    while ((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).collectionIndex < mediaIndex) {
+      await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
+    }
+    mediaDeleteMode = "fail";
+    await assert.rejects(
+      retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt }),
+      /media_deletion_incomplete/
+    );
+    assert.equal(await db.collection("media_assets").countDocuments({ tenantId: tenantA }), 1);
+    mediaDeleteMode = "success";
+
     let completed = false;
     let batches = 0;
     while (!completed && batches < 200) {
@@ -199,6 +227,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal("customerPhone" in retainedPayment, false);
     assert.equal(await db.collection("payment_records").countDocuments({ tenantId: tenantA, paymentReference: "primary-delete" }), 0);
     assert.ok(await db.collection("audit_logs").countDocuments({ tenantId: tenantA, action: "tenant.retention.completed" }));
+    assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * DAY);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
     assert.equal((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).state, "deleted");
 
@@ -236,6 +265,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       }),
       deleteProviderBackup: async () => {
         backupDeleteCalls += 1;
+        if (failBackupDeleteOnce) {
+          failBackupDeleteOnce = false;
+          throw new Error("simulated_provider_delete_failure");
+        }
         return { deleted: true, alreadyAbsent: false };
       }
     });
@@ -280,6 +313,8 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     );
     await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
+    await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: expiresAt }), /simulated_provider_delete_failure/);
+    assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "expiry_eligible");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).state, "deleted");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).duplicate, true);
     assert.equal(backupDeleteCalls, 1);
