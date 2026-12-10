@@ -77,6 +77,11 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
 
   async function sweepRetention() {
     const at = now();
+    const reconciliation = typeof retention.reconcileRestoredTenants === "function"
+      ? await retention.reconcileRestoredTenants({ at })
+      : { pending: [] };
+    const unsafePending = (reconciliation.pending ?? []).filter((item) => item.reason !== "legal_hold");
+    if (unsafePending.length) throw new Error("restore_reconciliation_incomplete");
     const scheduled = await scheduleDueRetentionCases(at);
     const tombstoneCleanup = typeof retention.cleanupExpiredTombstones === "function"
       ? await retention.cleanupExpiredTombstones({ at })
@@ -87,7 +92,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
       idempotencyKey: "retention-sweep:" + nextRun.toISOString().slice(0, 10),
       runAt: nextRun
     });
-    return { ...scheduled, tombstoneCleanup };
+    return { ...scheduled, reconciliation, tombstoneCleanup };
   }
 
   return Object.freeze({
