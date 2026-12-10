@@ -91,6 +91,12 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: otherTenant.id }),
       (error) => error?.code === "tenant_not_found" && error?.statusCode === 404
     );
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId: new ObjectId(otherTenant.id),
+      actorId: ownerA,
+      action: "tenant.access.denied",
+      "metadata.reason": "active_membership_required"
+    }), 1);
     assert.equal((await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id })).id, ownedTenant.id);
     assert.equal(await db.collection("memberships").countDocuments({ tenantId: new ObjectId(ownedTenant.id), userId: ownerA, role: "owner", status: "active" }), 1);
     assert.equal(await db.collection("stores").countDocuments({ tenantId: new ObjectId(ownedTenant.id), canonicalHost: "owner-a-fashion.platform.example.test" }), 1);
