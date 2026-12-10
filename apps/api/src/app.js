@@ -85,7 +85,10 @@ function readSessionCookie(request) {
   const cookie = request.headers.cookie ?? "";
   for (const part of cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
-    if (name === "__Host-stm_session") return decodeURIComponent(value.join("="));
+    if (name === "__Host-stm_session") {
+      try { return decodeURIComponent(value.join("=")); }
+      catch { return ""; }
+    }
   }
   return "";
 }
