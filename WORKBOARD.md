@@ -166,3 +166,12 @@ Continue Phase 4 authentication and session implementation on `production-founda
 - Main branch remains untouched; PR #1 remains unmerged.
 
 Phase 3 acceptance gate is passed. Do not begin Phase 4 until the owner explicitly authorizes it.
+
+
+## Phase 4 implementation update — 2026-12-10
+
+- Set the default server-side authentication session lifetime to 30 days to support persistent browser login after OTP verification. The cookie Max-Age is derived from the same server-side expiry; logout still revokes the hashed session token. This is a fixed 30-day session, not an indefinite login or rolling refresh.
+- Corrected the production SESSION_SECRET test expectation to match the current minimum-length validation error.
+- Added a real MongoDB integration assertion that a newly verified session expires exactly 30 days after issuance.
+- CI run #167 exposed the stale test expectation: 46 passed, 1 failed; the failure was an assertion-message mismatch, not a MongoDB/authentication failure. Re-run required on the updated branch head.
+- Email delivery is not yet operational for arbitrary customer addresses: current Resend sandbox sender only supports the account's own verified recipient. A no-domain Gmail SMTP adapter and its deployment-secret setup remain to be implemented and tested. Do not call OTP delivery live until a real external recipient receives the code.
