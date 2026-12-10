@@ -144,7 +144,12 @@ function shutdown(signal) {
     clearTimeout(forceExit);
     try {
       await retentionRuntime?.stop();
-      retentionReady = false;
+    } catch {
+      logger.error("Retention worker shutdown failed");
+      process.exitCode = 1;
+    }
+    retentionReady = false;
+    try {
       await database.close();
     } catch {
       logger.error("MongoDB shutdown failed");
