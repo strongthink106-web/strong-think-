@@ -14,7 +14,7 @@ function decodeXml(value) {
 }
 
 function xmlValues(xml, tag) {
-  return [...xml.matchAll(new RegExp("<" + tag + ">([\s\S]*?)</" + tag + ">", "g"))].map((match) => decodeXml(match[1]));
+  return [...xml.matchAll(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">", "g"))].map((match) => decodeXml(match[1]));
 }
 
 function signingKey(secret, dateStamp, region) {
