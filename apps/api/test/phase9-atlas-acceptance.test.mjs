@@ -300,13 +300,16 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       db,
       now: () => now,
       verifyBackup: async () => ({ exists: true, checksum }),
-      verifyRestore: async ({ backupRef: source, targetDatabaseName }) => ({
-        passed: true,
-        sourceBackupRef: source,
-        targetDatabaseName,
-        collectionCount: 2,
-        integrityDigest: "b".repeat(64)
-      }),
+      verifyRestore: async ({ backupRef: source, targetDatabaseName, expectedCollectionDigests }) => {
+        assert.equal(expectedCollectionDigests.tenants, "c".repeat(64));
+        return {
+          passed: true,
+          sourceBackupRef: source,
+          targetDatabaseName,
+          collectionCount: 2,
+          integrityDigest: "b".repeat(64)
+        };
+      },
       deleteProviderBackup: async () => {
         backupDeleteCalls += 1;
         if (!holdRaceChecked) {
@@ -330,6 +333,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       tenantIdsIncluded: [tenantA, heldTenant],
       collectionCounts: { tenants: 3 },
       indexNames: { tenants: ["_id_", "uq_tenants_slug"] },
+      collectionDigests: { tenants: "c".repeat(64) },
       createdAt: now,
       expiresAt
     });
@@ -341,6 +345,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       tenantIdsIncluded: [tenantA, heldTenant],
       collectionCounts: { tenants: 3 },
       indexNames: { tenants: ["_id_", "uq_tenants_slug"] },
+      collectionDigests: { tenants: "c".repeat(64) },
       createdAt: now,
       expiresAt
     })).duplicate, true);
