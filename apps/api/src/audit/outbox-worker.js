@@ -60,7 +60,7 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
       { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
       { $set: { leaseUntil: new Date(at.getTime() + leaseMs) } }
     );
-    if (result.modifiedCount !== 1) throw new OutboxLeaseError();
+    if (result.matchedCount !== 1) throw new OutboxLeaseError();
   }
 
   async function acknowledge(event) {
