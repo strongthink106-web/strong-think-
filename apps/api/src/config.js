@@ -33,7 +33,7 @@ export function loadConfig(env = process.env) {
   if (r2Values.some(Boolean) && !r2Configured) {
     throw new Error("R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be configured together");
   }
-  if (r2Configured && (!/^[a-f0-9]{32}$/i.test(r2AccountId) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(r2Bucket) || r2AccessKeyId.length < 8 || r2SecretAccessKey.length < 16)) {
+  if (r2Configured && (!/^[a-f0-9]{32}$/i.test(r2AccountId) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(r2Bucket) || r2AccessKeyId.length < 8 || r2AccessKeyId.length > 128 || r2SecretAccessKey.length < 16 || r2SecretAccessKey.length > 256)) {
     throw new Error("R2 storage configuration is invalid");
   }
   const platformBaseDomain = String(env.PLATFORM_BASE_DOMAIN ?? "").trim().toLowerCase();
