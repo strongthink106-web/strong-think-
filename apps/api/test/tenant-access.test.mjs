@@ -104,11 +104,11 @@ test("scoped collection rejects forged contexts, protected collections and tenan
   const context = await access.authorizeTenantAccess({ userId: String(userId), tenantId: String(tenantId), permission: "catalog:write" });
   assert.throws(() => access.collectionForAccess(context, "memberships"), TenantAccessError);
   const scoped = access.collectionForAccess(context, "products");
-  await assert.rejects(scoped.insertOne({ tenantId, title: "forged" }), /server-controlled/);
-  await assert.rejects(scoped.updateOne({}, { $set: { tenantId: new ObjectId() } }), /server-controlled/);
-  await assert.rejects(scoped.updateOne({}, { title: "replacement" }), /operator update/);
-  await assert.rejects(scoped.updateOne({}, { $rename: { title: "tenantId" } }), /renamed/);
-  await assert.rejects(scoped.findOne({ $or: [{ tenantId: new ObjectId() }] }), /server-controlled/);
+  assert.throws(() => scoped.insertOne({ tenantId, title: "forged" }), /server-controlled/);
+  assert.throws(() => scoped.updateOne({}, { $set: { tenantId: new ObjectId() } }), /server-controlled/);
+  assert.throws(() => scoped.updateOne({}, { title: "replacement" }), /operator update/);
+  assert.throws(() => scoped.updateOne({}, { $rename: { title: "tenantId" } }), /renamed/);
+  assert.throws(() => scoped.findOne({ $or: [{ tenantId: new ObjectId() }] }), /server-controlled/);
   assert.throws(() => access.collectionForAccess(context, "products", "orders:manage"),
     (e) => e instanceof TenantAccessError && e.code === "tenant_permission_mismatch");
 });
