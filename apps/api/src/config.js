@@ -28,11 +28,30 @@ export function loadConfig(env = process.env) {
     ? requiredSecret(env.SESSION_SECRET, "SESSION_SECRET")
     : String(env.SESSION_SECRET ?? "");
   const resendApiKey = String(env.RESEND_API_KEY ?? "").trim();
+  const smtpHost = String(env.SMTP_HOST ?? "").trim();
+  const smtpUser = String(env.SMTP_USER ?? "").trim();
+  const smtpAppPassword = String(env.SMTP_APP_PASSWORD ?? "").trim();
+  const smtpPort = Number(env.SMTP_PORT ?? 465);
+  const smtpSecure = String(env.SMTP_SECURE ?? "true").toLowerCase() === "true";
   const emailFrom = String(env.EMAIL_FROM ?? "").trim();
-  const emailConfigured = Boolean(resendApiKey && emailFrom);
-  if (Boolean(resendApiKey) !== Boolean(emailFrom)) {
+  const resendConfigured = Boolean(resendApiKey && emailFrom);
+  const smtpConfigured = Boolean(smtpHost && smtpUser && smtpAppPassword && emailFrom);
+  if (Boolean(resendApiKey) !== Boolean(emailFrom) && !smtpHost) {
     throw new Error("RESEND_API_KEY and EMAIL_FROM must be configured together");
   }
+  if ([smtpHost, smtpUser, smtpAppPassword].some(Boolean) && !smtpConfigured) {
+    throw new Error("SMTP_HOST, SMTP_USER, SMTP_APP_PASSWORD and EMAIL_FROM must be configured together");
+  }
+  if (resendConfigured && smtpConfigured) {
+    throw new Error("Configure only one email provider: Resend or SMTP");
+  }
+  if (smtpConfigured && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) {
+    throw new Error("SMTP_PORT must be an integer between 1 and 65535");
+  }
+  if (smtpConfigured && smtpSecure !== true) {
+    throw new Error("SMTP_SECURE must be true; insecure SMTP transport is not allowed");
+  }
+  const emailConfigured = resendConfigured || smtpConfigured;
   const otpPepper = emailConfigured
     ? requiredSecret(env.OTP_PEPPER, "OTP_PEPPER")
     : String(env.OTP_PEPPER ?? "");
@@ -69,7 +88,13 @@ export function loadConfig(env = process.env) {
     sessionSecret,
     otpPepper,
     resendApiKey,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser,
+    smtpAppPassword,
     emailFrom,
+    emailProvider: resendConfigured ? "resend" : smtpConfigured ? "smtp" : null,
     emailConfigured,
     allowedOrigins: Object.freeze(allowedOrigins),
     requestTimeoutMs: 15_000,
