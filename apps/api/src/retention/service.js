@@ -65,6 +65,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
   if (tombstoneStore !== undefined && (!tombstoneStore || typeof tombstoneStore.write !== "function" || typeof tombstoneStore.list !== "function")) throw new TypeError("tombstoneStore must implement write and list");
   const tenants = db.collection("tenants");
   const cases = db.collection("retention_cases");
+  const backupManifests = db.collection("backup_manifests");
   const audit = createAuditService({ db, now });
 
   async function createSuspensionCase({ tenantId, lifecycleKey, graceEndsAt, at = now() }) {
@@ -125,11 +126,24 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       await session.withTransaction(async () => {
         const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
         if (!record) throw new Error("retention_case_not_found");
-        await cases.updateOne(
-          { _id: record._id, tenantId: tenant },
+        if (held) {
+          const deletionInProgress = await backupManifests.findOne(
+            { tenantIdsIncluded: tenant, state: "deletion_in_progress" },
+            { session, projection: { _id: 1 } }
+          );
+          if (deletionInProgress) throw new Error("backup_deletion_in_progress_legal_hold_rejected");
+        }
+        await backupManifests.updateMany(
+          { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
+          { $inc: { legalHoldFence: 1 }, $set: { legalHoldUpdatedAt: at } },
+          { session }
+        );
+        const holdChanged = await cases.updateOne(
+          { _id: record._id, tenantId: tenant, state: { $in: ["retaining", "deleting"] } },
           { $set: { legalHold: held, legalHoldReasonCode: reasonCode, legalHoldUpdatedAt: at, updatedAt: at } },
           { session }
         );
+        if (holdChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
         await audit.append({ actorType: "system", tenantId: tenant, action: held ? "tenant.legal_hold.placed" : "tenant.legal_hold.released", metadata: { reasonCode, lifecycleKey }, session });
       });
     } finally { await session.endSession(); }
