@@ -51,7 +51,7 @@ The owner requires important platform incidents and system updates (MongoDB/data
 ### Phase 4 scope and current findings
 
 - Owner explicitly authorized Phase 4 on 2026-12-10. This phase is being tested independently before accepting Phases 5–6.
-- Implemented: MongoDB-backed 6-digit OTP registration, bilingual email templates, Resend and Gmail-compatible SMTP adapters, HMAC OTP/session hashing, single-use verification, 10-minute OTP expiry, 60-second resend cooldown, five failed-attempt lockout, and 30-day browser sessions with secure HttpOnly cookies and logout revocation.
+- Implemented: separate email OTP signup and existing-account login flows (/auth/register, /auth/verify, /auth/login, /auth/login/verify), bilingual email templates, Resend and Gmail-compatible SMTP adapters, HMAC OTP/session hashing, single-use verification, 10-minute OTP expiry, 60-second resend cooldown, five failed-attempt lockout, and 30-day browser sessions with secure HttpOnly cookies and logout revocation. Signup-purpose OTPs cannot authenticate a login, and login OTPs cannot create accounts.
 - Implemented durable MongoDB OTP request quotas: 5 per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day. Bucket keys are HMAC-derived; counters are atomic and TTL-cleaned.
 - Provider startup configuration requires valid sender identity, independent 32+ character SESSION_SECRET and OTP_PEPPER, exactly one email provider, and TLS-only Gmail SMTP on port 465. SMTP reports success only when the recipient is accepted by the server.
 - Automated tests include Atlas integration, provider mocks, concurrent OTP replay, stale-OTP/resend race, wrong-code lockout, expired OTP/session, delivery failure invalidation, concurrent signup quota burst, bilingual templates, route/cookie behavior and configuration fail-closed checks.
@@ -198,20 +198,23 @@ Phase 4–6 code work is complete for the current approved scope. Before enablin
 - Production runtime environment variables `MONGODB_URI` and `MONGODB_DB_NAME` remain deployment configuration; no production deployment or live customer database was changed.
 - Main branch remains untouched; PR #1 remains unmerged.
 
-Phase 3 acceptance gate is passed. Do not begin Phase 4 until the owner explicitly authorizes it.
+Phase 3 acceptance gate is passed. The owner authorized Phase 4 on 2026-12-10; Phase 4 implementation and testing are recorded below.
 
 
-## Phase 4 implementation update — 2026-12-10
+## Phase 4 implementation and full-test record — 2026-12-10
 
-- Set the default server-side authentication session lifetime to 30 days to support persistent browser login after OTP verification. The cookie Max-Age is derived from the same server-side expiry; logout still revokes the hashed session token. This is a fixed 30-day session, not an indefinite login or rolling refresh.
-- Corrected the production SESSION_SECRET test expectation to match the current minimum-length validation error.
-- Added a real MongoDB integration assertion that a newly verified session expires exactly 30 days after issuance.
-- CI run #167 exposed the stale test expectation: 46 passed, 1 failed; the failure was an assertion-message mismatch, not a MongoDB/authentication failure. Re-run required on the updated branch head.
-- Added a Gmail-compatible SMTP provider using Nodemailer over mandatory TLS (default Gmail endpoint: smtp.gmail.com:465). Credentials are injected only from server environment; SMTP errors are redacted; the transport is lazily initialized and reused.
-- Runtime selects exactly one provider (Resend OR SMTP). SMTP requires SMTP_HOST, SMTP_PORT, SMTP_SECURE=true, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM and OTP_PEPPER. No domain/DNS purchase is required for a Gmail sender; the sender address must match the authenticated Gmail account. Use a Google App Password, never the Gmail account password.
-- Added mock-transport tests for TLS configuration, bilingual OTP email payload, transport reuse, recipient validation and error redaction; added configuration tests and .env.example documentation.
-- Real SMTP delivery is NOT VERIFIED: no Gmail App Password is configured in deployment and no independent customer inbox receipt has been confirmed. Do not call OTP delivery live until that external inbox test passes.
-- - Fixed escaped-regex defects found by CI in SMTP email validation and six-digit OTP validation; corrected the persistent-cookie Max-Age assertion.
-- Final verified code commit: 7cf4559b5695361296ffe248d974412c5e986422.
-- GitHub Actions Run #210 passed: 53 tests passed, 0 failed, 0 skipped; syntax checks, foundation policy checks, and marketing/storefront verification passed. npm audit: 0 vulnerabilities.
-- Automated Phase 4 code acceptance is PASSED. Live Gmail delivery remains an operational verification task: no Gmail App Password has been configured and no independent recipient inbox has been checked. This must be completed before customer registration is enabled in production.
+- Signup: a new email address receives a 6-digit OTP; successful verification creates an active user and browser session. Existing accounts receive a generic response on the signup route but no duplicate signup email.
+- Login: an existing active account can request a separate login-purpose OTP. Unknown/inactive account addresses receive the same generic response without an email, reducing account enumeration. Login OTP verification never creates a user.
+- OTP protections: HMAC-bound to normalized email and purpose, 10-minute expiry, 60-second resend cooldown, five-attempt lockout, single-use atomic consumption, stale-code/resend race protection and generic failure responses.
+- Durable request quotas: 5 requests per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day. MongoDB counters use HMAC-derived bucket IDs, atomic increments and TTL cleanup. Concurrent signup burst test verifies the platform hourly ceiling.
+- Session protections: 256-bit random bearer token, HMAC hash at rest, fixed 30-day server-side expiry, Secure + HttpOnly + SameSite=Lax + Path=/ __Host- cookie, /auth/me persistence, logout revocation and idempotent revocation. No indefinite or rolling session.
+- Provider configuration: exactly one provider (Resend OR SMTP); sender identity validated; independent 32+ character SESSION_SECRET and OTP_PEPPER; Gmail uses TLS port 465 and normalized App Password spacing. SMTP fails closed unless the recipient is confirmed in the accepted list; provider errors and secrets are redacted.
+- Test coverage: real Atlas schema/index integration; OTP generation/hash/purpose binding; wrong, expired, replayed and concurrent OTP verification; stale OTP vs resend race; signup vs login purpose isolation; existing/unknown account behavior; email and platform hourly/daily quotas including a 20-request concurrency burst; failed mail invalidation; 30-day session expiry; logout/revocation; secure cookie routes; malformed cookie; bilingual templates; Resend/SMTP adapter mocks; sender/secrets/provider configuration.
+- CI test workflow is serialized because the Atlas integration test uses the dedicated destructive test database strong_think_mastermind_test. No other database is used by this integration test.
+- Live Gmail delivery remains NOT VERIFIED: no App Password is configured in a deployment environment and no independent recipient inbox has received an OTP. Do not enable public registration until this live inbox test passes.
+- Remaining hardening: trusted-proxy-aware IP rate limiting, deployment-specific CSRF review, account recovery and device/session management. These are explicitly not claimed as implemented.
+- No merge or production deployment performed. Main remains untouched; PR #1 remains unmerged.
+
+## Phase 4 acceptance status
+
+Code-level automated acceptance is pending the latest full CI run after the separate login flow was added. External email delivery remains a separate operational gate and must be completed before production registration is enabled.
