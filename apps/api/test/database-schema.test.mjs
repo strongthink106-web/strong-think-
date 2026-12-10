@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
+import { createAuthService, AuthError } from "../src/auth/service.js";
 
 const uri = process.env.MONGODB_TEST_URI;
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
@@ -56,6 +57,57 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     await products.insertOne(product);
     await assert.rejects(products.insertOne({ ...product, _id: undefined }), (error) => error?.code === 11000);
     await products.insertOne({ ...product, _id: undefined, tenantId: tenantB });
+
+    let deliveredOtp;
+    let clock = new Date();
+    const auth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { deliveredOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(clock)
+    });
+    await auth.requestRegistrationOtp("Phase4.User@Example.test", "en");
+    assert.match(deliveredOtp, /^\\d{6}$/);
+    const otpRecord = await db.collection("email_otps").findOne({ emailNormalized: "phase4.user@example.test" });
+    assert.ok(otpRecord);
+    assert.notEqual(otpRecord.otpHash, deliveredOtp);
+    await assert.rejects(
+      auth.requestRegistrationOtp("phase4.user@example.test"),
+      (error) => error instanceof AuthError && error.code === "otp_resend_cooldown"
+    );
+    await assert.rejects(
+      auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: "000000" }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
+    const verified = await auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: deliveredOtp });
+    assert.equal(verified.user.email, "phase4.user@example.test");
+    assert.ok(verified.sessionToken);
+    assert.equal(await auth.findActiveSession(verified.sessionToken) !== null, true);
+    const storedSession = await db.collection("sessions").findOne({ userId: new ObjectId(verified.user.id) });
+    assert.ok(storedSession);
+    assert.notEqual(storedSession.tokenHash, verified.sessionToken);
+    await assert.rejects(
+      auth.verifyRegistrationOtp({ email: "phase4.user@example.test", otp: deliveredOtp }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
+    assert.equal(await auth.revokeSession(verified.sessionToken), true);
+    assert.equal(await auth.findActiveSession(verified.sessionToken), null);
+
+    const expiringAuth = createAuthService({
+      db,
+      mailer: { sendVerification: async ({ otp }) => { deliveredOtp = otp; } },
+      otpPepper: "integration-otp-pepper-with-more-than-32-characters",
+      sessionSecret: "integration-session-secret-with-more-than-32-characters",
+      now: () => new Date(clock)
+    });
+    await expiringAuth.requestRegistrationOtp("expired.phase4@example.test");
+    const expiredOtp = deliveredOtp;
+    clock = new Date(clock.getTime() + 11 * 60 * 1000);
+    await assert.rejects(
+      expiringAuth.verifyRegistrationOtp({ email: "expired.phase4@example.test", otp: expiredOtp }),
+      (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
+    );
 
     const repeated = await ensureDatabaseSchema(db);
     assert.equal(repeated.collections, collectionNames.length);
