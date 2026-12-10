@@ -1,0 +1,186 @@
+import { ObjectId } from "mongodb";
+
+const ALLOWED_CATEGORIES = new Set([
+  "fashion", "cosmetics", "electronics", "restaurant", "grocery",
+  "jewellery", "footwear", "home", "perfume", "general"
+]);
+const RESERVED_SLUGS = new Set([
+  "admin", "api", "app", "assets", "auth", "billing", "cdn", "dashboard",
+  "help", "login", "mail", "media", "root", "security", "static", "store",
+  "strongthink", "support", "www"
+]);
+
+export class TenantError extends Error {
+  constructor(code, statusCode = 400) {
+    super(code);
+    this.name = "TenantError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+function normalizeName(value) {
+  const name = String(value ?? "").trim().replace(/\\s+/g, " ");
+  if (name.length < 2 || name.length > 80) throw new TenantError("invalid_store_name");
+  return name;
+}
+
+function validateSlug(value) {
+  const slug = String(value ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/.test(slug) || RESERVED_SLUGS.has(slug)) {
+    throw new TenantError("invalid_or_reserved_store_slug");
+  }
+  return slug;
+}
+
+function validateBaseDomain(value) {
+  const domain = String(value ?? "").trim().toLowerCase();
+  if (!domain) throw new TenantError("platform_domain_not_configured", 503);
+  let parsed;
+  try { parsed = new URL("https://" + domain); }
+  catch { throw new TenantError("platform_domain_not_configured", 503); }
+  if (parsed.hostname !== domain || parsed.pathname !== "/" || parsed.port) {
+    throw new TenantError("platform_domain_not_configured", 503);
+  }
+  return domain;
+}
+
+function toObjectId(value) {
+  if (value instanceof ObjectId) return value;
+  if (typeof value !== "string" || !ObjectId.isValid(value)) {
+    throw new TenantError("invalid_account_session", 401);
+  }
+  return new ObjectId(value);
+}
+
+function tenantView(tenant, store) {
+  return {
+    id: String(tenant._id),
+    name: tenant.name,
+    slug: tenant.slug,
+    category: tenant.category,
+    status: tenant.status,
+    store: store ? {
+      id: String(store._id),
+      host: store.canonicalHost,
+      status: store.status
+    } : null,
+    createdAt: tenant.createdAt
+  };
+}
+
+export function createTenantService({ db, platformBaseDomain, now = () => new Date() }) {
+  if (!db) throw new TypeError("Tenant service requires a database");
+  const tenants = db.collection("tenants");
+  const memberships = db.collection("memberships");
+  const stores = db.collection("stores");
+  const settings = db.collection("store_settings");
+  const auditLogs = db.collection("audit_logs");
+
+  async function createTenant({ ownerUserId, name, slug, category }) {
+    const userId = toObjectId(ownerUserId);
+    const normalizedName = normalizeName(name);
+    const normalizedSlug = validateSlug(slug);
+    if (!ALLOWED_CATEGORIES.has(category)) throw new TenantError("unsupported_store_category");
+    const baseDomain = validateBaseDomain(platformBaseDomain);
+    const tenantId = new ObjectId();
+    const storeId = new ObjectId();
+    const createdAt = now();
+    const canonicalHost = normalizedSlug + "." + baseDomain;
+    const tenant = {
+      _id: tenantId,
+      name: normalizedName,
+      slug: normalizedSlug,
+      category,
+      status: "active",
+      createdAt,
+      updatedAt: createdAt,
+      schemaVersion: 1
+    };
+    const membership = {
+      tenantId,
+      userId,
+      role: "owner",
+      status: "active",
+      createdAt,
+      updatedAt: createdAt,
+      schemaVersion: 1
+    };
+    const store = {
+      _id: storeId,
+      tenantId,
+      storeKey: "primary",
+      canonicalHost,
+      status: "provisioning",
+      createdAt,
+      updatedAt: createdAt,
+      schemaVersion: 1
+    };
+    const storeSettings = {
+      tenantId,
+      locale: "en",
+      currency: "BDT",
+      timezone: "Asia/Dhaka",
+      createdAt,
+      updatedAt: createdAt,
+      schemaVersion: 1
+    };
+
+    const session = db.client?.startSession?.();
+    if (!session) throw new TenantError("database_transaction_unavailable", 503);
+    try {
+      await session.withTransaction(async () => {
+        await tenants.insertOne(tenant, { session });
+        await memberships.insertOne(membership, { session });
+        await stores.insertOne(store, { session });
+        await settings.insertOne(storeSettings, { session });
+        await auditLogs.insertOne({
+          tenantId,
+          actorId: userId,
+          action: "tenant.created",
+          createdAt,
+          schemaVersion: 1,
+          metadata: { slug: normalizedSlug, category }
+        }, { session });
+      });
+    } catch (error) {
+      if (error?.code === 11000) throw new TenantError("store_slug_unavailable", 409);
+      if (error instanceof TenantError) throw error;
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+    return tenantView(tenant, store);
+  }
+
+  async function listTenantsForUser(ownerUserId) {
+    const userId = toObjectId(ownerUserId);
+    const owned = await memberships.find({ userId, status: "active" }).toArray();
+    if (!owned.length) return [];
+    const tenantIds = owned.map((membership) => membership.tenantId);
+    const [tenantRows, storeRows] = await Promise.all([
+      tenants.find({ _id: { $in: tenantIds }, status: { $ne: "deleted" } }).toArray(),
+      stores.find({ tenantId: { $in: tenantIds } }).toArray()
+    ]);
+    const storeByTenant = new Map(storeRows.map((store) => [String(store.tenantId), store]));
+    return tenantRows.map((tenant) => tenantView(tenant, storeByTenant.get(String(tenant._id))));
+  }
+
+  async function getTenantForUser({ ownerUserId, tenantId: requestedTenantId }) {
+    const userId = toObjectId(ownerUserId);
+    let tenantObjectId;
+    try {
+      tenantObjectId = toObjectId(requestedTenantId);
+    } catch {
+      return null;
+    }
+    const membership = await memberships.findOne({ tenantId: tenantObjectId, userId, status: "active" });
+    if (!membership) return null;
+    const tenant = await tenants.findOne({ _id: tenantObjectId, status: { $ne: "deleted" } });
+    if (!tenant) return null;
+    const store = await stores.findOne({ tenantId: tenantObjectId });
+    return tenantView(tenant, store);
+  }
+
+  return Object.freeze({ createTenant, listTenantsForUser, getTenantForUser });
+}
