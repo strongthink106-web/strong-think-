@@ -68,7 +68,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       now: () => new Date(clock)
     });
     await auth.requestRegistrationOtp("Phase4.User@Example.test", "en");
-    assert.match(deliveredOtp, /^\\d{6}$/);
+    assert.match(deliveredOtp, /^\d{6}$/);
     const otpRecord = await db.collection("email_otps").findOne({ emailNormalized: "phase4.user@example.test" });
     assert.ok(otpRecord);
     assert.notEqual(otpRecord.otpHash, deliveredOtp);
