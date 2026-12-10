@@ -624,6 +624,9 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
     assert.equal(await scopedA.countDocuments({}), 1);
     assert.equal((await scopedA.findOne({ productKey: "shared-sku" })).title, "A private product");
     assert.equal(await scopedA.findOne({ title: "B private product" }), null);
+    const aggregatedA = await scopedA.aggregate([{ $project: { title: 1 } }]).toArray();
+    assert.equal(aggregatedA.length, 1);
+    assert.equal(aggregatedA[0].title, "A private product");
     await scopedA.updateOne({ productKey: "shared-sku" }, { $set: { title: "A updated" } });
     assert.equal(await db.collection("products").findOne({ tenantId: tenantB, title: "B private product" }) !== null, true);
     assert.equal(await db.collection("products").findOne({ tenantId: tenantA, title: "A updated" }) !== null, true);
