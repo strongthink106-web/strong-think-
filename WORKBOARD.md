@@ -4,7 +4,7 @@ Last updated: 2026-12-10
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current execution — PHASE 5: TENANT REGISTRY & STORE OWNERSHIP — AUTOMATED SCOPE COMPLETED
+## Current execution — PHASE 7: OWNER SUPER ADMIN SECURITY & CONTROL FOUNDATION — IN PROGRESS
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -241,3 +241,45 @@ Phase 3 acceptance gate is passed. The owner authorized Phase 4 on 2026-12-10; P
 The run caught a test-fixture clock collision after signup/login quota isolation was added; the fixture was moved to an isolated UTC day and the full suite passed afterward. The new integration assertion confirms exhausting signup's global quota does not block an existing account's login OTP.
 
 This is a code-level automated acceptance result, not a production security certification. Manual/operational gates still required: configure deployment secrets and real Gmail SMTP, verify an OTP arrives in an independent inbox, validate production HTTPS cookie behavior and trusted-proxy/IP handling, and perform the final deployment-specific CSRF review. Keep public registration disabled until the live inbox test passes.
+
+
+## Phase 7 implementation record — Owner Super Admin security foundation
+
+**Status: IN PROGRESS — implementation committed to the audit branch; automated acceptance is pending.** This phase builds only the security and authorization foundation. It does not create Owner Panel business operations or customer-facing UI.
+
+### Implemented in code
+
+- Explicit server-side `OWNER_EMAILS` bootstrap allowlist; customer tenant roles and browser-supplied identity/role fields never grant platform-owner status.
+- Owner MFA encryption key is a separate, canonical Base64-encoded 32-byte `OWNER_MFA_ENCRYPTION_KEY`; it is required with an owner allowlist and must be independent from `SESSION_SECRET` and `OTP_PEPPER`.
+- RFC 6238 TOTP using 20-byte random Base32 secrets, SHA-1/6-digit/30-second codes, ±1 time-step tolerance, AES-256-GCM encryption at rest, and a 10-minute pending-enrollment expiry.
+- TOTP replay protection through an atomic `lastUsedStep` update; an already-used code cannot enroll or issue another owner session.
+- Owner session is separate from customer session: random 256-bit token, HMAC hash at rest, separate `owner_sessions` collection, separate `__Host-stm_owner_session` cookie, Secure/HttpOnly/SameSite=Strict/Path=/, fixed 8-hour expiry, server-side revocation.
+- Owner authentication requires both a verified active customer identity session and a successful TOTP factor; owner allowlist and active user are rechecked for every owner session lookup.
+- Owner MFA and session state changes are transactionally coupled to audit records; owner MFA attempts are bounded to five per 15-minute user window using MongoDB atomic counters.
+- Owner API mutations require exact allowlisted Origin; owner logout revokes the independent owner session without depending on the customer session.
+- Owner routes fail closed with 503 when owner security is not configured; no fallback to tenant membership or customer role exists.
+
+### New owner API foundation
+
+- `GET /owner/mfa/status` — allowlisted owner account status, using normal verified account session.
+- `POST /owner/mfa/enroll` — create a one-time pending TOTP enrollment; secret/otpauth URI returned once.
+- `POST /owner/mfa/confirm` — confirm enrollment with TOTP.
+- `POST /owner/session` — exchange a verified account session plus TOTP for the separate owner session.
+- `GET /owner/me` — validate the owner session.
+- `POST /owner/logout` — revoke the owner session.
+
+### New database records
+
+- `owner_mfa`: unique user binding, encrypted secret, pending/enabled state, TOTP replay counter and timestamps.
+- `owner_sessions`: unique hashed token, user binding, expiry and revocation timestamp; TTL index.
+- Existing `auth_rate_limits` stores bounded owner MFA attempt counters without storing email addresses in the bucket identifier.
+
+### Deployment configuration still required
+
+- Set `OWNER_EMAILS` to the exact verified owner account email(s) in the hosting secret/configuration environment.
+- Generate and set an independent 32-byte Base64 `OWNER_MFA_ENCRYPTION_KEY`; never send it in chat or commit it.
+- Keep the existing independent `SESSION_SECRET` configured.
+- No owner allowlist or MFA secret has been configured in production. Owner routes are therefore not active in a live deployment.
+- Owner panel UI, owner business operations, 2FA recovery procedure, independent browser verification and deployment-level security review remain pending. Do not describe this foundation as a complete Owner Panel or production-ready Owner authentication.
+
+No Phase 8 work, merge or production deployment is authorized by this Phase 7 task.
