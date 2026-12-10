@@ -177,8 +177,27 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       graceEndsAt,
       at: graceEndsAt
     });
+    await assert.rejects(
+      retention.cancelForRenewal({ tenantId: cancelTenant, lifecycleKey: cancelKey, renewalSubscriptionId: new ObjectId(), reasonCode: "renewal-paid", at: now }),
+      /verified_renewal_subscription_required/
+    );
+    const renewalSubscriptionId = new ObjectId();
+    await db.collection("subscriptions").insertOne({
+      _id: renewalSubscriptionId,
+      tenantId: cancelTenant,
+      plan: "standard",
+      status: "active",
+      expiresAt: new Date(now.getTime() + 30 * DAY),
+      createdAt: now,
+      updatedAt: now,
+      schemaVersion: 1
+    });
     assert.equal((await retention.cancelForRenewal({
-      tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "renewal-paid", at: now
+      tenantId: cancelTenant,
+      lifecycleKey: cancelKey,
+      renewalSubscriptionId,
+      reasonCode: "renewal-paid",
+      at: now
     })).state, "cancelled");
     assert.equal((await db.collection("tenants").findOne({ _id: cancelTenant })).status, "active");
     assert.equal(await db.collection("audit_logs").countDocuments({ tenantId: cancelTenant, action: "tenant.retention.cancelled" }), 1);
