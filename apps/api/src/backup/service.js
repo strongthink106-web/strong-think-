@@ -1,3 +1,4 @@
+import { ObjectId } from "mongodb";
 import { createAuditService } from "../audit/service.js";
 
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
