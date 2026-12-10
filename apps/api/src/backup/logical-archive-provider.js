@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
-import { MongoClient } from "mongodb";
+import { EJSON, MongoClient } from "mongodb";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
@@ -34,6 +34,24 @@ async function hashFile(file) {
 async function hashStream(stream) {
   const hash = createHash("sha256");
   for await (const chunk of stream) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function hashCollection(collection) {
+  const hash = createHash("sha256");
+  const cursor = collection.find({});
+  if (typeof cursor.sort === "function") cursor.sort({ _id: 1 });
+  if (cursor && typeof cursor[Symbol.asyncIterator] === "function") {
+    for await (const document of cursor) {
+      hash.update(EJSON.stringify(document, { relaxed: false })).update("\n");
+    }
+  } else {
+    const documents = await cursor.toArray();
+    documents.sort((a, b) => String(a._id).localeCompare(String(b._id)));
+    for (const document of documents) {
+      hash.update(EJSON.stringify(document, { relaxed: false })).update("\n");
+    }
+  }
   return hash.digest("hex");
 }
 
@@ -82,9 +100,12 @@ export function createLogicalArchiveProvider({
       const collectionRows = await db.listCollections({ type: "collection" }).toArray();
       const collectionCounts = {};
       const indexNames = {};
+      const collectionDigests = {};
       for (const row of collectionRows.filter((item) => !item.name.startsWith("system.")).sort((a, b) => a.name.localeCompare(b.name))) {
-        collectionCounts[row.name] = await db.collection(row.name).countDocuments({});
-        indexNames[row.name] = (await db.collection(row.name).listIndexes().toArray()).map((item) => item.name).sort();
+        const collection = db.collection(row.name);
+        collectionCounts[row.name] = await collection.countDocuments({});
+        indexNames[row.name] = (await collection.listIndexes().toArray()).map((item) => item.name).sort();
+        collectionDigests[row.name] = await hashCollection(collection);
       }
 
       await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, "--archive", archivePath, "--gzip"]);
@@ -116,6 +137,7 @@ export function createLogicalArchiveProvider({
         checksum,
         collectionCounts,
         indexNames,
+        collectionDigests,
         archiveBytes: archiveInfo.size
       });
     } finally {
@@ -133,11 +155,12 @@ export function createLogicalArchiveProvider({
     return { exists: true, checksum: await hashStream(object.body) };
   }
 
-  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedChecksum, expectedCollectionCounts, expectedIndexes }) {
+  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedChecksum, expectedCollectionCounts, expectedIndexes, expectedCollectionDigests }) {
     if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" || !/^phase9_restore_[a-z0-9_-]{1,48}$/i.test(targetDatabaseName)) {
       throw new Error("restore_target_must_be_isolated");
     }
-    if (!expectedCollectionCounts || !expectedIndexes || typeof expectedCollectionCounts !== "object" || typeof expectedIndexes !== "object") {
+    if (!expectedCollectionCounts || !expectedIndexes || !expectedCollectionDigests ||
+        typeof expectedCollectionCounts !== "object" || typeof expectedIndexes !== "object" || typeof expectedCollectionDigests !== "object") {
       throw new Error("backup_restore_manifest_incomplete");
     }
     const object = await storage.getObject({ key: objectKey(prefix, databaseName, backupRef) });
@@ -172,18 +195,22 @@ export function createLogicalArchiveProvider({
       const names = rows.map((row) => row.name).filter((name) => !name.startsWith("system.")).sort();
       const actualCounts = {};
       const actualIndexes = {};
+      const actualDigests = {};
       for (const name of names) {
-        actualCounts[name] = await target.collection(name).countDocuments({});
-        actualIndexes[name] = (await target.collection(name).listIndexes().toArray()).map((item) => item.name).sort();
+        const collection = target.collection(name);
+        actualCounts[name] = await collection.countDocuments({});
+        actualIndexes[name] = (await collection.listIndexes().toArray()).map((item) => item.name).sort();
+        actualDigests[name] = await hashCollection(collection);
       }
       const countsMatch = JSON.stringify(actualCounts) === JSON.stringify(expectedCollectionCounts);
       const indexesMatch = JSON.stringify(actualIndexes) === JSON.stringify(expectedIndexes);
+      const digestsMatch = JSON.stringify(actualDigests) === JSON.stringify(expectedCollectionDigests);
       return {
-        passed: countsMatch && indexesMatch,
+        passed: countsMatch && indexesMatch && digestsMatch,
         sourceBackupRef: backupRef,
         targetDatabaseName,
         collectionCount: names.length,
-        integrityDigest: stableDigest({ collectionCounts: actualCounts, indexNames: actualIndexes })
+        integrityDigest: stableDigest({ collectionCounts: actualCounts, indexNames: actualIndexes, collectionDigests: actualDigests })
       };
     } finally {
       if (connected && targetCreated) {
