@@ -1290,7 +1290,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       status: "active", createdAt: at, updatedAt: at, schemaVersion: 1
     });
     await assert.rejects(
-      retention.createSuspensionCase({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at: purgeAt }),
+      retention.createSuspensionCase({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at }),
       /tenant_subscription_record_required/
     );
     await db.collection("subscriptions").insertOne({
@@ -1298,7 +1298,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       createdAt: at, updatedAt: at, schemaVersion: 1
     });
     await assert.rejects(
-      retention.createSuspensionCase({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at: purgeAt }),
+      retention.createSuspensionCase({ tenantId: String(blockedTenantId), lifecycleKey: blockedLifecycleKey, graceEndsAt, at }),
       /tenant_subscription_still_active/
     );
     await db.collection("subscriptions").updateOne(
