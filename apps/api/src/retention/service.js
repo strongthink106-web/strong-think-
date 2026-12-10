@@ -214,8 +214,10 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
                   { legalRetentionRequired: true, accountingSanitizedAt: { $exists: false } }
                 ] }
               : { tenantId: tenant };
-        const ids = await collection.find(batchFilter, { session, projection: { _id: 1 }, sort: { _id: 1 }, limit: batchSize }).toArray();
-        if (!ids.length) {
+        const ids = await collection.find(batchFilter, { session, projection: { _id: 1 }, sort: { _id: 1 }, limit: batchSize + 1 }).toArray();
+        const hasMore = ids.length > batchSize;
+        const batchIds = ids.slice(0, batchSize);
+        if (!batchIds.length) {
           await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
           outcome = { state: "deleting", collection: collectionName, deletedCount: 0, completed: false };
           return;
@@ -223,7 +225,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
         if (collectionName === "media_assets") {
           if (typeof deleteMediaObjects !== "function") throw new Error("media_deletion_adapter_required");
-          const assets = await collection.find({ tenantId: tenant, _id: { $in: ids.map((item) => item._id) } }, { session }).toArray();
+          const assets = await collection.find({ tenantId: tenant, _id: { $in: batchIds.map((item) => item._id) } }, { session }).toArray();
           const objectKeys = [...new Set(assets.flatMap(mediaKeys))];
           const deletion = await deleteMediaObjects({
             tenantId: String(tenant),
@@ -266,6 +268,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             }
           }
           await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { lifecycleKey, collectionIndex: index, deletedCount, retainedCount }, session });
+          if (!hasMore) {
+            await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
+          }
           outcome = { state: "deleting", collection: collectionName, deletedCount, retainedCount, completed: false };
           return;
         }
@@ -273,6 +278,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         const filter = { ...batchFilter, _id: { $in: ids.map((item) => item._id) } };
         const deleted = await collection.deleteMany(filter, { session });
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { lifecycleKey, collectionIndex: index, deletedCount: deleted.deletedCount }, session });
+        if (!hasMore) {
+          await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
+        }
         outcome = { state: "deleting", collection: collectionName, deletedCount: deleted.deletedCount, completed: false };
       });
     } finally { await session.endSession(); }
