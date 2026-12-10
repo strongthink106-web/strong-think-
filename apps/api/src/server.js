@@ -6,6 +6,7 @@ import { ensureDatabaseSchema } from "./database/schema.js";
 import { createAuthService, AuthError } from "./auth/service.js";
 import { createResendMailer } from "./auth/resend-mailer.js";
 import { createSmtpMailer } from "./auth/smtp-mailer.js";
+import { createTenantService, TenantError } from "./tenants/service.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -14,18 +15,26 @@ const database = createDatabase({
   log: logger
 });
 let authService = null;
+let tenantService = null;
 const authUnavailable = () => new AuthError("authentication_unavailable", 503);
+const tenantUnavailable = () => new TenantError("tenant_service_unavailable", 503);
 const auth = Object.freeze({
   requestRegistrationOtp: (...args) => authService ? authService.requestRegistrationOtp(...args) : Promise.reject(authUnavailable()),
   verifyRegistrationOtp: (...args) => authService ? authService.verifyRegistrationOtp(...args) : Promise.reject(authUnavailable()),
   findActiveSession: (...args) => authService ? authService.findActiveSession(...args) : Promise.reject(authUnavailable()),
   revokeSession: (...args) => authService ? authService.revokeSession(...args) : Promise.reject(authUnavailable())
 });
+const tenants = Object.freeze({
+  createTenant: (...args) => tenantService ? tenantService.createTenant(...args) : Promise.reject(tenantUnavailable()),
+  listTenantsForUser: (...args) => tenantService ? tenantService.listTenantsForUser(...args) : Promise.reject(tenantUnavailable()),
+  getTenantForUser: (...args) => tenantService ? tenantService.getTenantForUser(...args) : Promise.reject(tenantUnavailable())
+});
 const server = createApp({
   config,
   log: logger,
   readiness: database.readiness,
-  auth
+  auth,
+  tenants
 });
 
 server.requestTimeout = config.requestTimeoutMs;
@@ -45,6 +54,7 @@ server.listen(config.port, config.host, () => {
       .then((db) => ensureDatabaseSchema(db))
       .then((result) => {
         database.markSchemaReady();
+        tenantService = createTenantService({ db, platformBaseDomain: config.platformBaseDomain });
         if (config.emailConfigured) {
           authService = createAuthService({
             db,
