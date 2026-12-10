@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { createRetentionJobHandlers } from "../src/retention/runtime.js";
@@ -209,6 +209,12 @@ test("logical archive provider requires write quiescence and creates a checksumm
       calls.push(command);
       assert.equal(writesPaused, true);
       assert.equal(command, "mongodump");
+      assert.ok(args.includes("--config"));
+      assert.equal(args.some((argument) => argument.includes("mongodb://")), false, "MongoDB URI must not appear in process arguments");
+      const configPath = args[args.indexOf("--config") + 1];
+      const configInfo = await stat(configPath);
+      assert.equal(configInfo.mode & 0o777, 0o600);
+      assert.match(await readFile(configPath, "utf8"), /uri: "mongodb:\\/\\/test\\.invalid"/);
       const archivePath = args[args.indexOf("--archive") + 1];
       await writeFile(archivePath, Buffer.from("isolated-logical-archive-probe"));
     }
