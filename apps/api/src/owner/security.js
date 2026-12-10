@@ -178,13 +178,13 @@ export function createOwnerSecurityService({
 
   async function beginMfaEnrollment({ userId, email }) {
     await loadEligibleOwner(userId, email);
-    const userObjectIdValue = userObjectId(userId);
-    const existing = await mfa.findOne({ userId: userObjectIdValue, state: "enabled" });
+    const id = userObjectId(userId);
+    const existing = await mfa.findOne({ userId: id, state: "enabled" });
     if (existing) throw new OwnerSecurityError("owner_mfa_already_enabled", 409);
     const at = now();
     const secret = generateTotpSecret();
     const pending = {
-      userId: userObjectIdValue,
+      userId: id,
       state: "pending",
       encryptedSecret: encryptTotpSecret(secret, encryptionKey),
       pendingExpiresAt: new Date(at.getTime() + pendingTtlMs),
@@ -192,8 +192,19 @@ export function createOwnerSecurityService({
       updatedAt: at,
       schemaVersion: 1
     };
-    await mfa.updateOne({ userId: userObjectIdValue, state: { $ne: "enabled" } }, { $set: pending, $setOnInsert: { createdAt: at } }, { upsert: true });
-    await writeAudit(userId, "owner.mfa.enrollment_started", at);
+    try {
+      await withOwnerTransaction(async (session) => {
+        await mfa.updateOne(
+          { userId: id, state: { $ne: "enabled" } },
+          { $set: pending, $setOnInsert: { createdAt: at } },
+          { upsert: true, session }
+        );
+        await writeAudit(userId, "owner.mfa.enrollment_started", at, {}, session);
+      });
+    } catch (error) {
+      if (error?.code === 11000) throw new OwnerSecurityError("owner_mfa_already_enabled", 409);
+      throw error;
+    }
     const issuer = "Strong%20Think%20Mastermind";
     const label = encodeURIComponent("Strong Think Mastermind:" + String(email).toLowerCase());
     return {
@@ -206,21 +217,22 @@ export function createOwnerSecurityService({
   async function confirmMfaEnrollment({ userId, email, code }) {
     await loadEligibleOwner(userId, email);
     const at = now();
+    await recordAttemptLimit(userId, at);
     const id = userObjectId(userId);
     const record = await mfa.findOne({ userId: id, state: "pending", pendingExpiresAt: { $gt: at } });
     if (!record) throw new OwnerSecurityError("owner_mfa_enrollment_unavailable", 409);
     const secret = decryptTotpSecret(record.encryptedSecret, encryptionKey);
     const step = verifyTotp(secret, code, at);
-    if (step === null) {
-      await recordAttemptLimit(userId, at);
-      throw new OwnerSecurityError("owner_mfa_invalid_code", 401);
-    }
-    const updated = await mfa.updateOne(
-      { _id: record._id, state: "pending", pendingExpiresAt: { $gt: at }, lastUsedStep: { $lt: step } },
-      { $set: { state: "enabled", enabledAt: at, lastUsedStep: step, updatedAt: at }, $unset: { pendingExpiresAt: "" } }
-    );
-    if (updated.modifiedCount !== 1) throw new OwnerSecurityError("owner_mfa_code_replayed", 409);
-    await writeAudit(userId, "owner.mfa.enabled", at);
+    if (step === null) throw new OwnerSecurityError("owner_mfa_invalid_code", 401);
+    await withOwnerTransaction(async (session) => {
+      const updated = await mfa.updateOne(
+        { _id: record._id, state: "pending", pendingExpiresAt: { $gt: at }, lastUsedStep: { $lt: step } },
+        { $set: { state: "enabled", enabledAt: at, lastUsedStep: step, updatedAt: at }, $unset: { pendingExpiresAt: "" } },
+        { session }
+      );
+      if (updated.modifiedCount !== 1) throw new OwnerSecurityError("owner_mfa_code_replayed", 409);
+      await writeAudit(userId, "owner.mfa.enabled", at, {}, session);
+    });
     return { enabled: true };
   }
 
