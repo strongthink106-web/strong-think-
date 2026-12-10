@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { randomUUID } from "node:crypto";
 import { createAuditService } from "../audit/service.js";
 
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
@@ -124,52 +125,137 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   async function markExpiryEligible({ backupRef, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new TypeError("at must be a valid Date");
-    const manifest = await manifests.findOne({ backupRef, state: { $in: ["provider_confirmed", "restore_verified"] }, expiresAt: { $lte: at } });
-    if (!manifest) throw new Error("backup_not_expired_or_not_confirmed");
-    if (!Array.isArray(manifest.tenantIdsIncluded) || manifest.tenantIdsIncluded.length === 0) throw new Error("backup_manifest_tenant_scope_missing");
-    const held = await retentionCases.findOne({
-      tenantId: { $in: manifest.tenantIdsIncluded },
-      legalHold: true,
-      state: { $in: ["retaining", "deleting"] }
-    }, { projection: { _id: 1, tenantId: 1 } });
-    if (held) throw new Error("legal_hold_blocks_backup_expiry");
-    const result = await manifests.updateOne(
-      { _id: manifest._id, state: manifest.state, expiresAt: { $lte: at } },
-      { $set: { state: "expiry_eligible", expiryEligibleAt: at } }
-    );
-    if (result.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
-    await audit.append({ actorType: "system", action: "backup.expiry_eligible", metadata: { provider: "backup", backupRef } });
+    const session = db.client.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const manifest = await manifests.findOne({
+          backupRef,
+          state: { $in: ["provider_confirmed", "restore_verified"] },
+          expiresAt: { $lte: at }
+        }, { session });
+        if (!manifest) throw new Error("backup_not_expired_or_not_confirmed");
+        if (!Array.isArray(manifest.tenantIdsIncluded) || manifest.tenantIdsIncluded.length === 0) {
+          throw new Error("backup_manifest_tenant_scope_missing");
+        }
+        const held = await retentionCases.findOne({
+          tenantId: { $in: manifest.tenantIdsIncluded },
+          legalHold: true,
+          state: { $in: ["retaining", "deleting"] }
+        }, { session, projection: { _id: 1, tenantId: 1 } });
+        if (held) throw new Error("legal_hold_blocks_backup_expiry");
+        const result = await manifests.updateOne(
+          { _id: manifest._id, state: manifest.state, expiresAt: { $lte: at }, legalHoldFence: manifest.legalHoldFence ?? 0 },
+          { $set: { state: "expiry_eligible", expiryEligibleAt: at } },
+          { session }
+        );
+        if (result.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
+        await audit.append({
+          actorType: "system",
+          action: "backup.expiry_eligible",
+          metadata: { provider: "backup", backupRef },
+          session
+        });
+      });
+    } finally {
+      await session.endSession();
+    }
     return { state: "expiry_eligible" };
   }
 
   async function deleteExpiredBackup({ backupRef, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof deleteProviderBackup !== "function") throw new Error("backup_deletion_adapter_not_configured");
-    const manifest = await manifests.findOne({ backupRef, state: "expiry_eligible", expiresAt: { $lte: at } });
-    if (!manifest) {
-      const existing = await manifests.findOne({ backupRef, state: "deleted" });
-      if (existing) return { state: "deleted", duplicate: true };
-      throw new Error("backup_not_expiry_eligible");
+    if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new TypeError("at must be a valid Date");
+
+    const claimToken = randomUUID();
+    const leaseUntil = new Date(at.getTime() + 5 * 60 * 1000);
+    let claimedManifest;
+    const claimSession = db.client.startSession();
+    try {
+      await claimSession.withTransaction(async () => {
+        const manifest = await manifests.findOne({
+          backupRef,
+          state: { $in: ["expiry_eligible", "deletion_in_progress"] },
+          expiresAt: { $lte: at }
+        }, { session: claimSession });
+        if (!manifest) {
+          const existing = await manifests.findOne({ backupRef, state: "deleted" }, { session: claimSession });
+          if (existing) {
+            claimedManifest = { alreadyDeleted: true };
+            return;
+          }
+          throw new Error("backup_not_expiry_eligible");
+        }
+        if (manifest.state === "deletion_in_progress" && manifest.deletionLeaseUntil instanceof Date && manifest.deletionLeaseUntil > at) {
+          throw new Error("backup_deletion_already_in_progress");
+        }
+        const held = await retentionCases.findOne({
+          tenantId: { $in: manifest.tenantIdsIncluded ?? [] },
+          legalHold: true,
+          state: { $in: ["retaining", "deleting"] }
+        }, { session: claimSession, projection: { _id: 1 } });
+        if (held) throw new Error("legal_hold_blocks_backup_expiry");
+        const changed = await manifests.updateOne(
+          {
+            _id: manifest._id,
+            state: manifest.state,
+            legalHoldFence: manifest.legalHoldFence ?? 0,
+            ...(manifest.state === "deletion_in_progress" ? { deletionLeaseUntil: { $lte: at } } : {})
+          },
+          {
+            $set: {
+              state: "deletion_in_progress",
+              deletionStartedAt: manifest.deletionStartedAt ?? at,
+              deletionLeaseToken: claimToken,
+              deletionLeaseUntil: leaseUntil
+            }
+          },
+          { session: claimSession }
+        );
+        if (changed.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
+        claimedManifest = { ...manifest, _id: manifest._id, deletionLeaseToken: claimToken };
+      });
+    } finally {
+      await claimSession.endSession();
     }
-    const held = await retentionCases.findOne({
-      tenantId: { $in: manifest.tenantIdsIncluded ?? [] },
-      legalHold: true,
-      state: { $in: ["retaining", "deleting"] }
-    }, { projection: { _id: 1 } });
-    if (held) throw new Error("legal_hold_blocks_backup_expiry");
-    const result = await deleteProviderBackup({
-      provider: manifest.provider,
+    if (claimedManifest?.alreadyDeleted) return { state: "deleted", duplicate: true };
+    if (!claimedManifest) throw new Error("backup_deletion_claim_failed");
+
+    // The manifest is leased before the external call. Legal-hold placement updates
+    // the same manifest documents in its MongoDB transaction, so it either wins
+    // before this claim or is rejected while provider deletion is in progress.
+    const providerResult = await deleteProviderBackup({
+      provider: claimedManifest.provider,
       backupRef,
-      databaseName: manifest.databaseName,
+      databaseName: claimedManifest.databaseName,
       idempotencyKey: "backup-delete:" + backupRef
     });
-    if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) throw new Error("provider_backup_deletion_unconfirmed");
-    const changed = await manifests.updateOne(
-      { _id: manifest._id, state: "expiry_eligible" },
-      { $set: { state: "deleted", deletedAt: at } }
-    );
-    if (changed.modifiedCount !== 1) throw new Error("backup_manifest_state_changed");
-    await audit.append({ actorType: "system", action: "backup.deleted", metadata: { provider: "backup", backupRef } });
+    if (!providerResult || (providerResult.deleted !== true && providerResult.alreadyAbsent !== true)) {
+      throw new Error("provider_backup_deletion_unconfirmed");
+    }
+
+    const completeSession = db.client.startSession();
+    try {
+      await completeSession.withTransaction(async () => {
+        const changed = await manifests.updateOne(
+          { _id: claimedManifest._id, state: "deletion_in_progress", deletionLeaseToken: claimToken },
+          { $set: { state: "deleted", deletedAt: at }, $unset: { deletionLeaseToken: "", deletionLeaseUntil: "" } },
+          { session: completeSession }
+        );
+        if (changed.modifiedCount !== 1) {
+          const existing = await manifests.findOne({ _id: claimedManifest._id, state: "deleted" }, { session: completeSession });
+          if (!existing) throw new Error("backup_manifest_state_changed");
+        }
+        await audit.append({
+          actorType: "system",
+          action: "backup.deleted",
+          metadata: { provider: "backup", backupRef },
+          session: completeSession
+        });
+      });
+    } finally {
+      await completeSession.endSession();
+    }
     return { state: "deleted", duplicate: false };
   }
 
