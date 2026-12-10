@@ -703,6 +703,7 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
 test("real MongoDB owner MFA, isolated sessions, replay protection and audit events", { skip: skipReason }, async () => {
   const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
   let userId;
+  let secondaryUserId;
   try {
     const db = await database.connect();
     await ensureDatabaseSchema(db);
@@ -782,6 +783,40 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
     assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.mfa.enabled" }), 1);
     assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.session.issued" }), 2);
     assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.session.revoked" }), 1);
+    const secondaryEmail = "phase7.rate." + new ObjectId().toHexString() + "@example.test";
+    const secondaryUser = {
+      _id: new ObjectId(),
+      emailNormalized: secondaryEmail,
+      status: "active",
+      emailVerifiedAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      schemaVersion: 1
+    };
+    secondaryUserId = secondaryUser._id;
+    await db.collection("users").insertOne(secondaryUser);
+    const rateLimitedOwner = createOwnerSecurityService({
+      db,
+      ownerEmails: [secondaryEmail],
+      encryptionKey,
+      sessionSecret,
+      now: () => new Date(clock)
+    });
+    const rateEnrollment = await rateLimitedOwner.beginMfaEnrollment({ userId: String(secondaryUserId), email: secondaryEmail });
+    const validRateCode = totpForTest(rateEnrollment.secret, clock);
+    const invalidRateCode = validRateCode === "000000" ? "000001" : "000000";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await assert.rejects(
+        rateLimitedOwner.confirmMfaEnrollment({ userId: String(secondaryUserId), email: secondaryEmail, code: invalidRateCode }),
+        (error) => error.code === "owner_mfa_invalid_code" && error.statusCode === 401
+      );
+    }
+    await assert.rejects(
+      rateLimitedOwner.confirmMfaEnrollment({ userId: String(secondaryUserId), email: secondaryEmail, code: validRateCode }),
+      (error) => error.code === "owner_mfa_rate_limited" && error.statusCode === 429
+    );
+    assert.equal(await db.collection("auth_rate_limits").countDocuments({ scope: "owner-mfa" }), 2);
+
   } finally {
     const db = database.getDb();
     if (db && userId) {
@@ -789,6 +824,12 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
       await db.collection("owner_sessions").deleteMany({ userId });
       await db.collection("audit_logs").deleteMany({ actorId: userId });
       await db.collection("users").deleteOne({ _id: userId });
+    }
+    if (db && secondaryUserId) {
+      await db.collection("owner_mfa").deleteMany({ userId: secondaryUserId });
+      await db.collection("owner_sessions").deleteMany({ userId: secondaryUserId });
+      await db.collection("audit_logs").deleteMany({ actorId: secondaryUserId });
+      await db.collection("users").deleteOne({ _id: secondaryUserId });
     }
     await database.close();
   }
