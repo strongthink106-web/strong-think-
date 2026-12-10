@@ -508,13 +508,22 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     validDate(at, "at");
     if (!tombstoneStore || typeof tombstoneStore.list !== "function") throw new Error("deletion_tombstone_store_not_configured");
     if (!Number.isInteger(maxBatchesPerTenant) || maxBatchesPerTenant < 1 || maxBatchesPerTenant > 10_000) throw new TypeError("maxBatchesPerTenant must be 1–10000");
-    const legalHoldMarkers = typeof tombstoneStore.listLegalHolds === "function"
-      ? await tombstoneStore.listLegalHolds()
-      : [];
+    const legalHoldMarkers = typeof tombstoneStore.listLegalHoldMarkers === "function"
+      ? await tombstoneStore.listLegalHoldMarkers()
+      : typeof tombstoneStore.listLegalHolds === "function"
+        ? (await tombstoneStore.listLegalHolds()).map((marker) => ({ ...marker, state: "active" }))
+        : [];
     if (!Array.isArray(legalHoldMarkers)) throw new Error("legal_hold_marker_list_invalid");
     const tombstones = await tombstoneStore.list();
     if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
-    const summary = { examined: 0, reconciled: 0, alreadyConsistent: 0, legalHoldsRestored: 0, pending: [] };
+    const summary = {
+      examined: 0,
+      reconciled: 0,
+      alreadyConsistent: 0,
+      legalHoldsRestored: 0,
+      legalHoldsReleasedRestored: 0,
+      pending: []
+    };
 
     for (const marker of legalHoldMarkers) {
       const tenant = objectId(marker.tenantId);
@@ -522,12 +531,50 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       validDate(marker.retentionEndsAt, "legalHold.retentionEndsAt");
       validDate(marker.backupRetentionEndsAt, "legalHold.backupRetentionEndsAt");
       validDate(marker.placedAt, "legalHold.placedAt");
-      const deletionInProgress = await backupManifests.findOne(
-        { tenantIdsIncluded: tenant, state: "deletion_in_progress" },
-        { projection: { _id: 1 } }
-      );
+      if (marker.state === "released") {
+        validDate(marker.releasedAt, "legalHold.releasedAt");
+        const releaseSession = db.client.startSession();
+        try {
+          await releaseSession.withTransaction(async () => {
+            const record = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey }, { session: releaseSession });
+            if (!record || ["finalizing", "deleted"].includes(record.state)) return;
+            if (record.legalHold === true) {
+              const changed = await cases.updateOne(
+                { _id: record._id, legalHold: true, state: { $nin: ["finalizing", "deleted"] } },
+                { $set: { legalHold: false, legalHoldReleasedAt: marker.releasedAt, updatedAt: at } },
+                { session: releaseSession }
+              );
+              if (changed.modifiedCount !== 1) throw new Error("legal_hold_release_reconciliation_conflict");
+              await audit.append({
+                actorType: "system",
+                tenantId: tenant,
+                action: "tenant.legal_hold.released_reconciled",
+                metadata: { lifecycleKey: marker.lifecycleKey, reasonCode: marker.reasonCode },
+                session: releaseSession
+              });
+            }
+            await backupManifests.updateMany(
+              { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
+              { $inc: { legalHoldFence: 1 }, $set: { legalHoldUpdatedAt: marker.releasedAt } },
+              { session: releaseSession }
+            );
+          });
+        } finally {
+          await releaseSession.endSession();
+        }
+        summary.legalHoldsReleasedRestored += 1;
+        continue;
+      }
+      if (marker.state !== "active") throw new Error("legal_hold_marker_state_invalid");
+      const backupDeletionConflict = await backupManifests.findOne({
+        tenantIdsIncluded: tenant,
+        $or: [
+          { state: "deletion_in_progress" },
+          { state: "deleted", deletedAt: { $gte: marker.placedAt } }
+        ]
+      }, { projection: { _id: 1 } });
       const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey });
-      if (deletionInProgress || currentCase?.mediaDeletionPending || ["finalizing", "deleted"].includes(currentCase?.state)) {
+      if (backupDeletionConflict || currentCase?.mediaDeletionPending || ["finalizing", "deleted"].includes(currentCase?.state)) {
         summary.pending.push({ tenantId: String(tenant), lifecycleKey: marker.lifecycleKey, reason: "legal_hold_marker_conflict" });
         continue;
       }
@@ -571,7 +618,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               updatedAt: at,
               schemaVersion: 1
             }, { session: holdSession });
-          } else {
+          } else if (record.legalHold !== true || record.legalHoldReasonCode !== marker.reasonCode || currentTenant?.status !== "suspended") {
             const changed = await cases.updateOne(
               { _id: record._id, state: { $nin: ["finalizing", "deleted"] } },
               { $set: {
@@ -590,13 +637,15 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             { $inc: { legalHoldFence: 1 }, $set: { legalHoldUpdatedAt: marker.placedAt } },
             { session: holdSession }
           );
-          await audit.append({
-            actorType: "system",
-            tenantId: tenant,
-            action: "tenant.legal_hold.reconciled",
-            metadata: { lifecycleKey: marker.lifecycleKey, reasonCode: marker.reasonCode },
-            session: holdSession
-          });
+          if (!currentCase || currentCase.legalHold !== true || currentTenant?.status !== "suspended") {
+            await audit.append({
+              actorType: "system",
+              tenantId: tenant,
+              action: "tenant.legal_hold.reconciled",
+              metadata: { lifecycleKey: marker.lifecycleKey, reasonCode: marker.reasonCode },
+              session: holdSession
+            });
+          }
         });
       } finally {
         await holdSession.endSession();
