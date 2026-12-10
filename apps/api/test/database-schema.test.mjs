@@ -1,10 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
 import { createAuthService, AuthError } from "../src/auth/service.js";
 import { createTenantService, TenantError } from "../src/tenants/service.js";
+
+
+function totpForTest(secret, at) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0, value = 0;
+  const bytes = [];
+  for (const character of secret) {
+    value = (value << 5) | alphabet.indexOf(character);
+    bits += 5;
+    if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at.getTime() / 30_000)));
+  const digest = createHmac("sha1", Buffer.from(bytes)).update(counter).digest();
+  const offset = digest[digest.length - 1] & 15;
+  const binary = ((digest[offset] & 127) << 24) | ((digest[offset + 1] & 255) << 16) | ((digest[offset + 2] & 255) << 8) | (digest[offset + 3] & 255);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
 
 const uri = process.env.MONGODB_TEST_URI;
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
@@ -676,6 +695,101 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
     assert.throws(() => scopedA.updateMany({}, { $set: { tenantId: tenantB } }), /server-controlled/);
     assert.throws(() => scopedA.deleteMany({ tenantId: tenantB }), /server-controlled/);
   } finally {
+    await database.close();
+  }
+});
+
+
+test("real MongoDB owner MFA, isolated sessions, replay protection and audit events", { skip: skipReason }, async () => {
+  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  let userId;
+  try {
+    const db = await database.connect();
+    await ensureDatabaseSchema(db);
+    const { createOwnerSecurityService } = await import("../src/owner/security.js");
+    const ownerEmail = "phase7.owner." + new ObjectId().toHexString() + "@example.test";
+    const user = {
+      _id: new ObjectId(),
+      emailNormalized: ownerEmail,
+      status: "active",
+      emailVerifiedAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      schemaVersion: 1
+    };
+    userId = user._id;
+    await db.collection("users").insertOne(user);
+    const encryptionKey = Buffer.alloc(32, 31);
+    const sessionSecret = "phase-seven-owner-session-secret-is-independent-and-long";
+    let clock = new Date("2026-12-10T12:00:00.000Z");
+    const owner = createOwnerSecurityService({
+      db,
+      ownerEmails: [ownerEmail],
+      encryptionKey,
+      sessionSecret,
+      now: () => new Date(clock)
+    });
+
+    const enrollment = await owner.beginMfaEnrollment({ userId: String(userId), email: ownerEmail });
+    assert.match(enrollment.secret, /^[A-Z2-7]{32}$/);
+    assert.match(enrollment.otpauthUrl, /^otpauth:\/\/totp\//);
+    const pending = await db.collection("owner_mfa").findOne({ userId });
+    assert.equal(pending.state, "pending");
+    assert.equal(pending.encryptedSecret.algorithm, "aes-256-gcm");
+    assert.equal(pending.secret, undefined);
+    assert.notEqual(pending.encryptedSecret.ciphertext, Buffer.from(enrollment.secret).toString("base64"));
+
+    await assert.rejects(
+      owner.getMfaStatus({ userId: String(userId), email: "not-owner@example.test" }),
+      (error) => error.code === "owner_access_denied" && error.statusCode === 403
+    );
+    await assert.rejects(
+      owner.confirmMfaEnrollment({ userId: String(userId), email: ownerEmail, code: "000000" }),
+      (error) => error.code === "owner_mfa_invalid_code" && error.statusCode === 401
+    );
+    const firstCode = totpForTest(enrollment.secret, clock);
+    assert.deepEqual(await owner.confirmMfaEnrollment({ userId: String(userId), email: ownerEmail, code: firstCode }), { enabled: true });
+    assert.equal((await owner.getMfaStatus({ userId: String(userId), email: ownerEmail })).enabled, true);
+
+    await assert.rejects(
+      owner.createOwnerSession({ userId: String(userId), email: ownerEmail, code: firstCode }),
+      (error) => error.code === "owner_mfa_code_replayed" && error.statusCode === 409
+    );
+    clock = new Date(clock.getTime() + 30_000);
+    const secondCode = totpForTest(enrollment.secret, clock);
+    const ownerSession = await owner.createOwnerSession({ userId: String(userId), email: ownerEmail, code: secondCode });
+    assert.equal(ownerSession.owner.email, ownerEmail);
+    assert.equal(ownerSession.token.length, 43);
+    const storedOwnerSession = await db.collection("owner_sessions").findOne({ userId });
+    assert.ok(storedOwnerSession.tokenHash);
+    assert.equal(storedOwnerSession.tokenHash.includes(ownerSession.token), false);
+    assert.deepEqual(
+      await owner.findOwnerSession(ownerSession.token),
+      { userId: String(userId), email: ownerEmail, expiresAt: ownerSession.expiresAt }
+    );
+    assert.equal(await owner.findOwnerSession("invalid-owner-token"), null);
+    assert.equal(await owner.revokeOwnerSession(ownerSession.token), true);
+    assert.equal(await owner.findOwnerSession(ownerSession.token), null);
+    assert.equal(await owner.revokeOwnerSession(ownerSession.token), false);
+
+    clock = new Date(clock.getTime() + 30_000);
+    const thirdCode = totpForTest(enrollment.secret, clock);
+    const expiringSession = await owner.createOwnerSession({ userId: String(userId), email: ownerEmail, code: thirdCode });
+    clock = new Date(expiringSession.expiresAt.getTime() + 1);
+    assert.equal(await owner.findOwnerSession(expiringSession.token), null);
+
+    assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.mfa.enrollment_started" }), 1);
+    assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.mfa.enabled" }), 1);
+    assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.session.issued" }), 2);
+    assert.equal(await db.collection("audit_logs").countDocuments({ actorId: userId, action: "owner.session.revoked" }), 1);
+  } finally {
+    const db = database.getDb();
+    if (db && userId) {
+      await db.collection("owner_mfa").deleteMany({ userId });
+      await db.collection("owner_sessions").deleteMany({ userId });
+      await db.collection("audit_logs").deleteMany({ actorId: userId });
+      await db.collection("users").deleteOne({ _id: userId });
+    }
     await database.close();
   }
 });
