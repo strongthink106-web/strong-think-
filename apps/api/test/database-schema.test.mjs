@@ -399,7 +399,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     await globalLimitedAuth.requestLoginOtp("quota.login@example.test");
     assert.match(deliveredOtp, /^\d{6}$/);
 
-    let dailyClock = new Date("2027-01-06T00:00:00.000Z");
+    let dailyClock = new Date("2027-01-10T00:00:00.000Z");
     const dailyLimitedAuth = createAuthService({
       db,
       mailer: rateMailer,
