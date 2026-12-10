@@ -158,7 +158,7 @@ export function createAuthService({
   async function verifyOtpAndCreateSession({ email, otp, purpose, createUser }) {
     const emailNormalized = validatedEmail(email);
     const verifiedAt = now();
-    if (!/^\\d{6}$/.test(String(otp ?? ""))) throw new AuthError("invalid_or_expired_otp");
+    if (!/^\d{6}$/.test(String(otp ?? ""))) throw new AuthError("invalid_or_expired_otp");
     const record = await otps.findOne({ emailNormalized, purpose });
     if (!record || record.consumedAt || record.expiresAt <= verifiedAt || record.attempts >= maxOtpAttempts) {
       throw new AuthError("invalid_or_expired_otp");
