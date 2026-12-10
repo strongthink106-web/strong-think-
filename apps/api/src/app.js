@@ -194,7 +194,15 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
           return;
         }
         if (request.method === "GET" && pathname === "/auth/me") {
-          const session = await auth.findActiveSession(readSessionCookie(request));
+          if (request.method === "POST" && pathname === "/owner/logout") {
+          const token = readOwnerSessionCookie(request);
+          if (token) await ownerSecurity.revokeOwnerSession(token);
+          response.setHeader("set-cookie", "__Host-stm_owner_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+          sendJson(response, 200, { status: "logged_out", requestId });
+          return;
+        }
+
+        const session = await auth.findActiveSession(readSessionCookie(request));
           if (!session) {
             sendJson(response, 401, { error: "unauthenticated", requestId });
             return;
@@ -270,13 +278,6 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
           const maxAge = Math.max(0, Math.floor((result.expiresAt.getTime() - Date.now()) / 1000));
           response.setHeader("set-cookie", "__Host-stm_owner_session=" + encodeURIComponent(result.token) + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge);
           sendJson(response, 200, { owner: result.owner, expiresAt: result.expiresAt, requestId });
-          return;
-        }
-        if (request.method === "POST" && pathname === "/owner/logout") {
-          const token = readOwnerSessionCookie(request);
-          if (token) await ownerSecurity.revokeOwnerSession(token);
-          response.setHeader("set-cookie", "__Host-stm_owner_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
-          sendJson(response, 200, { status: "logged_out", requestId });
           return;
         }
         sendJson(response, 404, { error: "not_found", requestId });
