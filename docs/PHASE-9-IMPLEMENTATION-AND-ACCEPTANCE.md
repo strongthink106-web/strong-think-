@@ -36,6 +36,15 @@ All persisted lifecycle timestamps are UTC instants. A delayed deletion job does
 - Added `apps/api/test/phase9-atlas-acceptance.test.mjs`. It creates a fresh, random, disposable Atlas database and runs real MongoDB transactions against the retention and backup-manifest services. It covers grace and retention boundaries, duplicate lifecycle creation, legal-hold blocking/release, renewal cancellation, bounded batch purge, object deletion acknowledgement, tenant-A purge versus tenant-B preservation, minimal legal/accounting payment sanitization, restore-tombstone reconciliation, backup registration/checksum/restore evidence/expiry/provider deletion and idempotent repeated deletion.
 - Added the new test to the syntax-check gate. The existing CI workflow requires `MONGODB_TEST_URI`, so the Atlas acceptance test cannot silently skip in CI.
 - The new test has been committed to `production-foundation-audit`; no successful CI result for this new test is claimed until the matching workflow run completes and its logs are inspected.
+- Post-review corrections now serialize all MongoDB transaction operations; no parallel collection counts run on one transaction session.
+- External deletion side effects are no longer performed inside MongoDB transactions. Media deletion first commits a bounded, idempotent pending intent; R2 deletion runs after commit; a second transaction removes metadata and clears the intent. Failed calls retain the intent for safe retry. Legal-hold placement is rejected while that specific irreversible media deletion is pending.
+- Tenant deletion now uses a committed `finalizing` state. The R2 tombstone is written only after the MongoDB finalization intent commits; a second transaction marks the tenant deleted only after tombstone confirmation and a sequential re-check of all purge collections. Retries preserve the original backup-expiry deadline.
+- Restore reconciliation never clears a legal hold, restores held tenants to suspended state, and excludes only platform retention events/jobs from the remaining-data check so completion evidence does not create an endless purge loop.
+- Backup expiry now uses a transactional `deletion_in_progress` claim with a five-minute lease and a stable provider idempotency key. Legal-hold placement updates the same backup manifest documents inside its transaction; this serializes hold placement against deletion claims. Once a provider deletion claim has started, a new hold request for a tenant covered by that backup is explicitly rejected until provider deletion is confirmed or the claim is safely retried. An ambiguous provider failure leaves the manifest in `deletion_in_progress` until lease-based retry confirms deletion; it is not reopened for hold placement.
+- Backup manifests now require non-empty tenant coverage, matching collection counts, index names and per-collection canonical Extended JSON SHA-256 content digests. Restore verification compares document content digests as well as counts and index names.
+- Tombstones are eligible for cleanup only after their 30-day post-deletion deadline, the tenant and retention case are both confirmed deleted, all backup manifests covering that tenant are confirmed deleted, and no legal hold remains. Cleanup is idempotent and runs during runtime reconciliation and scheduled retention sweeps.
+- These are code changes and test additions only. They do not constitute a real R2 round-trip, production write-quiescence proof, tenant-partitioned archive proof, or completed CI run.
+
 - The current Atlas cluster is FREE and the existing shared test database was not used or modified by this work. The acceptance test uses a newly generated database name and drops only that exact database in its `finally` cleanup.
 - The real R2 provider, bucket credentials, multi-instance write-quiescence, production backup scheduling and tenant-partitioned backup archives remain unconfigured. A mocked provider test is not evidence of a real R2 round-trip or production-consistent backup.
 - Phase 10 remains untouched.
@@ -61,7 +70,7 @@ Path: apps/api/src/retention/service.js
 - Preserves a minimal tenant tombstone and retention/legal-hold audit evidence.
 - Does not mark a tenant deleted until all required tenant-scoped purge collections are verified empty (except the documented minimal legal/accounting records and retention-job/audit evidence).
 - Sets the backup-data expiry deadline to 30 days after actual purge completion.
-- Requires an idempotent media-object deletion adapter whenever media metadata exists. It verifies that every original and derived object key was confirmed deleted before removing metadata. Without the adapter, purge fails closed and the tenant remains undeleted.
+- Requires an idempotent media-object deletion adapter whenever media metadata exists. It commits a bounded deletion intent, performs the external object deletion outside the MongoDB transaction, and removes metadata only in a follow-up transaction after every original and derived object key is confirmed deleted. Failed deletion leaves a durable retry intent and blocks legal-hold placement for that in-flight batch. Without the adapter, purge fails closed and the tenant remains undeleted.
 
 ### Backup manifest service
 
@@ -74,17 +83,18 @@ Path: apps/api/src/backup/service.js
 - Confirms backup creation only after a SHA-256 checksum is supplied.
 - Requires an injected restore verifier to produce evidence bound to the exact source backup and isolated target database; a caller-supplied boolean is not accepted.
 - Legal-hold checks are scoped only to tenants actually included in that backup. An unrelated tenant's legal hold does not block expiry.
-- Re-checks legal holds immediately before provider deletion to close the eligibility/deletion race.
+- Serializes legal-hold placement and provider deletion claims through transactional updates to the same backup manifest documents and a durable `deletion_in_progress` lease state.
+- Rejects new legal holds for tenants covered by a backup once its provider deletion claim is in progress; ambiguous provider failures retain the claim until an idempotent retry confirms whether the object is deleted.
 - Requires an injected provider deletion adapter and provider confirmation before a manifest can become deleted.
 - Repeated provider deletion is idempotent when the provider confirms the object is already absent.
-- Persists collection counts and index-name manifests and passes them to the restore verifier for exact structural comparison.
+- Persists collection counts, index-name manifests and canonical Extended JSON SHA-256 digests for each collection; the restore verifier compares the actual restored document content as well as collection counts and index names.
 
 ### R2 and retention runtime
 
 Paths: apps/api/src/storage/r2-object-storage.js, apps/api/src/retention/r2-deletion-adapters.js, apps/api/src/retention/runtime.js
 
 - Adds an AWS Signature V4 S3-compatible Cloudflare R2 client using Node's built-in crypto/fetch APIs; no extra SDK dependency.
-- Adds durable R2 deletion tombstones and a bounded, idempotent media-object deletion adapter.
+- Adds durable R2 deletion tombstones with validated object-key identity, paginated listing and safe expiry removal, plus a bounded, idempotent media-object deletion adapter.
 - Adds a scheduled retention sweep and per-tenant bounded purge-job chaining.
 - On production startup, the retention worker loads external tombstones and reconciles restored tenant data before marking the retention readiness check healthy.
 - Production readiness also includes a separate backup check. It intentionally remains unavailable until the logical backup runtime and write-quiescence adapter are configured and verified.
