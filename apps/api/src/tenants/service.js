@@ -20,7 +20,7 @@ export class TenantError extends Error {
 }
 
 function normalizeName(value) {
-  const name = String(value ?? "").trim().replace(/\\s+/g, " ");
+  const name = String(value ?? "").trim().replace(/\s+/g, " ");
   if (name.length < 2 || name.length > 80) throw new TenantError("invalid_store_name");
   return name;
 }
