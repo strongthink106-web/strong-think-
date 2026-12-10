@@ -142,22 +142,38 @@ export function createOwnerSecurityService({
     const windowMs = 15 * 60 * 1000;
     const start = Math.floor(at.getTime() / windowMs) * windowMs;
     const id = createHmac("sha256", sessionSecret).update("owner-mfa:" + userId + ":" + start).digest("hex");
-    const result = await rateLimits.findOneAndUpdate(
-      { _id: id },
-      { $inc: { count: 1 }, $setOnInsert: { scope: "owner-mfa", windowEndsAt: new Date(start + windowMs), expiresAt: new Date(start + windowMs + 86_400_000), createdAt: at, schemaVersion: 1 } },
-      { upsert: true, returnDocument: "after" }
-    );
+    let result;
+    try {
+      result = await rateLimits.findOneAndUpdate(
+        { _id: id },
+        { $inc: { count: 1 }, $setOnInsert: { scope: "owner-mfa", windowEndsAt: new Date(start + windowMs), expiresAt: new Date(start + windowMs + 86_400_000), createdAt: at, schemaVersion: 1 } },
+        { upsert: true, returnDocument: "after" }
+      );
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      result = await rateLimits.findOneAndUpdate({ _id: id }, { $inc: { count: 1 } }, { returnDocument: "after" });
+    }
     if (result && result.count > 5) throw new OwnerSecurityError("owner_mfa_rate_limited", 429);
   }
 
-  async function writeAudit(actorId, action, at, metadata = {}) {
+  async function writeAudit(actorId, action, at, metadata = {}, session) {
     await audit.insertOne({
       actorId: userObjectId(actorId),
       action,
       metadata,
       createdAt: at,
       schemaVersion: 1
-    });
+    }, session ? { session } : {});
+  }
+
+  async function withOwnerTransaction(work) {
+    const session = db.client?.startSession?.();
+    if (!session) throw new OwnerSecurityError("owner_database_transaction_unavailable", 503);
+    try {
+      return await session.withTransaction(() => work(session));
+    } finally {
+      await session.endSession();
+    }
   }
 
   async function beginMfaEnrollment({ userId, email }) {
