@@ -216,7 +216,7 @@ test("logical archive provider requires write quiescence and creates a checksumm
       const configPath = args[args.indexOf("--config") + 1];
       const configInfo = await stat(configPath);
       assert.equal(configInfo.mode & 0o777, 0o600);
-      assert.match(await readFile(configPath, "utf8"), /uri: "mongodb:\\/\\/test\\.invalid"/);
+      assert.ok((await readFile(configPath, "utf8")).includes('uri: "mongodb://test.invalid"'));
       const archivePath = args[args.indexOf("--archive") + 1];
       await writeFile(archivePath, Buffer.from("isolated-logical-archive-probe"));
     }
