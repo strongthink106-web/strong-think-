@@ -129,5 +129,5 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
     return { state: terminal ? "dead" : "queued", retryAt: terminal ? null : new Date(at.getTime() + delay) };
   }
 
-  return Object.freeze({ enqueue, claimNext, heartbeat, complete, fail });
+  return Object.freeze({ enqueue, claimNext, heartbeat, complete, fail, leaseMs });
 }
