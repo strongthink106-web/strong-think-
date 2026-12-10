@@ -101,7 +101,7 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
       { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
       { $set: { leaseUntil: new Date(at.getTime() + leaseMs), updatedAt: at } }
     );
-    if (result.modifiedCount !== 1) throw new JobLeaseError();
+    if (result.matchedCount !== 1) throw new JobLeaseError();
     return true;
   }
 
