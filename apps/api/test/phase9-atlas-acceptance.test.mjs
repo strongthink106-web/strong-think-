@@ -284,6 +284,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       tenantId: tenantA, productKey: "restored-stale", title: "Must be purged",
       createdAt: now, updatedAt: now, schemaVersion: 1
     });
+    await assert.rejects(
+      retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: new Date(purgeAt.getTime() + 1) }),
+      /restore_reconciliation_required/
+    );
     const reconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 1), maxBatchesPerTenant: 200 });
     assert.equal(reconciliation.reconciled, 1);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "deleted");
