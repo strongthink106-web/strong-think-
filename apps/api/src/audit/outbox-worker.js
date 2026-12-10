@@ -15,12 +15,15 @@ export class OutboxLeaseError extends Error {
   }
 }
 
-export function createOutboxWorker({ db, handlers, workerId, log, now = () => new Date(), leaseMs = 30_000 }) {
+export function createOutboxWorker({ db, handlers, workerId, log, now = () => new Date(), leaseMs = 30_000, pollIntervalMs = 1_000, heartbeatIntervalMs }) {
   if (!db || typeof db.collection !== "function") throw new TypeError("Outbox worker requires MongoDB");
   if (!handlers || typeof handlers !== "object" || Array.isArray(handlers)) throw new TypeError("Outbox worker requires handlers");
   if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) throw new TypeError("Invalid workerId");
   if (!log || typeof log.info !== "function" || typeof log.warn !== "function") throw new TypeError("Outbox worker requires a logger");
   if (!Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 300_000) throw new TypeError("leaseMs must be 5s–5m");
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) throw new TypeError("pollIntervalMs must be 100ms–60s");
+  heartbeatIntervalMs ??= Math.max(500, Math.floor(leaseMs / 3));
+  if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 500 || heartbeatIntervalMs >= leaseMs) throw new TypeError("heartbeatIntervalMs must be below the lease duration");
   const registry = new Map(Object.entries(handlers));
   for (const [type, handler] of registry) {
     if (!/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(type) || typeof handler !== "function") throw new TypeError("Invalid outbox handler");
@@ -49,6 +52,15 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
       },
       { sort: { availableAt: 1, createdAt: 1 }, returnDocument: "after" }
     );
+  }
+
+  async function heartbeat(event) {
+    const at = now();
+    const result = await events.updateOne(
+      { _id: event._id, state: "processing", leaseToken: event.leaseToken, leaseUntil: { $gt: at } },
+      { $set: { leaseUntil: new Date(at.getTime() + leaseMs) } }
+    );
+    if (result.modifiedCount !== 1) throw new OutboxLeaseError();
   }
 
   async function acknowledge(event) {
@@ -84,12 +96,18 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
       log.warn("Outbox event moved to dead-letter state", { eventType: event.eventType, reason: "handler_not_registered" });
       return true;
     }
+    const controller = new AbortController();
+    const heartbeatTimer = setInterval(() => {
+      heartbeat(event).catch(() => controller.abort());
+    }, heartbeatIntervalMs);
+    heartbeatTimer.unref?.();
     try {
       await handler(event.payload, Object.freeze({
         eventId: event.eventId,
         tenantId: event.tenantId ? String(event.tenantId) : null,
         actorId: event.actorId ? String(event.actorId) : null,
-        attempt: event.attempts
+        attempt: event.attempts,
+        signal: controller.signal
       }));
       await acknowledge(event);
       log.info("Outbox event delivered", { eventType: event.eventType, attempt: event.attempts });
@@ -101,9 +119,48 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
         state,
         errorCode: safeCode(error)
       });
+    } finally {
+      clearInterval(heartbeatTimer);
     }
     return true;
   }
 
-  return Object.freeze({ claimNext, acknowledge, reject, runOne });
+  let timer = null;
+  let running = false;
+  let stopping = false;
+  let inFlight = Promise.resolve();
+
+  function schedule() {
+    if (!running || stopping) return;
+    timer = setTimeout(() => {
+      inFlight = runOne()
+        .catch((error) => {
+          log.warn("Outbox worker cycle failed", { errorCode: safeCode(error) });
+          return false;
+        })
+        .finally(() => schedule());
+    }, pollIntervalMs);
+    timer.unref?.();
+  }
+
+  function start() {
+    if (running) return false;
+    if (registry.size === 0) return false;
+    stopping = false;
+    running = true;
+    schedule();
+    log.info("Outbox worker started", { workerId, handlerCount: registry.size });
+    return true;
+  }
+
+  async function stop() {
+    stopping = true;
+    running = false;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    await inFlight;
+    log.info("Outbox worker stopped", { workerId });
+  }
+
+  return Object.freeze({ claimNext, heartbeat, acknowledge, reject, runOne, start, stop });
 }
