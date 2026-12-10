@@ -45,8 +45,11 @@ Unknown paths return HTTP 404 with a stable machine-readable error field and a r
 
 ## Email authentication
 
-- POST /auth/register — accepts email and optional language ("bn" or "en"); sends a 6-digit OTP. OTP lifetime is 10 minutes, resend cooldown is 60 seconds, and verification is limited to five attempts. Requests are limited to 5 per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day using atomic MongoDB counters with hashed bucket keys and TTL cleanup.
-- POST /auth/verify — accepts email and OTP; consumes the OTP once and sets the `__Host-stm_session` Secure, HttpOnly, SameSite=Lax cookie.
+- POST /auth/register — starts signup for a new email address. Accepts email and optional language ("bn" or "en"). Existing accounts receive the same generic accepted response but no registration OTP is sent.
+- POST /auth/verify — verifies a signup OTP, creates the account, consumes the OTP once and sets the `__Host-stm_session` Secure, HttpOnly, SameSite=Lax cookie.
+- POST /auth/login — requests a login OTP for an existing active account. Unknown addresses receive the same generic accepted response but no email is sent.
+- POST /auth/login/verify — verifies a login-purpose OTP for an existing active account and creates a new browser session. Signup-purpose codes cannot be used for login and vice versa.
+- OTP lifetime is 10 minutes, resend cooldown is 60 seconds, and verification is limited to five attempts. Requests are limited to 5 per email/hour, 10 per email/day, 40 platform-wide/hour and 250 platform-wide/day using atomic MongoDB counters with hashed bucket keys and TTL cleanup.
 - GET /auth/me — returns the authenticated account from the server-side session cookie.
 - POST /auth/logout — revokes the current session and clears the cookie.
 - Sessions expire after 30 days. They are browser-cookie sessions, not indefinite sessions.
