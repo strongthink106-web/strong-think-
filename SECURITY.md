@@ -99,7 +99,7 @@ Latest automated branch verification: Run #394 (https://github.com/strongthink10
 - Tenant authorization contexts are minted by the access service and cannot be forged by constructing an object containing a tenantId.
 - Tenant-owned collection access is restricted to an explicit collection allowlist and resource-specific permission mapping.
 - The scoped adapter binds the authorized tenantId to every read/count/write/delete filter and stamps inserts with that server-owned tenantId.
-- Nested tenantId query predicates, tenantId insert/update/rename, and replacement updates are rejected.
+- Nested tenantId query predicates, tenantId insert/update/rename, and replacement updates are rejected. Aggregation pipelines receive a leading tenant match and disallow cross-collection joins, unions, server-side code and write-out stages.
 - Read-only permissions cannot perform mutations. Suspended tenant access is limited to tenant status and data export during the approved retention window.
 - Tenant membership does not grant platform-owner permissions. Owner Super Admin authorization is a separate Phase 7 boundary.
 - Product/order/customer/media HTTP resource endpoints are not implemented yet; each future endpoint must use the scoped adapter or an equivalently reviewed repository.
