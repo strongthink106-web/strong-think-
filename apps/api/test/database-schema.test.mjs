@@ -1243,6 +1243,9 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
 
     const backup = createBackupService({
       db, now,
+      verifyBackup: async ({ backupRef: sourceBackupRef }) => ({
+        exists: true, checksum: sourceBackupRef === backupRef ? "a".repeat(64) : "c".repeat(64)
+      }),
       verifyRestore: async ({ backupRef: sourceBackupRef, targetDatabaseName }) => ({
         passed: true, sourceBackupRef, targetDatabaseName, collectionCount: 3, integrityDigest: "b".repeat(64)
       }),
