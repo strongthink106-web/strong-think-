@@ -145,12 +145,12 @@ export function createLogicalArchiveProvider({
     const directory = await mkdtemp(path.join(tmpdir(), "strong-think-restore-"));
     const archivePath = path.join(directory, "restore.archive.gz");
     const mongoConfigPath = path.join(directory, "mongo-tools.yaml");
-    await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\n", { flag: "wx", mode: 0o600 });
-    await chmod(mongoConfigPath, 0o600);
     const client = new MongoClient(mongoUri, { appName: "strong-think-phase9-restore-verifier", serverSelectionTimeoutMS: 10_000 });
     let connected = false;
     let targetCreated = false;
     try {
+      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\n", { flag: "wx", mode: 0o600 });
+      await chmod(mongoConfigPath, 0o600);
       await pipeline(object.body, createWriteStream(archivePath, { flags: "wx" }));
       const archiveChecksum = await hashFile(archivePath);
       if (typeof expectedChecksum !== "string" || archiveChecksum !== expectedChecksum) throw new Error("restore_archive_checksum_mismatch");
