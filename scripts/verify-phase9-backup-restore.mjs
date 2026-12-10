@@ -17,9 +17,12 @@ const archive = path.join(tempDir, "restore-probe.archive.gz");
 const mongoConfigPath = path.join(tempDir, "mongo-tools.yaml");
 await writeFile(mongoConfigPath, "uri: " + JSON.stringify(uri) + "\n", { flag: "wx", mode: 0o600 });
 await chmod(mongoConfigPath, 0o600);
+assert.equal((await stat(mongoConfigPath)).mode & 0o777, 0o600);
 const client = new MongoClient(uri, { appName: "strong-think-phase9-restore-drill", serverSelectionTimeoutMS: 10_000 });
 
 function run(command, args) {
+  assert.ok(args.includes("--config"));
+  assert.equal(args.some((argument) => argument.includes("mongodb://") || argument.includes("mongodb+srv://")), false);
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
