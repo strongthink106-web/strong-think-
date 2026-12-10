@@ -190,8 +190,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "mid-purge-release", at: purgeAt });
 
     const mediaIndex = retention.purgeCollections.indexOf("media_assets");
+    let batches = 1;
     while ((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).collectionIndex < mediaIndex) {
       await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
+      batches += 1;
     }
     mediaDeleteMode = "fail";
     await assert.rejects(
@@ -199,10 +201,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       /media_deletion_incomplete/
     );
     assert.equal(await db.collection("media_assets").countDocuments({ tenantId: tenantA }), 1);
+    batches += 1;
     mediaDeleteMode = "success";
 
     let completed = false;
-    let batches = 0;
     while (!completed && batches < 200) {
       const result = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
       completed = result.completed === true;
