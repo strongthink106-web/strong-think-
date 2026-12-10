@@ -236,7 +236,7 @@ const indexes = {
   ],
   outbox_events: [
     { key: { eventId: 1 }, name: "uq_outbox_event_id", unique: true },
-    { key: { dedupeKey: 1 }, name: "uq_outbox_dedupe_key", unique: true, partialFilterExpression: { dedupeKey: { $type: "string" } } },
+    { key: { tenantId: 1, dedupeKey: 1 }, name: "uq_outbox_tenant_dedupe_key", unique: true, partialFilterExpression: { dedupeKey: { $type: "string" } } },
     { key: { state: 1, createdAt: 1 }, name: "ix_outbox_state_created" },
     { key: { state: 1, availableAt: 1, createdAt: 1 }, name: "ix_outbox_state_available_created" },
     { key: { state: 1, leaseUntil: 1 }, name: "ix_outbox_state_lease" }
