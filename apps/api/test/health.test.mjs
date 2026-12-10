@@ -377,13 +377,14 @@ test("Owner Super Admin allowlist requires a canonical independent 32-byte MFA e
   const configured = loadConfig({
     APP_ENV: "test",
     SESSION_SECRET: session,
-    OWNER_EMAILS: " Owner@Example.test,second@example.test ",
+    OWNER_EMAILS: " Owner@Example.test ",
     OWNER_MFA_ENCRYPTION_KEY: key
   });
-  assert.deepEqual(configured.ownerEmails, ["owner@example.test", "second@example.test"]);
+  assert.deepEqual(configured.ownerEmails, ["owner@example.test"]);
   assert.equal(configured.ownerMfaEncryptionKey.length, 32);
   assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "not-an-email", OWNER_MFA_ENCRYPTION_KEY: key, SESSION_SECRET: session }), /valid comma-separated email addresses/);
-  assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "owner@example.test,OWNER@example.test", OWNER_MFA_ENCRYPTION_KEY: key, SESSION_SECRET: session }), /duplicate addresses/);
+  assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "owner@example.test,second@example.test", OWNER_MFA_ENCRYPTION_KEY: key, SESSION_SECRET: session }), /single platform-owner account/);
+  assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "owner@example.test,OWNER@example.test", OWNER_MFA_ENCRYPTION_KEY: key, SESSION_SECRET: session }), /single platform-owner account/);
   assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "owner@example.test", SESSION_SECRET: session }), /Base64-encoded 32-byte key/);
   assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "owner@example.test", OWNER_MFA_ENCRYPTION_KEY: key }), /SESSION_SECRET must contain at least 32 characters/);
   assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_MFA_ENCRYPTION_KEY: key }), /cannot be configured without OWNER_EMAILS/);
