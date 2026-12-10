@@ -201,7 +201,7 @@ export function createOwnerSecurityService({
           { $set: pending, $setOnInsert: { createdAt: at } },
           { upsert: true, session }
         );
-        await writeAudit(userId, "owner.mfa.enrollment_started", at, {}, session);
+        await writeAudit(userId, "owner.mfa.enrollment_started", at, { targetType: "owner_account", targetId: String(id), reason: "owner_initiated_mfa_enrollment" }, session);
       });
     } catch (error) {
       if (error?.code === 11000) throw new OwnerSecurityError("owner_mfa_already_enabled", 409);
@@ -233,7 +233,7 @@ export function createOwnerSecurityService({
         { session }
       );
       if (updated.modifiedCount !== 1) throw new OwnerSecurityError("owner_mfa_code_replayed", 409);
-      await writeAudit(userId, "owner.mfa.enabled", at, {}, session);
+      await writeAudit(userId, "owner.mfa.enabled", at, { targetType: "owner_account", targetId: String(id), reason: "owner_verified_totp_factor" }, session);
     });
     return { enabled: true };
   }
@@ -250,6 +250,7 @@ export function createOwnerSecurityService({
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(at.getTime() + sessionTtlMs);
     const tokenHash = createHmac("sha256", sessionSecret).update(token).digest("hex");
+    const ownerSessionId = new ObjectId();
     await withOwnerTransaction(async (session) => {
       const consumed = await mfa.updateOne(
         { _id: record._id, state: "enabled", lastUsedStep: { $lt: step } },
@@ -257,8 +258,8 @@ export function createOwnerSecurityService({
         { session }
       );
       if (consumed.modifiedCount !== 1) throw new OwnerSecurityError("owner_mfa_code_replayed", 409);
-      await sessions.insertOne({ userId: user._id, tokenHash, expiresAt, createdAt: at, schemaVersion: 1 }, { session });
-      await writeAudit(userId, "owner.session.issued", at, {}, session);
+      await sessions.insertOne({ _id: ownerSessionId, userId: user._id, tokenHash, expiresAt, createdAt: at, schemaVersion: 1 }, { session });
+      await writeAudit(userId, "owner.session.issued", at, { targetType: "owner_session", targetId: String(ownerSessionId), reason: "owner_verified_totp_login" }, session);
     });
     return { token, expiresAt, owner: { id: String(user._id), email: user.emailNormalized } };
   }
@@ -289,7 +290,7 @@ export function createOwnerSecurityService({
         { session }
       );
       if (result.modifiedCount !== 1) return false;
-      await writeAudit(String(sessionRecord.userId), "owner.session.revoked", at, {}, session);
+      await writeAudit(String(sessionRecord.userId), "owner.session.revoked", at, { targetType: "owner_session", targetId: String(sessionRecord._id), reason: "owner_requested_logout" }, session);
       return true;
     });
   }
