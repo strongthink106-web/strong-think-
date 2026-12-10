@@ -85,3 +85,48 @@ Tenant authority is derived from the authenticated server-side session user plus
 The access service issues a server-minted context for one explicit permission. Tenant-owned collections are accessed through `collectionForAccess(context, collectionName)`; the adapter scopes reads, counts, aggregations, inserts, updates and deletes to the authorized tenant, prepends a tenant match to aggregation pipelines, blocks cross-collection join/union and write-out stages, and maps each resource collection to its allowed permissions. Do not call raw tenant-owned collections from request handlers.
 
 Read permissions and data-export permission cannot mutate. Suspended tenants retain only tenant-status read and customer data export during retention. Denied membership, role/permission and suspended-tenant access attempts create a `tenant.access.denied` audit record. Audit-write failure never changes the authorization denial; centralized durable audit and alerting are Phase 8. Platform Owner Super Admin permissions are separate and are not granted by tenant membership. Future resource APIs must use the scoped adapter; product, order, customer and media routes are not yet implemented.
+
+
+## Owner Super Admin security foundation (Phase 7)
+
+Owner security endpoints are disabled (HTTP 503) unless the server is configured with both `OWNER_EMAILS` and `OWNER_MFA_ENCRYPTION_KEY`. Owner eligibility is determined by the exact server-side email allowlist and an active verified user account; tenant roles and browser-supplied owner fields are ignored.
+
+All POST requests under `/owner/` require an exact configured Origin. Owner setup and owner-session issuance also require the normal verified account session cookie.
+
+### GET /owner/mfa/status
+
+Returns MFA status for an allowlisted owner account. Requires the normal `__Host-stm_session` cookie.
+
+### POST /owner/mfa/enroll
+
+Creates a pending TOTP enrollment and returns the secret and `otpauth://` URI once. The secret is stored only as AES-256-GCM ciphertext. Enrollment expires after 10 minutes. Requires the normal account session and an allowlisted owner email.
+
+### POST /owner/mfa/confirm
+
+JSON body: `{"code":"123456"}`
+
+Confirms the pending TOTP enrollment. The six-digit RFC 6238 code is accepted only once; replayed codes are rejected. Requires the normal account session and exact Origin.
+
+### POST /owner/session
+
+JSON body: `{"code":"123456"}`
+
+Requires a normal verified account session plus a valid TOTP code. Issues a separate owner session cookie named `__Host-stm_owner_session`. It is Secure, HttpOnly, SameSite=Strict, Path=/, and has a fixed eight-hour server-enforced expiry. Owner tokens are stored only as HMAC hashes.
+
+### GET /owner/me
+
+Validates the independent owner session and returns the owner identity. Does not accept a customer session as a substitute.
+
+### POST /owner/logout
+
+Revokes the current owner session and clears the owner cookie. Requires exact Origin but does not depend on the customer session remaining active.
+
+### Required hosting configuration
+
+- `OWNER_EMAILS`: comma-separated exact verified owner account email addresses.
+- `OWNER_MFA_ENCRYPTION_KEY`: canonical Base64 encoding of exactly 32 random bytes; independent from all other secrets.
+- `SESSION_SECRET`: existing independent 32+ character session secret.
+
+Generate and store these only in the hosting secret manager. Never paste the values into chat, source control, or logs. Do not configure the owner allowlist until the correct owner account has been verified.
+
+These endpoints are a security foundation, not the Owner Panel business API. Tenant management, payment approval, subscription operations, emergency controls and the Owner UI remain later work.
