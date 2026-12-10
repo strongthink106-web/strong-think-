@@ -34,8 +34,8 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
 
   async function enqueue({ jobType, payload = {}, tenantId, idempotencyKey, runAt = now(), maxAttempts = DEFAULT_MAX_ATTEMPTS }) {
     if (typeof jobType !== "string" || !JOB_TYPE.test(jobType) || jobType.length > 100) throw new TypeError("Invalid jobType");
-    if (typeof idempotencyKey !== "string" || idempotencyKey.length < 8 || idempotencyKey.length > 160) {
-      throw new TypeError("A bounded idempotencyKey is required");
+    if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(idempotencyKey)) {
+      throw new TypeError("A bounded, non-sensitive idempotencyKey is required");
     }
     if (!(runAt instanceof Date) || !Number.isFinite(runAt.getTime())) throw new TypeError("runAt must be a valid Date");
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) throw new TypeError("maxAttempts must be 1–20");
@@ -159,11 +159,40 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
 
   async function complete({ jobId, leaseToken, at = now() }) {
     const id = asObjectId(jobId);
-    const result = await jobs.updateOne(
-      { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
-      { $set: { state: "succeeded", completedAt: at, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
-    );
-    if (result.modifiedCount !== 1) throw new JobLeaseError();
+    const session = db.client?.startSession?.();
+    if (!session) throw new JobLeaseError("job_transaction_unavailable");
+    try {
+      await session.withTransaction(async () => {
+        const job = await jobs.findOne(
+          { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
+          { session }
+        );
+        if (!job) throw new JobLeaseError();
+        const result = await jobs.updateOne(
+          { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
+          { $set: { state: "succeeded", completedAt: at, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } },
+          { session }
+        );
+        if (result.modifiedCount !== 1) throw new JobLeaseError();
+        const metadata = { jobType: job.jobType, attempt: job.attempts };
+        await audit.append({
+          actorType: "system",
+          tenantId: job.tenantId,
+          action: "background_job.succeeded",
+          metadata,
+          session
+        });
+        await audit.recordEvent({
+          eventType: "background_job.succeeded",
+          tenantId: job.tenantId,
+          payload: metadata,
+          dedupeKey: "phase8-background-job:success:" + String(id) + ":" + String(job.attempts),
+          session
+        });
+      });
+    } finally {
+      await session.endSession();
+    }
     return true;
   }
 
