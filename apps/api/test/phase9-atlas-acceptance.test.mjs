@@ -45,6 +45,12 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     },
     async list() {
       return [...tombstones.values()].map((entry) => structuredClone(entry));
+    },
+    async remove({ tenantId, lifecycleKey }) {
+      const existing = tombstones.get(tenantId);
+      if (!existing || existing.lifecycleKey !== lifecycleKey) return { alreadyAbsent: true };
+      tombstones.delete(tenantId);
+      return { deleted: true };
     }
   };
 
@@ -373,6 +379,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(expiresAt.getTime() + 5 * 60 * 1000 + 1) })).state, "deleted");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(expiresAt.getTime() + 6 * 60 * 1000) })).duplicate, true);
     assert.equal(backupDeleteCalls, 2, "provider delete should be retried once after its lease expires, then idempotently stop");
+    const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) });
+    assert.equal(tombstoneCleanup.removed, 2, "expired tombstones may be removed only after every included backup is confirmed deleted");
+    assert.equal(tombstones.size, 0);
 
     assert.ok(batches > 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
