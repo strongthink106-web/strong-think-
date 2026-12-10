@@ -963,6 +963,7 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     const firstClaim = claimA ?? claimB;
     assert.ok(firstClaim);
     assert.equal(Boolean(claimA) && Boolean(claimB), false);
+    assert.equal(await queue.heartbeat({ jobId: firstClaim._id, leaseToken: firstClaim.leaseToken }), true);
     await assert.rejects(
       queue.complete({ jobId: firstClaim._id, leaseToken: "wrong-lease-token" }),
       (error) => error instanceof JobLeaseError
