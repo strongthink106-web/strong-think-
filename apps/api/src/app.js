@@ -90,7 +90,7 @@ function readSessionCookie(request) {
   return "";
 }
 
-export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth }) {
+export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants }) {
   if (!config || !log) throw new TypeError("createApp requires validated config and a logger");
 
   return createServer(async (request, response) => {
@@ -188,6 +188,60 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
         sendJson(response, status, { error: code, requestId });
         return;
       }
+    }
+
+    if (pathname === "/tenants" || pathname.startsWith("/tenants/")) {
+      if (!auth || !tenants) {
+        sendJson(response, 503, { error: "tenant_service_unavailable", requestId });
+        return;
+      }
+      if (request.method === "POST" && pathname === "/tenants" && parseJsonBody(requestBody) === null) {
+        sendJson(response, 400, { error: "invalid_json", requestId });
+        return;
+      }
+      try {
+        const session = await auth.findActiveSession(readSessionCookie(request));
+        if (!session) {
+          sendJson(response, 401, { error: "unauthenticated", requestId });
+          return;
+        }
+        if (request.method === "GET" && pathname === "/tenants") {
+          const items = await tenants.listTenantsForUser(session.userId);
+          sendJson(response, 200, { items, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/tenants") {
+          const body = parseJsonBody(requestBody);
+          const tenant = await tenants.createTenant({
+            ownerUserId: session.userId,
+            name: body.name,
+            slug: body.slug,
+            category: body.category
+          });
+          sendJson(response, 201, { tenant, requestId });
+          return;
+        }
+        const match = pathname.match(/^\\/tenants\\/([a-f0-9]{24})$/i);
+        if (request.method === "GET" && match) {
+          const tenant = await tenants.getTenantForUser({
+            ownerUserId: session.userId,
+            tenantId: match[1]
+          });
+          if (!tenant) {
+            sendJson(response, 404, { error: "tenant_not_found", requestId });
+            return;
+          }
+          sendJson(response, 200, { tenant, requestId });
+          return;
+        }
+        sendJson(response, 404, { error: "not_found", requestId });
+      } catch (error) {
+        const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+        const code = typeof error?.code === "string" && /^[a-z0-9_]+$/.test(error.code) ? error.code : "tenant_operation_failed";
+        if (status >= 500) log.error("Tenant operation failed", { requestId, errorName: error?.name ?? "Error" });
+        sendJson(response, status, { error: code, requestId });
+      }
+      return;
     }
 
     if (request.method === "GET" && pathname === "/healthz") {
