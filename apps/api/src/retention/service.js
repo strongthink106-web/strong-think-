@@ -159,6 +159,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         await session.withTransaction(async () => {
           const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
           if (!record) throw new Error("retention_case_not_found");
+          if (!held && record.legalHoldMarkerPlacedAt instanceof Date && record.legalHoldMarkerPlacedAt > at) {
+            throw new Error("newer_legal_hold_exists");
+          }
           if (held && record.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
           if (held) {
             const deletionInProgress = await backupManifests.findOne(
