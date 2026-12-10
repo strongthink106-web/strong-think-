@@ -1098,6 +1098,12 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     assert.equal(await worker.runOne(), true);
     assert.equal(handled, 1);
     assert.equal(await db.collection("background_jobs").countDocuments({ jobType: "test.worker", state: "succeeded" }), 1);
+    assert.equal(await db.collection("audit_logs").countDocuments({
+      tenantId: { $exists: false }, action: "background_job.succeeded", "metadata.jobType": "test.worker"
+    }), 1);
+    assert.equal(await db.collection("outbox_events").countDocuments({
+      tenantId: { $exists: false }, eventType: "background_job.succeeded", "payload.jobType": "test.worker"
+    }), 1);
     assert.equal(await db.collection("background_jobs").countDocuments({ _id: new ObjectId(enqueued.id), state: "dead" }), 1);
   } finally {
     const db = database.getDb();
