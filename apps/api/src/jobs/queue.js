@@ -66,12 +66,51 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
     }
   }
 
+  async function closeExhaustedLease(at) {
+    const session = db.client?.startSession?.();
+    if (!session) throw new JobLeaseError("job_transaction_unavailable");
+    let closedJob = null;
+    try {
+      await session.withTransaction(async () => {
+        const job = await jobs.findOneAndUpdate(
+          { state: "running", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
+          {
+            $set: { state: "dead", failedAt: at, lastErrorCode: "job_lease_exhausted", updatedAt: at },
+            $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" }
+          },
+          { sort: { leaseUntil: 1, createdAt: 1 }, returnDocument: "after", session }
+        );
+        if (!job) return;
+        const metadata = { jobType: job.jobType, attempt: job.attempts, errorCode: "job_lease_exhausted" };
+        await audit.append({
+          actorType: "system",
+          tenantId: job.tenantId,
+          action: "background_job.dead",
+          metadata,
+          session
+        });
+        await audit.recordEvent({
+          eventType: "background_job.dead",
+          tenantId: job.tenantId,
+          payload: metadata,
+          dedupeKey: "phase8-background-job:lease-exhausted:" + String(job._id) + ":" + String(job.attempts),
+          session
+        });
+        closedJob = job;
+      });
+    } finally {
+      await session.endSession();
+    }
+    return closedJob;
+  }
+
   async function claimNext({ workerId, at = now() }) {
     if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) throw new TypeError("Invalid workerId");
-    await jobs.updateMany(
-      { state: "running", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
-      { $set: { state: "dead", failedAt: at, lastErrorCode: "job_lease_exhausted", updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
-    );
+    // Bound cleanup work per poll so a large dead-letter backlog cannot starve
+    // runnable jobs. Each terminal transition and its audit/outbox records commit atomically.
+    for (let processed = 0; processed < 25; processed += 1) {
+      if (!await closeExhaustedLease(at)) break;
+    }
     const leaseToken = randomBytes(24).toString("base64url");
     const job = await jobs.findOneAndUpdate(
       {
