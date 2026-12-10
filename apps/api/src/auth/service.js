@@ -252,9 +252,10 @@ export function createAuthService({
   async function revokeSession(sessionToken) {
     if (typeof sessionToken !== "string" || sessionToken.length < 32) return false;
     const tokenHash = hashSessionToken(sessionToken, sessionSecret);
+    const revokedAt = now();
     const result = await sessions.updateOne(
-      { tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: now() } },
-      { $set: { revokedAt: now() } }
+      { tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: revokedAt } },
+      { $set: { revokedAt } }
     );
     return result.modifiedCount === 1;
   }
