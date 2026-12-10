@@ -170,6 +170,8 @@ const definitions = {
       backupRetentionEndsAt: date,
       legalHold: bool,
       legalHoldReasonCode: string,
+      legalHoldMarkerPlacedAt: date,
+      legalHoldMarkerReleasedAt: date,
       collectionIndex: { bsonType: "int", minimum: 0 },
       mediaDeletionPending: {
         bsonType: "object",
