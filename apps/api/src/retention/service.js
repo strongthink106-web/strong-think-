@@ -192,7 +192,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (index >= PURGE_COLLECTIONS.length) {
           const remaining = await countRemainingTenantRecords(db, tenant, session);
           if (remaining !== 0) throw new Error("tenant_purge_incomplete");
-          const backupRetentionEndsAt = new Date(at.getTime() + 30 * DAY_MS);
+          const backupRetentionEndsAt = record.state === "finalizing" && record.backupRetentionEndsAt instanceof Date
+            ? record.backupRetentionEndsAt
+            : new Date(at.getTime() + 30 * DAY_MS);
           if (record.state !== "finalizing") {
             const finalizing = await cases.updateOne(
               { _id: record._id, state: "deleting", legalHold: false, collectionIndex: PURGE_COLLECTIONS.length },
