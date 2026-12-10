@@ -203,3 +203,40 @@ test("OTP delivery failures return a safe 503 response without provider details"
     assert.equal(JSON.stringify(payload).includes("SMTP password"), false);
   });
 });
+
+
+test("login OTP request and verification create the same secure browser session", async () => {
+  let requested;
+  const auth = {
+    requestLoginOtp: async (email, language) => {
+      requested = { email, language };
+      return { accepted: true, expiresInSeconds: 600 };
+    },
+    verifyLoginOtp: async ({ email, otp }) => ({
+      user: { id: "existing-user-1", email },
+      sessionToken: "l".repeat(43),
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+    })
+  };
+  await withAuthServer(auth, async (base) => {
+    const request = await fetch(base + "/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "existing@example.test", language: "bn" })
+    });
+    assert.equal(request.status, 202);
+    assert.equal((await request.json()).status, "verification_sent");
+    assert.deepEqual(requested, { email: "existing@example.test", language: "bn" });
+
+    const verify = await fetch(base + "/auth/login/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "existing@example.test", otp: "123456" })
+    });
+    assert.equal(verify.status, 200);
+    assert.deepEqual((await verify.json()).user, { id: "existing-user-1", email: "existing@example.test" });
+    assert.match(verify.headers.get("set-cookie"), /__Host-stm_session=/);
+    assert.match(verify.headers.get("set-cookie"), /HttpOnly/);
+    assert.match(verify.headers.get("set-cookie"), /Secure/);
+  });
+});
