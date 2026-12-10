@@ -169,7 +169,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           { _id: renewalId, tenantId: tenant, status: "active", expiresAt: { $gt: at } },
           { session }
         );
-        if (!renewal || !(renewal.createdAt instanceof Date) || renewal.createdAt < record.suspendedAt) {
+        if (!renewal || !(renewal.renewedAt instanceof Date) || renewal.renewedAt < record.suspendedAt) {
           throw new Error("verified_renewal_subscription_required");
         }
         const changed = await tenants.updateOne(
