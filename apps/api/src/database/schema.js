@@ -114,7 +114,10 @@ const definitions = {
     required: [...tenantOwned.required, "orderNumber", "status", "createdAt"],
     properties: { ...tenantOwned.properties, orderNumber: string, status: string, totalMinor: number }
   },
-  subscriptions: tenantOwned,
+  subscriptions: {
+    ...tenantOwned,
+    properties: { ...tenantOwned.properties, renewedAt: date }
+  },
   payment_records: {
     ...tenantOwned,
     required: [...tenantOwned.required, "paymentReference", "status"],
