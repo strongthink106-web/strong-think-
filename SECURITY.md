@@ -117,3 +117,17 @@ Latest automated branch verification: Run #394 (https://github.com/strongthink10
 - Read-only permissions cannot perform mutations. Suspended tenant access is limited to tenant status and data export during the approved retention window.
 - Tenant membership does not grant platform-owner permissions. Owner Super Admin authorization is a separate Phase 7 boundary.
 - Product/order/customer/media HTTP resource endpoints are not implemented yet; each future endpoint must use the scoped adapter or an equivalently reviewed repository.
+
+
+## Phase 8 audit, outbox and background execution foundation
+
+- Audit events are written through a centralized insert-only service. Actor type, action names and metadata are validated; sensitive metadata key names are rejected and metadata values are bounded scalar fields. The service intentionally exposes no update/delete method. This is an application-level append-only interface, not cryptographic tamper evidence or protection against privileged database operators.
+- Tenant provisioning audit records and `tenant.created` outbox events are committed in the same MongoDB transaction as tenant, membership, store and settings creation.
+- Owner MFA and Owner session lifecycle audit records and outbox events are committed in the same transaction as the corresponding security state change. Audit/outbox write failure aborts the state-changing transaction.
+- Outbox events have unique event IDs, optional unique deduplication keys, bounded metadata payloads, persistent state, attempt counters, availability times, leases and dead-letter handling. Delivery is at-least-once; every registered handler must be idempotent because a worker can crash after performing an external side effect but before acknowledging the event.
+- Background jobs require an idempotency key and an explicitly registered handler. MongoDB atomic claims use an expiring random lease token; only the current lease holder can heartbeat, complete or fail a job. Expired leases can be reclaimed. Retries use capped exponential backoff and terminal failures enter a retained dead-letter state.
+- Workers never execute job code supplied by a browser, tenant or database payload. Job types map only to server-registered handlers. Unknown job types are rejected to dead-letter state.
+- Outbox and job payload metadata is bounded and rejects sensitive field names. Do not place OTPs, credentials, access tokens, raw email/phone/address, or full customer records in audit/outbox/job payloads; store references and fetch authorized data at execution time.
+- The queue and outbox worker modules are foundations for later registered handlers. No Owner notification recipient/category/severity controls or live incident-email delivery are claimed in Phase 8; those controls are scheduled for Phase 15. Do not enable a worker handler until its idempotency, retry, timeout, tenant scope and side-effect behavior are reviewed.
+- Delivery is not exactly-once. External side effects require provider idempotency keys or a reconciliation strategy. A job handler must be safe to run more than once.
+- Dead-letter records are retained for operator investigation; no automatic destructive cleanup is configured in this phase.
