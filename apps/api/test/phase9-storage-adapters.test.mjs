@@ -312,7 +312,7 @@ test("retention runtime reconciles tombstones but does not start destructive pur
   assert.equal(started.started, true);
   assert.equal(started.purgeEnabled, false);
   assert.deepEqual(started.restoreReconciliation, {
-    examined: 0, reconciled: 0, alreadyConsistent: 0, pending: []
+    examined: 0, reconciled: 0, alreadyConsistent: 0, legalHoldsRestored: 0, pending: []
   });
   assert.equal(jobWrites, 0, "no retention sweep job may be enqueued while purge is disabled");
   assert.equal(await runtime.stop(), true);
