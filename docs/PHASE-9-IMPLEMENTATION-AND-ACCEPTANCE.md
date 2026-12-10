@@ -35,6 +35,7 @@ Path: apps/api/src/retention/service.js
 
 - Requires transactional MongoDB.
 - Rejects suspension before grace end.
+- Requires a subscription record, verifies the subscription expiry timestamp, rejects still-active subscriptions, and requires graceEndsAt to equal expiry plus exactly seven days.
 - Uses unique tenant/lifecycle keys and transaction-backed state transitions.
 - Suspends only an active tenant.
 - Supports idempotent suspension-case creation.
@@ -99,7 +100,15 @@ Therefore, no Atlas-managed production backup policy or production restore drill
 
 A database-scoped mongodump without --oplog is not a point-in-time consistent backup if writes continue during the dump. --oplog requires a full replica-set dump and cannot be combined with --db; dumping the current shared cluster would also include unrelated databases. Do not present a plain database dump as a production-consistent backup.
 
-The R2 adapter and logical archive provider now exist in code, but production R2 credentials/bucket are not configured. The logical archive provider also requires a production write-quiescence implementation that pauses all application and worker writes across every API instance while the database-scoped dump runs. That gate is not yet implemented or wired. The server therefore keeps the production backup readiness check unavailable. General media upload, compression and quota management remain Phase 10 and are not being implemented here.
+The R2 adapter and logical archive provider now exist in code, but production R2 credentials/bucket are not configured. The logical archive provider also requires a production write-quiescence implementation that pauses all application and worker writes across every API instance while the database-scoped dump runs. That gate is not yet implemented or wired. The server therefore keeps the production backup readiness check unavailable.
+
+The current logical archive is database-wide and its manifest includes every non-deleted tenant. A legal hold on one tenant therefore blocks expiry of that entire archive, which would retain unrelated tenants' data beyond their retention deadline. This is not acceptable for launch. Before production, backup objects must be partitioned per tenant (plus a separate platform-only archive), or the held tenant must be extracted into a separately protected legal-hold archive before the shared archive expires. The current full-database provider is a development foundation only and cannot pass the legal-hold isolation acceptance gate.
+
+Atlas offers an optional M0 backup subscription in private preview: one daily snapshot retaining the last four snapshots, billed at $0.10/day up to $3/month per Free cluster, with a payment method required. Availability is gradual and the option may not appear. It has no custom backup schedule. This is a possible temporary fallback, not an approved or enabled service.
+
+R2 Standard currently includes 10 GB-month storage, 1 million Class A requests, 10 million Class B requests and free egress each month. Usage above those allowances is billed. R2 encrypts stored objects at rest automatically and uses TLS in transit. The R2 path is the preferred low-cost option if the archive stays within the free allowance, but it still requires owner-created bucket credentials, a write-quiescence gate and an approved backup schedule. No paid service has been enabled.
+
+General media upload, compression and quota management remain Phase 10 and are not being implemented here.
 
 RPO and RTO have not been approved. They must be recorded before production backup policy selection; no targets are invented in code.
 
@@ -126,7 +135,7 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 
 | Requirement | Status | Evidence / blocker |
 |---|---|---|
-| Retention timer and state transitions | Implemented; Atlas integration re-run pending | retention/service.js |
+| Retention timer and state transitions | Implemented; Atlas integration re-run pending | retention/service.js; exact subscription-expiry + 7-day grace gate |
 | Legal hold and renewal safety | Implemented; Atlas integration re-run pending | Tenant-scoped transactional case operations |
 | Resumable bounded tenant purge | Implemented; expanded negative tests pending | Persisted collection cursor and batch limit |
 | Business record deletion | Implemented in code; expanded Atlas evidence pending | Includes orders/subscriptions and tenant-scoped operational records |
@@ -136,7 +145,8 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Restore verifier | Implemented as an injected evidence contract | Isolated Atlas mongodump/mongorestore CI drill must pass; production R2 archive restore remains pending |
 | Provider backup deletion | Implemented as an injected provider contract | Provider credentials and real storage are not configured |
 | Atlas-managed backup policy | Blocked | Current cluster is FREE; no backup policy is enabled/available |
-| Production backup/restore drill | Not Verified | Requires approved R2 bucket/credentials, write-quiescence gate and real provider round-trip |
+| Production backup/restore drill | Not Verified | Requires approved R2 bucket/credentials, write-quiescence gate, tenant-partitioned archives and real provider round-trip |
+| Legal-hold backup isolation | Blocked | Current full-database archive lets one tenant's legal hold retain unrelated tenant data; per-tenant archive partitioning is required |
 | RPO/RTO | Blocked on owner decision | No approved targets |
 | Backup restore reconciliation | Implemented in code; external provider verification pending | R2 tombstones and restore-reconciliation path are implemented; real R2 test remains pending |
 | Phase 9 Acceptance Gate | NOT PASSED | Do not begin Phase 10 |
