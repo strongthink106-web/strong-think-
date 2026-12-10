@@ -47,19 +47,24 @@ function assertSafeUpdate(update) {
     throw new TypeError("Tenant scope cannot be renamed");
   }
 }
-function scopedCollection(collection, tenantId) {
+function scopedCollection(collection, tenantId, canWrite) {
   const filter = (criteria) => tenantScopedFilter(tenantId, criteria ?? {});
+  const assertWritable = () => {
+    if (!canWrite) throw new TenantAccessError("tenant_write_permission_required", 403);
+  };
   return Object.freeze({
     find: (criteria = {}, options = {}) => collection.find(filter(criteria), options),
     findOne: (criteria = {}, options = {}) => collection.findOne(filter(criteria), options),
     countDocuments: (criteria = {}, options = {}) => collection.countDocuments(filter(criteria), options),
     distinct: (field, criteria = {}, options = {}) => collection.distinct(field, filter(criteria), options),
     insertOne: (document, options = {}) => {
+      assertWritable();
       if (!document || typeof document !== "object" || Array.isArray(document)) throw new TypeError("Tenant-scoped insert requires a document");
       assertNoTenantScope(document, "document");
       return collection.insertOne({ ...document, tenantId }, options);
     },
     insertMany: (documents, options = {}) => {
+      assertWritable();
       if (!Array.isArray(documents) || documents.length === 0) throw new TypeError("Tenant-scoped insertMany requires documents");
       for (const document of documents) {
         if (!document || typeof document !== "object" || Array.isArray(document)) throw new TypeError("Tenant-scoped insert requires documents");
@@ -67,10 +72,10 @@ function scopedCollection(collection, tenantId) {
       }
       return collection.insertMany(documents.map((document) => ({ ...document, tenantId })), options);
     },
-    updateOne: (criteria, update, options = {}) => { assertSafeUpdate(update); return collection.updateOne(filter(criteria), update, options); },
-    updateMany: (criteria, update, options = {}) => { assertSafeUpdate(update); return collection.updateMany(filter(criteria), update, options); },
-    deleteOne: (criteria, options = {}) => collection.deleteOne(filter(criteria), options),
-    deleteMany: (criteria, options = {}) => collection.deleteMany(filter(criteria), options)
+    updateOne: (criteria, update, options = {}) => { assertWritable(); assertSafeUpdate(update); return collection.updateOne(filter(criteria), update, options); },
+    updateMany: (criteria, update, options = {}) => { assertWritable(); assertSafeUpdate(update); return collection.updateMany(filter(criteria), update, options); },
+    deleteOne: (criteria, options = {}) => { assertWritable(); return collection.deleteOne(filter(criteria), options); },
+    deleteMany: (criteria, options = {}) => { assertWritable(); return collection.deleteMany(filter(criteria), options); }
   });
 }
 
@@ -105,7 +110,8 @@ export function createTenantAccessService({ db }) {
       throw new TenantAccessError("tenant_collection_not_allowed", 403);
     }
     if (requiredPermission && context.permission !== requiredPermission) throw new TenantAccessError("tenant_permission_mismatch", 403);
-    return scopedCollection(db.collection(collectionName), context.tenantId);
+    const canWrite = !context.permission.endsWith(":read") && context.permission !== "data:export" && context.permission !== "tenant:read";
+    return scopedCollection(db.collection(collectionName), context.tenantId, canWrite);
   }
   return Object.freeze({ authorizeTenantAccess, collectionForAccess });
 }
