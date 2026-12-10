@@ -8,6 +8,7 @@ import { createResendMailer } from "./auth/resend-mailer.js";
 import { createSmtpMailer } from "./auth/smtp-mailer.js";
 import { createTenantService, TenantError } from "./tenants/service.js";
 import { createOwnerSecurityService, OwnerSecurityError } from "./owner/security.js";
+import { createRetentionRuntime } from "./retention/runtime.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -18,6 +19,13 @@ const database = createDatabase({
 let authService = null;
 let tenantService = null;
 let ownerSecurityService = null;
+let retentionRuntime = null;
+let retentionReady = false;
+const readiness = async () => {
+  const checks = await database.readiness();
+  checks.retention = retentionReady ? "ok" : "unavailable";
+  return checks;
+};
 const authUnavailable = () => new AuthError("authentication_unavailable", 503);
 const tenantUnavailable = () => new TenantError("tenant_service_unavailable", 503);
 const ownerSecurityUnavailable = () => new OwnerSecurityError("owner_security_unavailable", 503);
@@ -45,7 +53,7 @@ const ownerSecurity = Object.freeze({
 const server = createApp({
   config,
   log: logger,
-  readiness: database.readiness,
+  readiness,
   auth,
   tenants,
   ownerSecurity
@@ -65,8 +73,8 @@ server.listen(config.port, config.host, () => {
 
   if (config.mongodbUri) {
     database.connect()
-      .then((db) => ensureDatabaseSchema(db))
-      .then((result) => {
+      .then(async (db) => {
+        const result = await ensureDatabaseSchema(db);
         database.markSchemaReady();
         tenantService = createTenantService({ db, platformBaseDomain: config.platformBaseDomain });
         if (config.ownerEmails.length) {
@@ -92,6 +100,22 @@ server.listen(config.port, config.host, () => {
           logger.info("Email OTP authentication is configured", { provider: config.emailProvider });
         } else {
           logger.warn("Email OTP authentication is disabled; configure either Resend or secure SMTP email settings");
+        }
+        if (config.r2Configured) {
+          retentionRuntime = createRetentionRuntime({
+            db,
+            r2Config: config.r2,
+            log: logger,
+            workerId: "stm-retention-" + process.pid
+          });
+          const retentionStart = await retentionRuntime.start();
+          retentionReady = true;
+          logger.info("Phase 9 retention and restore-reconciliation worker started", {
+            restoredTenantsReconciled: retentionStart.restoreReconciliation.reconciled,
+            restoredTenantsPending: retentionStart.restoreReconciliation.pending.length
+          });
+        } else {
+          logger.warn("Phase 9 retention worker is disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
         }
         logger.info("MongoDB schema is ready", result);
       })
@@ -119,6 +143,8 @@ function shutdown(signal) {
   server.close(async (error) => {
     clearTimeout(forceExit);
     try {
+      await retentionRuntime?.stop();
+      retentionReady = false;
       await database.close();
     } catch {
       logger.error("MongoDB shutdown failed");
