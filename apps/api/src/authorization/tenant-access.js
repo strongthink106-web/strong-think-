@@ -2,82 +2,110 @@ import { ObjectId } from "mongodb";
 
 const ROLE_PERMISSIONS = Object.freeze({
   owner: new Set([
-    "tenant:read",
-    "tenant:update",
-    "store:read",
-    "store:update",
-    "catalog:read",
-    "catalog:write",
-    "orders:read",
-    "orders:manage",
-    "settings:read",
-    "settings:write",
-    "integrations:manage",
-    "media:manage",
-    "data:export"
+    "tenant:read", "tenant:update", "store:read", "store:update",
+    "catalog:read", "catalog:write", "orders:read", "orders:manage",
+    "customers:read", "customers:manage", "inventory:read", "inventory:manage",
+    "settings:read", "settings:write", "integrations:read", "integrations:manage",
+    "media:read", "media:manage", "analytics:read", "data:export"
   ])
 });
+const SUSPENDED_READ_PERMISSIONS = new Set(["tenant:read", "data:export"]);
+const contexts = new WeakSet();
 
 export class TenantAccessError extends Error {
   constructor(code = "tenant_access_denied", statusCode = 403) {
-    super(code);
-    this.name = "TenantAccessError";
-    this.code = code;
-    this.statusCode = statusCode;
+    super(code); this.name = "TenantAccessError"; this.code = code; this.statusCode = statusCode;
   }
 }
-
 function asObjectId(value) {
   if (value instanceof ObjectId) return value;
-  if (typeof value !== "string" || !ObjectId.isValid(value)) {
-    throw new TenantAccessError("tenant_not_found", 404);
-  }
+  if (typeof value !== "string" || !/^[a-f0-9]{24}$/i.test(value)) throw new TenantAccessError("tenant_not_found", 404);
   return new ObjectId(value);
 }
-
+function assertNoTenantScope(value, path = "filter") {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) { for (let i = 0; i < value.length; i += 1) assertNoTenantScope(value[i], path + "[" + i + "]"); return; }
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "tenantId" || key.startsWith("tenantId.")) throw new TypeError("Tenant scope is server-controlled and cannot appear in " + path);
+    assertNoTenantScope(child, path + "." + key);
+  }
+}
 export function tenantScopedFilter(tenantId, criteria = {}) {
   const scopedTenantId = asObjectId(tenantId);
-  if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) {
-    throw new TypeError("Tenant query criteria must be an object");
-  }
-  if (Object.hasOwn(criteria, "tenantId")) {
-    throw new TypeError("Tenant scope cannot be overridden by query criteria");
-  }
+  if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) throw new TypeError("Tenant query criteria must be an object");
+  assertNoTenantScope(criteria);
   return { ...criteria, tenantId: scopedTenantId };
+}
+function assertSafeUpdate(update) {
+  if (!update || typeof update !== "object" || Array.isArray(update) || Object.keys(update).length === 0 ||
+      Object.keys(update).some((operator) => !operator.startsWith("$"))) {
+    throw new TypeError("Tenant-scoped writes require an operator update; replacements are not allowed");
+  }
+  assertNoTenantScope(update, "update");
+  if (update.$rename && Object.values(update.$rename).some((target) =>
+    typeof target === "string" && (target === "tenantId" || target.startsWith("tenantId.")))) {
+    throw new TypeError("Tenant scope cannot be renamed");
+  }
+}
+function scopedCollection(collection, tenantId) {
+  const filter = (criteria) => tenantScopedFilter(tenantId, criteria ?? {});
+  return Object.freeze({
+    find: (criteria = {}, options = {}) => collection.find(filter(criteria), options),
+    findOne: (criteria = {}, options = {}) => collection.findOne(filter(criteria), options),
+    countDocuments: (criteria = {}, options = {}) => collection.countDocuments(filter(criteria), options),
+    distinct: (field, criteria = {}, options = {}) => collection.distinct(field, filter(criteria), options),
+    insertOne: (document, options = {}) => {
+      if (!document || typeof document !== "object" || Array.isArray(document)) throw new TypeError("Tenant-scoped insert requires a document");
+      assertNoTenantScope(document, "document");
+      return collection.insertOne({ ...document, tenantId }, options);
+    },
+    insertMany: (documents, options = {}) => {
+      if (!Array.isArray(documents) || documents.length === 0) throw new TypeError("Tenant-scoped insertMany requires documents");
+      for (const document of documents) {
+        if (!document || typeof document !== "object" || Array.isArray(document)) throw new TypeError("Tenant-scoped insert requires documents");
+        assertNoTenantScope(document, "document");
+      }
+      return collection.insertMany(documents.map((document) => ({ ...document, tenantId })), options);
+    },
+    updateOne: (criteria, update, options = {}) => { assertSafeUpdate(update); return collection.updateOne(filter(criteria), update, options); },
+    updateMany: (criteria, update, options = {}) => { assertSafeUpdate(update); return collection.updateMany(filter(criteria), update, options); },
+    deleteOne: (criteria, options = {}) => collection.deleteOne(filter(criteria), options),
+    deleteMany: (criteria, options = {}) => collection.deleteMany(filter(criteria), options)
+  });
 }
 
 export function createTenantAccessService({ db }) {
   if (!db) throw new TypeError("Tenant access service requires a database");
   const memberships = db.collection("memberships");
   const tenants = db.collection("tenants");
-
   async function authorizeTenantAccess({ userId, tenantId, permission }) {
     const actorId = asObjectId(userId);
     const targetTenantId = asObjectId(tenantId);
-    if (typeof permission !== "string" || !permission.includes(":")) {
+    if (typeof permission !== "string" || !/^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/.test(permission)) {
       throw new TenantAccessError("invalid_tenant_permission", 400);
     }
-
     const [membership, tenant] = await Promise.all([
       memberships.findOne({ tenantId: targetTenantId, userId: actorId, status: "active" }),
       tenants.findOne({ _id: targetTenantId, status: { $ne: "deleted" } })
     ]);
     if (!membership || !tenant) throw new TenantAccessError("tenant_not_found", 404);
-
     const allowed = ROLE_PERMISSIONS[membership.role];
     if (!allowed || !allowed.has(permission)) throw new TenantAccessError();
-    if (tenant.status !== "active" && permission !== "tenant:read") {
+    if (tenant.status !== "active" && !SUSPENDED_READ_PERMISSIONS.has(permission)) {
       throw new TenantAccessError("tenant_suspended", 423);
     }
-
-    return Object.freeze({
-      tenantId: targetTenantId,
-      userId: actorId,
-      role: membership.role,
-      tenantStatus: tenant.status,
-      permission
-    });
+    const context = Object.freeze({ tenantId: targetTenantId, userId: actorId, role: membership.role, tenantStatus: tenant.status, permission });
+    contexts.add(context);
+    return context;
   }
-
-  return Object.freeze({ authorizeTenantAccess });
+  function collectionForAccess(context, collectionName, requiredPermission) {
+    if (!context || !contexts.has(context)) throw new TenantAccessError("tenant_access_context_required", 403);
+    if (typeof collectionName !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(collectionName) ||
+        ["users", "sessions", "memberships", "tenants", "audit_logs", "auth_rate_limits", "email_otps"].includes(collectionName)) {
+      throw new TenantAccessError("tenant_collection_not_allowed", 403);
+    }
+    if (requiredPermission && context.permission !== requiredPermission) throw new TenantAccessError("tenant_permission_mismatch", 403);
+    return scopedCollection(db.collection(collectionName), context.tenantId);
+  }
+  return Object.freeze({ authorizeTenantAccess, collectionForAccess });
 }
