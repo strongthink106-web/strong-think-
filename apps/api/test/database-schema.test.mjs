@@ -846,12 +846,14 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
       await db.collection("owner_mfa").deleteMany({ userId });
       await db.collection("owner_sessions").deleteMany({ userId });
       await db.collection("audit_logs").deleteMany({ actorId: userId });
+      await db.collection("outbox_events").deleteMany({ actorId: userId });
       await db.collection("users").deleteOne({ _id: userId });
     }
     if (db && secondaryUserId) {
       await db.collection("owner_mfa").deleteMany({ userId: secondaryUserId });
       await db.collection("owner_sessions").deleteMany({ userId: secondaryUserId });
       await db.collection("audit_logs").deleteMany({ actorId: secondaryUserId });
+      await db.collection("outbox_events").deleteMany({ actorId: secondaryUserId });
       await db.collection("users").deleteOne({ _id: secondaryUserId });
     }
     await database.close();
