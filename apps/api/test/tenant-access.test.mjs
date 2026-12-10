@@ -163,3 +163,26 @@ test("tenant permission is bound to its resource collection", async () => {
   assert.throws(() => access.collectionForAccess(orders, "not_a_tenant_collection"), TenantAccessError);
   assert.doesNotThrow(() => access.collectionForAccess(orders, "orders"));
 });
+
+test("tenant-scoped aggregation prepends tenant match and blocks cross-collection escape stages", async () => {
+  const userId = new ObjectId(), tenantId = new ObjectId();
+  let captured;
+  const collection = {
+    aggregate: (pipeline, options) => { captured = { pipeline, options }; return "aggregation-cursor"; }
+  };
+  const access = createTenantAccessService({ db: fakeDb({
+    membership: { userId, tenantId, role: "owner", status: "active" },
+    tenant: { _id: tenantId, status: "active" }, collection
+  })});
+  const context = await access.authorizeTenantAccess({
+    userId: String(userId), tenantId: String(tenantId), permission: "analytics:read"
+  });
+  const scoped = access.collectionForAccess(context, "products");
+  assert.equal(scoped.aggregate([{ $group: { _id: "$categoryId", count: { $sum: 1 } } }], { maxTimeMS: 1000 }), "aggregation-cursor");
+  assert.deepEqual(captured.pipeline[0], { $match: { tenantId } });
+  assert.equal(captured.options.maxTimeMS, 1000);
+  assert.throws(() => scoped.aggregate([{ $match: { tenantId: new ObjectId() } }]), /server-controlled/);
+  assert.throws(() => scoped.aggregate([{ $lookup: { from: "orders", as: "orders", pipeline: [] } }]), /not allowed/);
+  assert.throws(() => scoped.aggregate([{ $unionWith: "customers" }]), /not allowed/);
+  assert.throws(() => scoped.aggregate([{ $merge: "exfiltration" }]), /not allowed/);
+});
