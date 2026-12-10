@@ -7,6 +7,7 @@ import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/
 import { createAuthService, AuthError } from "../src/auth/service.js";
 import { createTenantService, TenantError } from "../src/tenants/service.js";
 import { createAuditService } from "../src/audit/service.js";
+import { createOutboxWorker } from "../src/audit/outbox-worker.js";
 import { createJobQueue, JobLeaseError } from "../src/jobs/queue.js";
 import { createJobWorker } from "../src/jobs/worker.js";
 
@@ -901,6 +902,43 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
     assert.equal(event.duplicate, false);
     assert.equal(duplicateEvent.duplicate, true);
     assert.equal(await db.collection("outbox_events").countDocuments({ eventId: event.eventId }), 1);
+    let delivered = 0;
+    const outboxWorker = createOutboxWorker({
+      db,
+      workerId: "phase8-outbox-worker",
+      handlers: { "tenant.audit_test": async (payload) => { assert.equal(payload.source, "integration"); delivered += 1; } },
+      log: { info() {}, warn() {} },
+      now,
+      leaseMs: 5_000
+    });
+    assert.equal(await outboxWorker.runOne(), true);
+    assert.equal(delivered, 1);
+    assert.equal((await db.collection("outbox_events").findOne({ eventId: event.eventId })).state, "delivered");
+
+    let deliveryAttempts = 0;
+    const retryEvent = await audit.recordEvent({
+      eventType: "tenant.audit_retry",
+      payload: { source: "retry-test" },
+      dedupeKey: "phase8-outbox-retry-" + tenantId.toHexString()
+    });
+    const retryWorker = createOutboxWorker({
+      db,
+      workerId: "phase8-outbox-retry-worker",
+      handlers: { "tenant.audit_retry": async () => {
+        deliveryAttempts += 1;
+        if (deliveryAttempts === 1) throw Object.assign(new Error("transient"), { code: "temporary_delivery_failure" });
+      } },
+      log: { info() {}, warn() {} },
+      now,
+      leaseMs: 5_000
+    });
+    assert.equal(await retryWorker.runOne(), true);
+    const pendingRetry = await db.collection("outbox_events").findOne({ eventId: retryEvent.eventId });
+    assert.equal(pendingRetry.state, "pending");
+    clock.value = new Date(pendingRetry.availableAt.getTime() + 1);
+    assert.equal(await retryWorker.runOne(), true);
+    assert.equal(deliveryAttempts, 2);
+    assert.equal((await db.collection("outbox_events").findOne({ eventId: retryEvent.eventId })).state, "delivered");
 
     const key = "phase8-job-" + tenantId.toHexString();
     const enqueued = await queue.enqueue({
