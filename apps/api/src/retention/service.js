@@ -541,11 +541,10 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     validDate(at, "at");
     if (!tombstoneStore || typeof tombstoneStore.list !== "function") throw new Error("deletion_tombstone_store_not_configured");
     if (!Number.isInteger(maxBatchesPerTenant) || maxBatchesPerTenant < 1 || maxBatchesPerTenant > 10_000) throw new TypeError("maxBatchesPerTenant must be 1–10000");
-    const legalHoldMarkers = typeof tombstoneStore.listLegalHoldMarkers === "function"
-      ? await tombstoneStore.listLegalHoldMarkers()
-      : typeof tombstoneStore.listLegalHolds === "function"
-        ? (await tombstoneStore.listLegalHolds()).map((marker) => ({ ...marker, state: "active" }))
-        : [];
+    if (typeof tombstoneStore?.listLegalHoldMarkers !== "function") {
+      throw new Error("legal_hold_marker_store_not_configured");
+    }
+    const legalHoldMarkers = await tombstoneStore.listLegalHoldMarkers();
     if (!Array.isArray(legalHoldMarkers)) throw new Error("legal_hold_marker_list_invalid");
     const tombstones = await tombstoneStore.list();
     if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
