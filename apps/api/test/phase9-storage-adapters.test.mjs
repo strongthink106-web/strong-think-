@@ -9,6 +9,8 @@ import { createLogicalArchiveProvider } from "../src/backup/logical-archive-prov
 import { createR2ObjectStorage } from "../src/storage/r2-object-storage.js";
 import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "../src/retention/r2-deletion-adapters.js";
 
+const log = { info() {}, warn() {}, error() {} };
+
 const r2Config = {
   accountId: "a".repeat(32),
   bucket: "mastermind-backups",
