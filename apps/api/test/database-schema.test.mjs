@@ -17,6 +17,11 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
 
   try {
     const db = await database.connect();
+
+    // Start from a clean state in this dedicated test-only database.
+    const previousCollections = await db.listCollections({}, { nameOnly: true }).toArray();
+    for (const { name } of previousCollections) await db.collection(name).drop();
+
     const setup = await ensureDatabaseSchema(db);
     database.markSchemaReady();
     assert.deepEqual(await database.readiness(), { database: "ok" });
