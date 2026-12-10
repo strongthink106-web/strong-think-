@@ -33,7 +33,12 @@ export function createResendMailer({ apiKey, from, fetchImpl = fetch }) {
       if (!response.ok) {
         throw new Error(`Email provider rejected the request (HTTP ${response.status})`);
       }
-      return { accepted: true };
+      let payload;
+      try { payload = await response.json(); } catch { throw new Error("Email provider returned an invalid response"); }
+      if (typeof payload?.id !== "string" || !payload.id) {
+        throw new Error("Email provider did not confirm message acceptance");
+      }
+      return { accepted: true, messageId: payload.id };
     }
   });
 }
