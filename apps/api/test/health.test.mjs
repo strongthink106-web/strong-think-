@@ -390,3 +390,27 @@ test("Owner Super Admin allowlist requires a canonical independent 32-byte MFA e
   assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_MFA_ENCRYPTION_KEY: key }), /cannot be configured without OWNER_EMAILS/);
   assert.throws(() => loadConfig({ APP_ENV: "test", OWNER_EMAILS: "owner@example.test", OWNER_MFA_ENCRYPTION_KEY: session, SESSION_SECRET: session }), /Base64-encoded 32-byte key/);
 });
+
+
+test("destructive tenant purge is disabled by default and requires explicit complete R2 configuration", () => {
+  const defaults = loadConfig({ APP_ENV: "test" });
+  assert.equal(defaults.retentionPurgeEnabled, false);
+  assert.throws(
+    () => loadConfig({ APP_ENV: "test", RETENTION_PURGE_ENABLED: "yes" }),
+    /must be exactly true or false/
+  );
+  assert.throws(
+    () => loadConfig({ APP_ENV: "test", RETENTION_PURGE_ENABLED: "true" }),
+    /requires complete R2 configuration/
+  );
+  const enabled = loadConfig({
+    APP_ENV: "test",
+    RETENTION_PURGE_ENABLED: "true",
+    R2_ACCOUNT_ID: "a".repeat(32),
+    R2_BUCKET: "mastermind-backups",
+    R2_ACCESS_KEY_ID: "TESTACCESSKEY123",
+    R2_SECRET_ACCESS_KEY: "test-secret-key-that-is-long-enough"
+  });
+  assert.equal(enabled.retentionPurgeEnabled, true);
+  assert.equal(enabled.r2Configured, true);
+});
