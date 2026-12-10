@@ -232,3 +232,23 @@ test("readiness dependency failures return 503 without exposing exception detail
   });
   assert.equal(warningLogged, true);
 });
+
+
+test("Resend configuration requires a key and sender together", () => {
+  assert.throws(
+    () => loadConfig({ APP_ENV: "test", RESEND_API_KEY: "re_test" }),
+    /RESEND_API_KEY and EMAIL_FROM must be configured together/
+  );
+  assert.throws(
+    () => loadConfig({ APP_ENV: "test", RESEND_API_KEY: "re_test", EMAIL_FROM: "verify@example.test" }),
+    /OTP_PEPPER must contain at least 32 characters/
+  );
+  const configured = loadConfig({
+    APP_ENV: "test",
+    RESEND_API_KEY: "re_test",
+    EMAIL_FROM: "verify@example.test",
+    OTP_PEPPER: "test-otp-pepper-with-at-least-32-characters"
+  });
+  assert.equal(configured.emailConfigured, true);
+  assert.equal(configured.emailFrom, "verify@example.test");
+});
