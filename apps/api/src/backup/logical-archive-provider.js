@@ -1,0 +1,196 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
+import { createWriteStream } from "node:fs";
+import { MongoClient } from "mongodb";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
+
+function runTool(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-4_000); });
+    child.once("error", () => reject(new Error(command + "_execution_failed")));
+    child.once("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(/authentication|not authorized/i.test(stderr) ? "backup_tool_authorization_failed" : command + "_failed"));
+    });
+  });
+}
+
+async function hashFile(file) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function hashStream(stream) {
+  const hash = createHash("sha256");
+  for await (const chunk of stream) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+function objectKey(prefix, databaseName, backupRef) {
+  return prefix + "/" + databaseName + "/" + backupRef + ".archive.gz";
+}
+
+function stableDigest(value) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+export function createLogicalArchiveProvider({
+  mongoUri,
+  databaseName,
+  db,
+  storage,
+  quiesceWrites,
+  now = () => new Date(),
+  prefix = "strong-think-mastermind/backups"
+}) {
+  if (typeof mongoUri !== "string" || !mongoUri.startsWith("mongodb")) throw new TypeError("A MongoDB URI is required");
+  if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
+  if (!db || typeof db.collection !== "function") throw new TypeError("A connected MongoDB database is required");
+  if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" || typeof storage.deleteObject !== "function") {
+    throw new TypeError("Backup object storage adapter is incomplete");
+  }
+  if (typeof quiesceWrites !== "function") throw new Error("backup_write_quiescence_adapter_required");
+  if (typeof prefix !== "string" || !/^[a-z0-9][a-z0-9/-]{2,180}$/i.test(prefix) || prefix.endsWith("/")) throw new TypeError("Invalid backup prefix");
+
+  async function createBackup() {
+    const releaseWrites = await quiesceWrites({ reason: "phase9_consistent_backup", databaseName });
+    if (typeof releaseWrites !== "function") throw new Error("backup_write_quiescence_not_confirmed");
+    const directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
+    const archivePath = path.join(directory, "mastermind.archive.gz");
+    try {
+      const createdAt = now();
+      if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
+      const tenantRows = await db.collection("tenants").find({ status: { $ne: "deleted" } }, { projection: { _id: 1 } }).toArray();
+      const tenantIdsIncluded = tenantRows.map((row) => String(row._id));
+      const collectionRows = await db.listCollections({}, { nameOnly: true }).toArray();
+      const collectionCounts = {};
+      const indexNames = {};
+      for (const row of collectionRows.filter((item) => !item.name.startsWith("system.")).sort((a, b) => a.name.localeCompare(b.name))) {
+        collectionCounts[row.name] = await db.collection(row.name).countDocuments({});
+        indexNames[row.name] = (await db.collection(row.name).listIndexes().toArray()).map((item) => item.name).sort();
+      }
+
+      await runTool("mongodump", ["--uri", mongoUri, "--db", databaseName, "--archive", archivePath, "--gzip"]);
+      const archiveInfo = await stat(archivePath);
+      if (!archiveInfo.size) throw new Error("backup_archive_empty");
+      const checksum = await hashFile(archivePath);
+      const backupRef = "logical-archive-" + createdAt.getTime() + "-" + randomUUID();
+      const key = objectKey(prefix, databaseName, backupRef);
+      await storage.putObject({
+        key,
+        body: createReadStream(archivePath),
+        contentLength: archiveInfo.size,
+        contentType: "application/gzip",
+        sha256: checksum,
+        metadata: {
+          "sha256": checksum,
+          "database-name": databaseName,
+          "backup-ref": backupRef,
+          "created-at": createdAt.toISOString()
+        }
+      });
+      return Object.freeze({
+        provider: "logical-archive",
+        backupRef,
+        databaseName,
+        tenantIdsIncluded,
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + 30 * DAY_MS),
+        checksum,
+        collectionCounts,
+        indexNames,
+        archiveBytes: archiveInfo.size
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+      await releaseWrites();
+    }
+  }
+
+  async function verifyBackup({ backupRef, databaseName: requestedDatabaseName }) {
+    if (requestedDatabaseName !== databaseName || typeof backupRef !== "string" || !/^logical-archive-[A-Za-z0-9._:-]{8,180}$/.test(backupRef)) {
+      throw new Error("backup_reference_invalid");
+    }
+    const object = await storage.getObject({ key: objectKey(prefix, databaseName, backupRef) });
+    if (!object?.found || !object.body) return { exists: false };
+    return { exists: true, checksum: await hashStream(object.body) };
+  }
+
+  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedCollectionCounts, expectedIndexes }) {
+    if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" || !/^phase9_restore_[a-z0-9_-]{1,48}$/i.test(targetDatabaseName)) {
+      throw new Error("restore_target_must_be_isolated");
+    }
+    if (!expectedCollectionCounts || !expectedIndexes || typeof expectedCollectionCounts !== "object" || typeof expectedIndexes !== "object") {
+      throw new Error("backup_restore_manifest_incomplete");
+    }
+    const object = await storage.getObject({ key: objectKey(prefix, databaseName, backupRef) });
+    if (!object?.found || !object.body) throw new Error("backup_archive_not_found");
+    const directory = await mkdtemp(path.join(tmpdir(), "strong-think-restore-"));
+    const archivePath = path.join(directory, "restore.archive.gz");
+    const client = new MongoClient(mongoUri, { appName: "strong-think-phase9-restore-verifier", serverSelectionTimeoutMS: 10_000 });
+    let connected = false;
+    let targetCreated = false;
+    try {
+      await pipeline(object.body, createWriteStream(archivePath, { flags: "wx" }));
+      await client.connect();
+      connected = true;
+      const target = client.db(targetDatabaseName);
+      const existing = await target.listCollections({}, { nameOnly: true }).toArray();
+      if (existing.length) throw new Error("restore_target_not_empty");
+      await runTool("mongorestore", [
+        "--uri", mongoUri,
+        "--archive", archivePath,
+        "--gzip",
+        "--nsFrom", sourceDatabaseName + ".*",
+        "--nsTo", targetDatabaseName + ".*",
+        "--stopOnError"
+      ]);
+      targetCreated = true;
+
+      const rows = await target.listCollections({}, { nameOnly: true }).toArray();
+      const names = rows.map((row) => row.name).filter((name) => !name.startsWith("system.")).sort();
+      const actualCounts = {};
+      const actualIndexes = {};
+      for (const name of names) {
+        actualCounts[name] = await target.collection(name).countDocuments({});
+        actualIndexes[name] = (await target.collection(name).listIndexes().toArray()).map((item) => item.name).sort();
+      }
+      const countsMatch = JSON.stringify(actualCounts) === JSON.stringify(expectedCollectionCounts);
+      const indexesMatch = JSON.stringify(actualIndexes) === JSON.stringify(expectedIndexes);
+      return {
+        passed: countsMatch && indexesMatch,
+        sourceBackupRef: backupRef,
+        targetDatabaseName,
+        collectionCount: names.length,
+        integrityDigest: stableDigest({ collectionCounts: actualCounts, indexNames: actualIndexes })
+      };
+    } finally {
+      if (connected && targetCreated) {
+        try { await client.db(targetDatabaseName).dropDatabase(); } catch {}
+      }
+      if (connected) await client.close().catch(() => {});
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  async function deleteProviderBackup({ backupRef, databaseName: requestedDatabaseName }) {
+    if (requestedDatabaseName !== databaseName || typeof backupRef !== "string" || !/^logical-archive-[A-Za-z0-9._:-]{8,180}$/.test(backupRef)) {
+      throw new Error("backup_reference_invalid");
+    }
+    const result = await storage.deleteObject({ key: objectKey(prefix, databaseName, backupRef) });
+    return { deleted: result?.deleted === true, alreadyAbsent: result?.alreadyAbsent === true };
+  }
+
+  return Object.freeze({ createBackup, verifyBackup, verifyRestore, deleteProviderBackup });
+}
