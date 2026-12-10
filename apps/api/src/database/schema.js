@@ -194,12 +194,14 @@ const definitions = {
   },
   backup_manifests: {
     bsonType: "object",
-    required: ["provider", "backupRef", "databaseName", "tenantIdsIncluded", "state", "createdAt", "expiresAt", "schemaVersion"],
+    required: ["provider", "backupRef", "databaseName", "tenantIdsIncluded", "collectionCounts", "indexNames", "collectionDigests", "state", "createdAt", "expiresAt", "schemaVersion"],
     properties: {
       provider: string,
       backupRef: string,
       databaseName: string,
       tenantIdsIncluded: { bsonType: "array", minItems: 1, maxItems: 50000, items: objectId },
+      collectionCounts: { bsonType: "object" },
+      indexNames: { bsonType: "object" },
       collectionDigests: { bsonType: "object" },
       state: string,
       createdAt: date,
