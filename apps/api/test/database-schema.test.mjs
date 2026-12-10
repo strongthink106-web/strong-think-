@@ -218,6 +218,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       now: () => new Date(staleClock)
     });
     await staleOtpAuth.requestRegistrationOtp("stale.verify@example.test");
+    const oldStaleOtpHash = (await db.collection("email_otps").findOne({ emailNormalized: "stale.verify@example.test" })).otpHash;
     const staleVerification = staleOtpAuth.verifyRegistrationOtp({
       email: "stale.verify@example.test",
       otp: staleOtp === "000000" ? "000001" : "000000"
@@ -229,7 +230,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     await assert.rejects(staleVerification, (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp");
     const freshOtpRecord = await db.collection("email_otps").findOne({ emailNormalized: "stale.verify@example.test" });
     assert.equal(freshOtpRecord.attempts, 0);
-    assert.notEqual(freshOtpRecord.otpHash, staleOtp);
+    assert.notEqual(freshOtpRecord.otpHash, oldStaleOtpHash);
 
     // Phase 4 abuse controls: per-email and platform-wide hourly request ceilings.
     let rateClock = new Date("2026-01-01T00:00:00.000Z");
