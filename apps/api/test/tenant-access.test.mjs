@@ -218,15 +218,18 @@ test("tenant access denials create bounded metadata audit events", async () => {
   const access = createTenantAccessService({ db: fakeDb({
     membership: null,
     tenant: { _id: tenantId, status: "active" },
-    collection: { insertOne: async (event) => { events.push(event); } }
+    collection: { insertOne: async (event) => { events.push(event); return { insertedId: new ObjectId() }; } }
   }), now: () => new Date("2026-12-10T00:00:00.000Z") });
   await assert.rejects(access.authorizeTenantAccess({
     userId: String(userId), tenantId: String(tenantId), permission: "catalog:read"
   }), (e) => e instanceof TenantAccessError && e.statusCode === 404);
-  assert.equal(events.length, 1);
+  assert.equal(events.length, 2);
   assert.equal(events[0].action, "tenant.access.denied");
   assert.equal(events[0].actorId.toString(), userId.toString());
   assert.equal(events[0].tenantId.toString(), tenantId.toString());
   assert.deepEqual(events[0].metadata, { permission: "catalog:read", reason: "active_membership_required" });
   assert.equal(events[0].createdAt.toISOString(), "2026-12-10T00:00:00.000Z");
+  assert.equal(events[1].eventType, "tenant.access.denied");
+  assert.equal(events[1].tenantId.toString(), tenantId.toString());
+  assert.deepEqual(events[1].payload, { permission: "catalog:read", reason: "active_membership_required" });
 });
