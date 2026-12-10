@@ -239,7 +239,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         }
 
         if (collectionName === "payment_records") {
-          const records = await collection.find({ tenantId: tenant, _id: { $in: ids.map((item) => item._id) } }, { session }).toArray();
+          const records = await collection.find({ tenantId: tenant, _id: { $in: batchIds.map((item) => item._id) } }, { session }).toArray();
           let deletedCount = 0;
           let retainedCount = 0;
           for (const payment of records) {
@@ -275,7 +275,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           return;
         }
 
-        const filter = { ...batchFilter, _id: { $in: ids.map((item) => item._id) } };
+        const filter = { ...batchFilter, _id: { $in: batchIds.map((item) => item._id) } };
         const deleted = await collection.deleteMany(filter, { session });
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { lifecycleKey, collectionIndex: index, deletedCount: deleted.deletedCount }, session });
         if (!hasMore) {
