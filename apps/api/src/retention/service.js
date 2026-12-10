@@ -250,7 +250,10 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       );
       if (marker) {
         const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey });
-        if (currentCase?.legalHold !== true ||
+        if (!currentCase || ["finalizing", "deleted"].includes(currentCase.state)) {
+          throw new Error("legal_hold_marker_conflict");
+        }
+        if (currentCase.legalHold !== true ||
             !(currentCase.legalHoldMarkerPlacedAt instanceof Date) ||
             currentCase.legalHoldMarkerPlacedAt < marker.placedAt) {
           throw new Error("legal_hold_marker_reconciliation_required");
