@@ -16,7 +16,7 @@ export function hashOtp({ email, purpose = "registration", otp, pepper }) {
   if (!pepper || String(pepper).length < 32) throw new Error("OTP_PEPPER must contain at least 32 characters");
   const normalized = normalizeEmail(email);
   if (!/^\d{6}$/.test(String(otp))) throw new TypeError("OTP must be a six-digit code");
-  return createHmac("sha256", pepper).update(`${purpose}: ${normalized}:${otp}`.replace(": ", ":")).digest("hex");
+  return createHmac("sha256", pepper).update(`${purpose}:${normalized}:${otp}`).digest("hex");
 }
 
 export function verifyOtpHash({ email, purpose = "registration", otp, pepper, expectedHash }) {
