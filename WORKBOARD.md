@@ -4,7 +4,7 @@ Last updated: 2026-12-10
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current execution — PHASE 8: AUDIT LOG, BACKGROUND JOBS & AUTOMATION FOUNDATION — IN PROGRESS
+## Current execution — PHASE 9: BACKUP, DATA RETENTION & DELETION SYSTEM — IN PROGRESS
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -32,9 +32,9 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 5 | Tenant Registry & Store Ownership | COMPLETED — automated hardening and Atlas integration acceptance passed (Run #394); operational hostname/DNS/TLS gates pending |
 | 6 | Tenant Isolation & RBAC | EXISTING FOUNDATION IMPLEMENTED — no additional Phase 6 work started in this execution |
 | 7 | Owner Super Admin Security & Control Foundation | COMPLETED — code-level CI acceptance passed; live operational gates remain |
-| 8 | Audit Log, Background Jobs & Automation Foundation | IN PROGRESS — centralized audit/outbox/queue/worker implementation and Atlas verification |
+| 8 | Audit Log, Background Jobs & Automation Foundation | COMPLETED — 105/105 tests passed; real Atlas integration and cleanup verification passed (Run #667) |
 
-| 9 | Backup, Data Retention & Deletion | PENDING |
+| 9 | Backup, Data Retention & Deletion | IN PROGRESS — retention cases, legal holds, resumable purge and backup-manifest foundation; Atlas acceptance pending |
 | 10 | Media Storage & Quota Management | PENDING |
 | 11 | Theme Engine & Storefront Foundation | PENDING |
 | 12 | Complete Commerce Engine | PENDING |
@@ -353,3 +353,15 @@ Phase 8 is explicitly authorized by the owner on 2026-12-10. Work remains confin
 - Main branch remains untouched; PR #1 remains draft/unmerged; no production deployment occurred.
 
 Phase 8 is explicitly authorized by the owner on 2026-12-10. Work remains confined to `production-foundation-audit`; no merge or production deployment is authorized.
+
+
+## Phase 9 — Backup, Data Retention & Deletion — IN PROGRESS
+
+- Owner explicitly authorized Phase 9 on 2026-12-10. Work remains confined to `production-foundation-audit`; no merge or production deployment is authorized.
+- Added `PHASE9-DESIGN.md` with the approved lifecycle invariants: expiry, 7-day grace, 30-day tenant retention, then an additional 30-day backup retention period; active tenants and legal holds are protected.
+- Added `retention_cases` and `backup_manifests` collections with validators and unique/query indexes.
+- Added a server-only retention service for grace-gated suspension, idempotent lifecycle cases, legal holds, renewal cancellation and bounded/resumable tenant-data purge.
+- The purge allowlist deliberately excludes `orders`, `payment_records`, `audit_logs`, `outbox_events`, `background_jobs`, `media_assets`, shared themes and user accounts. Financial records and media binary deletion require separately approved policies/adapters; no blanket collection deletion is used.
+- Added Atlas backup-manifest tracking for provider confirmation, SHA-256 metadata, isolated restore-verification records and expiry eligibility. This does not configure Atlas backups, invoke provider APIs, delete provider snapshots or prove an actual restore.
+- Added a real Atlas integration test for lifecycle deadlines, legal hold, renewal cancellation, tenant isolation, bounded purge, financial-record exclusion and backup manifest state transitions. Final CI acceptance is pending.
+- Production backup scheduling, restore drill, legal retention schedule approval, subscription-engine integration (Phase 13), media-object deletion (Phase 10), and production purge enablement remain blocked/manual gates.
