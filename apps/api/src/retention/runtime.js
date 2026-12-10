@@ -26,7 +26,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
 
   async function scheduleDueRetentionCases(at = now()) {
     const due = await db.collection("retention_cases").find({
-      state: { $in: ["retaining", "deleting"] },
+      state: { $in: ["retaining", "deleting", "finalizing"] },
       legalHold: false,
       retentionEndsAt: { $lte: at }
     }, {
@@ -59,7 +59,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
       const record = await db.collection("retention_cases").findOne({
         tenantId: new ObjectId(context.tenantId),
         lifecycleKey: payload.lifecycleKey,
-        state: { $in: ["retaining", "deleting"] },
+        state: { $in: ["retaining", "deleting", "finalizing"] },
         legalHold: false
       }, { projection: { tenantId: 1, lifecycleKey: 1, batchSequence: 1, legalHoldUpdatedAt: 1, retentionEndsAt: 1 } });
       if (record && record.retentionEndsAt <= now()) {
@@ -111,6 +111,8 @@ export function createRetentionRuntime({ db, r2Config, log, workerId, now = () =
     if (started) return { started: false, purgeEnabled: workerStarted };
     if (typeof enablePurge !== "boolean") throw new TypeError("enablePurge must be boolean");
     const restoreReconciliation = await retention.reconcileRestoredTenants({ at: now() });
+    const unsafePending = restoreReconciliation.pending.filter((item) => item.reason !== "legal_hold");
+    if (unsafePending.length) throw new Error("restore_reconciliation_incomplete");
     if (enablePurge) {
       await queue.enqueue({
         jobType: "tenant.retention.sweep",
