@@ -83,26 +83,27 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
     let closedJob = null;
     try {
       await session.withTransaction(async () => {
-        const job = await jobs.findOneAndUpdate(
-          { ...exhaustedFilter, _id: candidate._id },
-          {
-            $set: { state: "dead", failedAt: at, lastErrorCode: "job_lease_exhausted", updatedAt: at },
-            $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" }
-          },
-          { returnDocument: "after", session }
-        );
-        if (!job) return;
+        const candidateJob = await jobs.findOne({ ...exhaustedFilter, _id: candidate._id }, { session });
+        if (!candidateJob) return;
+        const retentionJob = candidateJob.jobType.startsWith("tenant.retention.") && candidateJob.tenantId;
+        const jobUpdate = {
+          $set: { state: "dead", failedAt: at, lastErrorCode: "job_lease_exhausted", updatedAt: at },
+          $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "", ...(retentionJob ? { tenantId: "", payload: "" } : {}) }
+        };
+        const changed = await jobs.updateOne({ ...exhaustedFilter, _id: candidate._id }, jobUpdate, { session });
+        if (changed.modifiedCount !== 1) return;
+        const job = candidateJob;
         const metadata = { jobType: job.jobType, attempt: job.attempts, errorCode: "job_lease_exhausted" };
         await audit.append({
           actorType: "system",
-          tenantId: job.tenantId,
+          ...(retentionJob ? {} : { tenantId: job.tenantId }),
           action: "background_job.dead",
           metadata,
           session
         });
         await audit.recordEvent({
           eventType: "background_job.dead",
-          tenantId: job.tenantId,
+          ...(retentionJob ? {} : { tenantId: job.tenantId }),
           payload: metadata,
           dedupeKey: "phase8-background-job:lease-exhausted:" + String(job._id) + ":" + String(job.attempts),
           session
@@ -168,23 +169,27 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
           { session }
         );
         if (!job) throw new JobLeaseError();
+        const retentionJob = job.jobType.startsWith("tenant.retention.") && job.tenantId;
         const result = await jobs.updateOne(
           { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
-          { $set: { state: "succeeded", completedAt: at, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } },
+          {
+            $set: { state: "succeeded", completedAt: at, updatedAt: at },
+            $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "", ...(retentionJob ? { tenantId: "", payload: "" } : {}) }
+          },
           { session }
         );
         if (result.modifiedCount !== 1) throw new JobLeaseError();
         const metadata = { jobType: job.jobType, attempt: job.attempts };
         await audit.append({
           actorType: "system",
-          tenantId: job.tenantId,
+          ...(retentionJob ? {} : { tenantId: job.tenantId }),
           action: "background_job.succeeded",
           metadata,
           session
         });
         await audit.recordEvent({
           eventType: "background_job.succeeded",
-          tenantId: job.tenantId,
+          ...(retentionJob ? {} : { tenantId: job.tenantId }),
           payload: metadata,
           dedupeKey: "phase8-background-job:success:" + String(id) + ":" + String(job.attempts),
           session
@@ -212,8 +217,12 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
         const errorCode = safeErrorCode(error);
         const delay = Math.min(1_000 * (2 ** Math.max(0, job.attempts - 1)), MAX_BACKOFF_MS);
         const nextRunAt = terminal ? null : new Date(at.getTime() + delay);
+        const retentionJob = terminal && job.jobType.startsWith("tenant.retention.") && job.tenantId;
         const update = terminal
-          ? { $set: { state: "dead", failedAt: at, lastErrorCode: errorCode, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } }
+          ? {
+              $set: { state: "dead", failedAt: at, lastErrorCode: errorCode, updatedAt: at },
+              $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "", ...(retentionJob ? { tenantId: "", payload: "" } : {}) }
+            }
           : { $set: { state: "queued", runAt: nextRunAt, lastErrorCode: errorCode, updatedAt: at }, $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" } };
         const changed = await jobs.updateOne(
           { _id: id, state: "running", leaseToken, leaseUntil: { $gt: at } },
@@ -225,14 +234,14 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
         const metadata = { jobType: job.jobType, attempt: job.attempts, errorCode };
         await audit.append({
           actorType: "system",
-          tenantId: job.tenantId,
+          ...(retentionJob ? {} : { tenantId: job.tenantId }),
           action,
           metadata,
           session
         });
         await audit.recordEvent({
           eventType: action,
-          tenantId: job.tenantId,
+          ...(retentionJob ? {} : { tenantId: job.tenantId }),
           payload: metadata,
           dedupeKey: "phase8-background-job:" + String(id) + ":" + String(job.attempts),
           session
