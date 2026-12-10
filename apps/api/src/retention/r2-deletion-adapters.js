@@ -26,7 +26,8 @@ async function readText(stream, maxBytes = 32_768) {
 }
 
 export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think-mastermind/deletion-tombstones" }) {
-  if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" || typeof storage.listObjects !== "function") {
+  if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" ||
+      typeof storage.listObjects !== "function" || typeof storage.deleteObject !== "function") {
     throw new TypeError("R2 tombstone storage adapter is incomplete");
   }
   if (typeof prefix !== "string" || !/^[a-z0-9][a-z0-9/-]{2,180}$/i.test(prefix) || prefix.endsWith("/")) throw new TypeError("Invalid tombstone prefix");
@@ -82,7 +83,16 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
     return entries;
   }
 
-  return Object.freeze({ write, list });
+  async function remove({ tenantId, lifecycleKey }) {
+    if (typeof tenantId !== "string" || !/^[a-f0-9]{24}$/i.test(tenantId)) throw new TypeError("Invalid tombstone tenantId");
+    if (typeof lifecycleKey !== "string" || !SAFE_LIFECYCLE.test(lifecycleKey)) throw new TypeError("Invalid tombstone lifecycleKey");
+    const key = prefix + "/" + tenantId.toLowerCase() + "/" + encodeURIComponent(lifecycleKey) + ".json";
+    const result = await storage.deleteObject({ key });
+    if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) throw new Error("deletion_tombstone_removal_unconfirmed");
+    return { deleted: result.deleted === true, alreadyAbsent: result.alreadyAbsent === true };
+  }
+
+  return Object.freeze({ write, list, remove });
 }
 
 export function createR2MediaDeletionAdapter({ storage, concurrency = 5 }) {
