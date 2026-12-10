@@ -1,5 +1,5 @@
 import { ObjectId } from "mongodb";
-import { createTenantAccessService } from "../authorization/tenant-access.js";
+import { createTenantAccessService, tenantScopedFilter } from "../authorization/tenant-access.js";
 
 const ALLOWED_CATEGORIES = new Set([
   "fashion", "cosmetics", "electronics", "restaurant", "grocery",
@@ -40,7 +40,7 @@ function validateBaseDomain(value) {
   let parsed;
   try { parsed = new URL("https://" + domain); }
   catch { throw new TenantError("platform_domain_not_configured", 503); }
-  if (parsed.hostname !== domain || parsed.pathname !== "/" || parsed.port) {
+  if (parsed.hostname !== domain || parsed.pathname !== "/" || parsed.port || domain.length > 220 || !domain.includes(".") || domain.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
     throw new TenantError("platform_domain_not_configured", 503);
   }
   return domain;
@@ -176,7 +176,7 @@ export function createTenantService({ db, platformBaseDomain, now = () => new Da
     });
     const tenant = await tenants.findOne({ _id: access.tenantId, status: { $ne: "deleted" } });
     if (!tenant) return null;
-    const store = await stores.findOne({ tenantId: access.tenantId });
+    const store = await stores.findOne(tenantScopedFilter(access.tenantId));
     return tenantView(tenant, store);
   }
 
