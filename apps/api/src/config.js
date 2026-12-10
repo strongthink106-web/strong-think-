@@ -101,6 +101,9 @@ export function loadConfig(env = process.env) {
   if (ownerEmails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     throw new Error("OWNER_EMAILS must contain valid comma-separated email addresses");
   }
+  if (ownerEmails.length > 1) {
+    throw new Error("OWNER_EMAILS must identify only the single platform-owner account");
+  }
   if (new Set(ownerEmails).size !== ownerEmails.length) {
     throw new Error("OWNER_EMAILS must not contain duplicate addresses");
   }
