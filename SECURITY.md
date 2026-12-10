@@ -4,7 +4,7 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 
 ## Current scope and important limits
 
-- The current API is a liveness-only bootstrap. It has no authentication, sessions, database access, tenant APIs, payment handling or customer order processing.
+- The API now has MongoDB readiness, email OTP registration, hashed server-side sessions and initial tenant registry/RBAC routes. It does not yet have the full customer dashboard, commerce, subscription, owner panel or production operations.
 - The marketing site and ten storefront previews are static client-side demos. They do not call the API, persist customer data, submit orders or collect payments.
 - Demo checkout fields are handled only by the browser form simulation and are not sent to a server. Do not enter real personal/customer data in the demo.
 - There is no production domain, hosting environment, database, object storage, OAuth integration or payment gateway configured.
@@ -19,7 +19,7 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 - Never print secrets in logs, error responses or client-side bundles.
 - Keep GitHub Actions permissions least-privileged; current CI requests contents: read only.
 
-## Identity and sessions (planned; not implemented)
+## Identity and sessions (Phase 4 implemented; live email operation pending)
 
 - Hash passwords with a modern password-hashing algorithm, unique salts and suitable work factors.
 - Hash OTPs and session tokens at rest; enforce expiry, attempt limits, resend cooldown and single-use verification.
@@ -27,7 +27,7 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 - Rate-limit authentication and public write endpoints; monitor abuse and provide safe account recovery.
 - Add session revocation, device/session visibility and safe logout behavior.
 
-## Tenant authorization (critical; not implemented)
+## Tenant authorization (Phases 5–6 foundation implemented; broader resource enforcement remains)
 
 - Resolve tenant from a verified hostname and server-side store registry.
 - Verify user membership and role for every protected request.
@@ -68,7 +68,7 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 - .env is ignored by Git while .env.example is allowed.
 - Production configuration fails closed when MongoDB URI or a 32+ character session secret is missing.
 - Production CORS origins must be explicit HTTPS origins; unapproved origins are not reflected.
-- Bootstrap responses include anti-sniffing, framing, referrer, permissions and cross-origin resource headers.
+- Bootstrap responses include anti-sniffing, framing, referrer, permissions and cross-origin resource headers.\n- Email OTP and 30-day server-side sessions use hashed credentials and secure cookie attributes.\n- Tenant provisioning and owner membership are transactionally created; tenant routes enforce active membership and owner RBAC.
 - Readiness is dependency-driven and does not claim ready until all injected checks return `ok`; no production DB check is wired yet.
 - Request/header timeouts and a bounded graceful shutdown are configured.
 - Structured logs redact fields with sensitive names, including credentials, tokens, email, phone and address.
