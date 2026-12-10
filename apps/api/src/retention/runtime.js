@@ -1,0 +1,130 @@
+import { createHash, randomUUID } from "node:crypto";
+import { ObjectId } from "mongodb";
+import { createJobQueue } from "../jobs/queue.js";
+import { createJobWorker } from "../jobs/worker.js";
+import { createRetentionService } from "./service.js";
+import { createR2ObjectStorage } from "../storage/r2-object-storage.js";
+import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "./r2-deletion-adapters.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function batchKey(record) {
+  const value = [
+    String(record.tenantId),
+    record.lifecycleKey,
+    String(record.batchSequence ?? 0),
+    String(record.legalHoldUpdatedAt?.getTime?.() ?? 0)
+  ].join("|");
+  return "retention-purge:" + createHash("sha256").update(value).digest("hex");
+}
+
+export function createRetentionJobHandlers({ db, queue, retention, now = () => new Date(), batchLimit = 100 }) {
+  if (!db || typeof db.collection !== "function" || !queue || typeof queue.enqueue !== "function" || !retention) {
+    throw new TypeError("Retention handlers require database, queue and retention service");
+  }
+  if (!Number.isInteger(batchLimit) || batchLimit < 1 || batchLimit > 500) throw new TypeError("batchLimit must be 1–500");
+
+  async function scheduleDueRetentionCases(at = now()) {
+    const due = await db.collection("retention_cases").find({
+      state: { $in: ["retaining", "deleting"] },
+      legalHold: false,
+      retentionEndsAt: { $lte: at }
+    }, {
+      projection: { tenantId: 1, lifecycleKey: 1, batchSequence: 1, legalHoldUpdatedAt: 1 },
+      sort: { retentionEndsAt: 1 },
+      limit: batchLimit
+    }).toArray();
+    let enqueued = 0;
+    for (const record of due) {
+      const result = await queue.enqueue({
+        jobType: "tenant.retention.purge",
+        tenantId: record.tenantId,
+        payload: { lifecycleKey: record.lifecycleKey },
+        idempotencyKey: batchKey(record),
+        runAt: at
+      });
+      if (!result.duplicate) enqueued += 1;
+    }
+    return { due: due.length, enqueued };
+  }
+
+  async function purgeTenant(payload, context) {
+    if (!context?.tenantId || typeof payload?.lifecycleKey !== "string") throw new Error("retention_job_payload_invalid");
+    const result = await retention.purgeBatch({
+      tenantId: context.tenantId,
+      lifecycleKey: payload.lifecycleKey,
+      at: now()
+    });
+    if (!result.completed) {
+      const record = await db.collection("retention_cases").findOne({
+        tenantId: new ObjectId(context.tenantId),
+        lifecycleKey: payload.lifecycleKey,
+        state: { $in: ["retaining", "deleting"] },
+        legalHold: false
+      }, { projection: { tenantId: 1, lifecycleKey: 1, batchSequence: 1, legalHoldUpdatedAt: 1, retentionEndsAt: 1 } });
+      if (record && record.retentionEndsAt <= now()) {
+        await queue.enqueue({
+          jobType: "tenant.retention.purge",
+          tenantId: record.tenantId,
+          payload: { lifecycleKey: record.lifecycleKey },
+          idempotencyKey: batchKey(record),
+          runAt: now()
+        });
+      }
+    }
+    return result;
+  }
+
+  async function sweepRetention() {
+    const at = now();
+    const scheduled = await scheduleDueRetentionCases(at);
+    const nextRun = new Date(at.getTime() + DAY_MS);
+    await queue.enqueue({
+      jobType: "tenant.retention.sweep",
+      idempotencyKey: "retention-sweep:" + nextRun.toISOString().slice(0, 10),
+      runAt: nextRun
+    });
+    return scheduled;
+  }
+
+  return Object.freeze({
+    "tenant.retention.purge": purgeTenant,
+    "tenant.retention.sweep": sweepRetention,
+    scheduleDueRetentionCases
+  });
+}
+
+export function createRetentionRuntime({ db, r2Config, log, workerId, now = () => new Date(), pollIntervalMs = 1_000 }) {
+  if (!r2Config) throw new Error("r2_storage_configuration_required");
+  if (!log) throw new TypeError("Retention runtime requires a logger");
+  const storage = createR2ObjectStorage(r2Config);
+  const tombstoneStore = createR2DeletionTombstoneStore({ storage });
+  const deleteMediaObjects = createR2MediaDeletionAdapter({ storage });
+  const retention = createRetentionService({ db, now, tombstoneStore, deleteMediaObjects });
+  const queue = createJobQueue({ db, now });
+  const handlers = createRetentionJobHandlers({ db, queue, retention, now });
+  const worker = createJobWorker({ queue, handlers, workerId, log, pollIntervalMs });
+  let started = false;
+
+  async function start() {
+    if (started) return { started: false };
+    const restoreReconciliation = await retention.reconcileRestoredTenants({ at: now() });
+    await queue.enqueue({
+      jobType: "tenant.retention.sweep",
+      idempotencyKey: "retention-sweep-start:" + randomUUID(),
+      runAt: now()
+    });
+    worker.start();
+    started = true;
+    return { started: true, restoreReconciliation };
+  }
+
+  async function stop() {
+    if (!started) return false;
+    await worker.stop();
+    started = false;
+    return true;
+  }
+
+  return Object.freeze({ start, stop, retention, queue, storage });
+}
