@@ -12,6 +12,7 @@ const PRESERVED_AUDIT_ACTIONS = Object.freeze([
   "tenant.retention.started",
   "tenant.retention.batch_deleted",
   "tenant.retention.completed",
+  "tenant.retention.cancelled",
   "tenant.legal_hold.placed",
   "tenant.legal_hold.released"
 ]);
