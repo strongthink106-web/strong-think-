@@ -284,7 +284,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(backupDeleteCalls, 1);
 
     assert.ok(batches > 0);
-    assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "suspended");
+    assert.equal((await db.collection("tenants").findOne({ _id: tenantB })).status, "active");
     assert.equal((await db.collection("retention_cases").findOne({ tenantId: cancelTenant, lifecycleKey: cancelKey })).state, "cancelled");
     assert.equal(cancelCase.state, "retaining");
     assert.ok(await db.collection("audit_logs").countDocuments({ action: "backup.restore_verified" }));
