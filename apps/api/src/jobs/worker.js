@@ -1,4 +1,4 @@
-export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000 }) {
+export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs = 10_000 }) {
   if (!queue || !handlers || typeof handlers !== "object" || Array.isArray(handlers)) {
     throw new TypeError("Job worker requires a queue and handler registry");
   }
@@ -7,6 +7,9 @@ export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs
   }
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) {
     throw new TypeError("pollIntervalMs must be 100ms–60s");
+  }
+  if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 500 || heartbeatIntervalMs > 60_000) {
+    throw new TypeError("heartbeatIntervalMs must be 500ms–60s");
   }
   const registry = new Map(Object.entries(handlers));
   for (const [type, handler] of registry) {
@@ -33,12 +36,19 @@ export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs
       log.warn("Background job moved to dead-letter state", { jobType: job.jobType, reason: "handler_not_registered" });
       return true;
     }
+    const controller = new AbortController();
+    const heartbeat = setInterval(() => {
+      queue.heartbeat({ jobId: job._id, leaseToken: job.leaseToken })
+        .catch(() => controller.abort());
+    }, heartbeatIntervalMs);
+    heartbeat.unref?.();
     try {
       await handler(job.payload, Object.freeze({
         jobId: String(job._id),
         tenantId: job.tenantId ? String(job.tenantId) : null,
         attempt: job.attempts,
-        maxAttempts: job.maxAttempts
+        maxAttempts: job.maxAttempts,
+        signal: controller.signal
       }));
       await queue.complete({ jobId: job._id, leaseToken: job.leaseToken });
       log.info("Background job completed", { jobType: job.jobType, attempt: job.attempts });
@@ -54,8 +64,10 @@ export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs
         jobType: job.jobType,
         attempt: job.attempts,
         state: result.state,
-        errorCode: typeof error?.code === "string" ? error.code.slice(0, 80) : "job_handler_failed"
+        errorCode: typeof error?.code === "string" && /^[a-z0-9_.-]{1,80}$/i.test(error.code) ? error.code : "job_handler_failed"
       });
+    } finally {
+      clearInterval(heartbeat);
     }
     return true;
   }
