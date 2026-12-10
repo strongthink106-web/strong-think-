@@ -877,12 +877,6 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         const expiry = matchingTombstone?.backupRetentionEndsAt ?? marker.backupRetentionEndsAt;
         validDate(expiry, "legalHold.backupRetentionEndsAt");
         if (expiry > at) continue;
-        const tenantRecord = await tenants.findOne({ _id: tenant }, { projection: { status: 1 } });
-        const retentionRecord = await cases.findOne(
-          { tenantId: tenant, lifecycleKey: marker.lifecycleKey },
-          { projection: { state: 1 } }
-        );
-        if (tenantRecord?.status !== "deleted" || retentionRecord?.state !== "deleted") continue;
         const retainedBackup = await backupManifests.findOne(
           { tenantIdsIncluded: tenant, state: { $ne: "deleted" } },
           { projection: { _id: 1 } }
