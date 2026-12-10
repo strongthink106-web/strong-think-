@@ -618,7 +618,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               updatedAt: at,
               schemaVersion: 1
             }, { session: holdSession });
-          } else if (record.legalHold !== true || record.legalHoldReasonCode !== marker.reasonCode || currentTenant?.status !== "suspended") {
+          } else if (record.state === "cancelled" || record.legalHold !== true || record.legalHoldReasonCode !== marker.reasonCode || currentTenant?.status !== "suspended") {
             const changed = await cases.updateOne(
               { _id: record._id, state: { $nin: ["finalizing", "deleted"] } },
               { $set: {
