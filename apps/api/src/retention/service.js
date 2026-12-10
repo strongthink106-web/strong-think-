@@ -148,7 +148,9 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
                 ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
                 : name === "payment_records"
                   ? { tenantId: tenant, legalRetentionRequired: { $ne: true } }
-                  : { tenantId: tenant },
+                  : name === "background_jobs"
+                    ? { tenantId: tenant, jobType: { $not: /^tenant\\.retention\\./ } }
+                    : { tenantId: tenant },
               { session }
             )
           ));
@@ -181,7 +183,12 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
         const collectionName = PURGE_COLLECTIONS[index];
         const collection = db.collection(collectionName);
-        const ids = await collection.find({ tenantId: tenant }, { session, projection: { _id: 1 }, sort: { _id: 1 }, limit: batchSize }).toArray();
+        const batchFilter = collectionName === "audit_logs"
+          ? { tenantId: tenant, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
+          : collectionName === "background_jobs"
+            ? { tenantId: tenant, jobType: { $not: /^tenant\\.retention\\./ } }
+            : { tenantId: tenant };
+        const ids = await collection.find(batchFilter, { session, projection: { _id: 1 }, sort: { _id: 1 }, limit: batchSize }).toArray();
         if (!ids.length) {
           await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
           outcome = { state: "deleting", collection: collectionName, deletedCount: 0, completed: false };
@@ -235,11 +242,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           return;
         }
 
-        const filter = collectionName === "audit_logs"
-          ? { tenantId: tenant, _id: { $in: ids.map((item) => item._id) }, action: { $nin: PRESERVED_AUDIT_ACTIONS } }
-          : collectionName === "background_jobs"
-            ? { tenantId: tenant, _id: { $in: ids.map((item) => item._id) }, jobType: { $not: /^tenant\.retention\./ } }
-            : { tenantId: tenant, _id: { $in: ids.map((item) => item._id) } };
+        const filter = { ...batchFilter, _id: { $in: ids.map((item) => item._id) } };
         const deleted = await collection.deleteMany(filter, { session });
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { lifecycleKey, collectionIndex: index, deletedCount: deleted.deletedCount }, session });
         outcome = { state: "deleting", collection: collectionName, deletedCount: deleted.deletedCount, completed: false };
