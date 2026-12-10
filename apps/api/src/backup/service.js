@@ -93,7 +93,6 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     validDate(at, "at");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof checksum !== "string" || !/^[a-f0-9]{64}$/i.test(checksum)) throw new TypeError("checksum must be a SHA-256 hex digest");
-    if (typeof verifyBackup !== "function") throw new Error("backup_verifier_not_configured");
     const manifest = await manifests.findOne({ backupRef, state: "registered" });
     if (!manifest) {
       const existing = await manifests.findOne({ backupRef });
@@ -103,6 +102,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       }
       throw new Error("backup_manifest_not_confirmable");
     }
+    if (typeof verifyBackup !== "function") throw new Error("backup_verifier_not_configured");
     const evidence = await verifyBackup({ provider: manifest.provider, backupRef, databaseName: manifest.databaseName, expectedChecksum: checksum.toLowerCase() });
     if (!evidence || evidence.exists !== true || typeof evidence.checksum !== "string" || evidence.checksum.toLowerCase() !== checksum.toLowerCase()) {
       throw new Error("provider_backup_verification_failed");
@@ -121,7 +121,6 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (typeof restoreCheckId !== "string" || !SAFE_REF.test(restoreCheckId)) throw new TypeError("Invalid restoreCheckId");
     if (typeof isolatedDatabaseName !== "string" || !SAFE_DB.test(isolatedDatabaseName)) throw new TypeError("Invalid isolatedDatabaseName");
-    if (typeof verifyRestore !== "function") throw new Error("restore_verifier_not_configured");
     const manifest = await manifests.findOne({ backupRef, state: "provider_confirmed" });
     if (!manifest) {
       const existing = await manifests.findOne({ backupRef });
@@ -131,6 +130,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       }
       throw new Error("provider_confirmed_backup_required");
     }
+    if (typeof verifyRestore !== "function") throw new Error("restore_verifier_not_configured");
     if (isolatedDatabaseName === manifest.databaseName) throw new Error("restore_must_use_isolated_database");
     const evidence = await verifyRestore({
       backupRef,
