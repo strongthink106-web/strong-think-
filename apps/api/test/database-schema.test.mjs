@@ -1,7 +1,7 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
-import { ObjectId } from "mongodb";
+import { createHmac, randomUUID } from "node:crypto";
+import { MongoClient, ObjectId } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
 import { createAuthService, AuthError } from "../src/auth/service.js";
@@ -36,6 +36,17 @@ function totpForTest(secret, at) {
 }
 
 const uri = process.env.MONGODB_TEST_URI;
+const testDatabaseName = "strong_think_mastermind_test_" + randomUUID().replaceAll("-", "");
+after(async () => {
+  if (!uri) return;
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5_000 });
+  try {
+    await client.connect();
+    await client.db(testDatabaseName).dropDatabase();
+  } finally {
+    await client.close().catch(() => {});
+  }
+});
 const skipReason = uri ? false : "MONGODB_TEST_URI is not configured; real MongoDB integration test not run";
 
 function databaseWithInsertFailure(db, failingCollection, capturedTenantIds) {
@@ -61,7 +72,7 @@ function databaseWithInsertFailure(db, failingCollection, capturedTenantIds) {
 }
 
 test("real MongoDB schema, indexes, validation and unique constraints", { skip: skipReason }, async () => {
-  const databaseName = "strong_think_mastermind_test";
+  const databaseName = testDatabaseName;
   const database = createDatabase({
     uri,
     databaseName,
@@ -643,7 +654,7 @@ test("database client reports unavailable when no URI is configured", async () =
 
 
 test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipReason }, async () => {
-  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  const database = createDatabase({ uri, databaseName: testDatabaseName, log: { info() {}, warn() {}, error() {} } });
   try {
     const db = await database.connect();
     await ensureDatabaseSchema(db);
@@ -712,7 +723,7 @@ test("real MongoDB tenant-scoped CRUD blocks cross-tenant access", { skip: skipR
 
 
 test("real MongoDB owner MFA, isolated sessions, replay protection and audit events", { skip: skipReason }, async () => {
-  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  const database = createDatabase({ uri, databaseName: testDatabaseName, log: { info() {}, warn() {}, error() {} } });
   let userId;
   let secondaryUserId;
   try {
@@ -864,7 +875,7 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
 
 
 test("real MongoDB audit, outbox, job leases, idempotency and worker retries", { skip: skipReason }, async () => {
-  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  const database = createDatabase({ uri, databaseName: testDatabaseName, log: { info() {}, warn() {}, error() {} } });
   const actorId = new ObjectId();
   const tenantId = new ObjectId();
   const clock = { value: new Date("2026-12-10T12:00:00.000Z") };
@@ -1160,7 +1171,7 @@ test("real MongoDB audit, outbox, job leases, idempotency and worker retries", {
 
 
 test("real MongoDB retention lifecycle, legal holds, resumable purge and backup verification", { skip: skipReason }, async () => {
-  const database = createDatabase({ uri, databaseName: "strong_think_mastermind_test", log: { info() {}, warn() {}, error() {} } });
+  const database = createDatabase({ uri, databaseName: testDatabaseName, log: { info() {}, warn() {}, error() {} } });
   const tenantId = new ObjectId();
   const renewalTenantId = new ObjectId();
   const lifecycleKey = "phase9-lifecycle-" + tenantId.toHexString();
@@ -1276,13 +1287,13 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       deleteProviderBackup: async () => ({ deleted: true })
     });
     const expiresAt = new Date(at.getTime() + 30 * 24 * 60 * 60 * 1000);
-    const backupInput = { provider: "logical-archive", backupRef, databaseName: "strong_think_mastermind_test", tenantIdsIncluded: [tenantId], createdAt: at, expiresAt };
+    const backupInput = { provider: "logical-archive", backupRef, databaseName: testDatabaseName, tenantIdsIncluded: [tenantId], createdAt: at, expiresAt };
     assert.equal((await backup.register(backupInput)).duplicate, false);
     assert.equal((await backup.register(backupInput)).duplicate, true);
     await assert.rejects(backup.register({ ...backupInput, backupRef: backupRef + "-too-long", expiresAt: new Date(at.getTime() + 31 * 24 * 60 * 60 * 1000) }), /not exceed 30 days/);
     await assert.rejects(backup.confirmProviderBackup({ backupRef, checksum: "bad", at }), /SHA-256/);
     assert.deepEqual(await backup.confirmProviderBackup({ backupRef, checksum: "a".repeat(64), at }), { state: "provider_confirmed", duplicate: false });
-    await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "strong_think_mastermind_test", at }), /isolated_database/);
+    await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: testDatabaseName, at }), /isolated_database/);
     assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", at }), { state: "restore_verified" });
 
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
