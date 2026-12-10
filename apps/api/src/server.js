@@ -7,6 +7,7 @@ import { createAuthService, AuthError } from "./auth/service.js";
 import { createResendMailer } from "./auth/resend-mailer.js";
 import { createSmtpMailer } from "./auth/smtp-mailer.js";
 import { createTenantService, TenantError } from "./tenants/service.js";
+import { createOwnerSecurityService, OwnerSecurityError } from "./owner/security.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -16,8 +17,10 @@ const database = createDatabase({
 });
 let authService = null;
 let tenantService = null;
+let ownerSecurityService = null;
 const authUnavailable = () => new AuthError("authentication_unavailable", 503);
 const tenantUnavailable = () => new TenantError("tenant_service_unavailable", 503);
+const ownerSecurityUnavailable = () => new OwnerSecurityError("owner_security_unavailable", 503);
 const auth = Object.freeze({
   requestRegistrationOtp: (...args) => authService ? authService.requestRegistrationOtp(...args) : Promise.reject(authUnavailable()),
   verifyRegistrationOtp: (...args) => authService ? authService.verifyRegistrationOtp(...args) : Promise.reject(authUnavailable()),
@@ -31,12 +34,21 @@ const tenants = Object.freeze({
   listTenantsForUser: (...args) => tenantService ? tenantService.listTenantsForUser(...args) : Promise.reject(tenantUnavailable()),
   getTenantForUser: (...args) => tenantService ? tenantService.getTenantForUser(...args) : Promise.reject(tenantUnavailable())
 });
+const ownerSecurity = Object.freeze({
+  beginMfaEnrollment: (...args) => ownerSecurityService ? ownerSecurityService.beginMfaEnrollment(...args) : Promise.reject(ownerSecurityUnavailable()),
+  confirmMfaEnrollment: (...args) => ownerSecurityService ? ownerSecurityService.confirmMfaEnrollment(...args) : Promise.reject(ownerSecurityUnavailable()),
+  createOwnerSession: (...args) => ownerSecurityService ? ownerSecurityService.createOwnerSession(...args) : Promise.reject(ownerSecurityUnavailable()),
+  findOwnerSession: (...args) => ownerSecurityService ? ownerSecurityService.findOwnerSession(...args) : Promise.reject(ownerSecurityUnavailable()),
+  revokeOwnerSession: (...args) => ownerSecurityService ? ownerSecurityService.revokeOwnerSession(...args) : Promise.reject(ownerSecurityUnavailable()),
+  getMfaStatus: (...args) => ownerSecurityService ? ownerSecurityService.getMfaStatus(...args) : Promise.reject(ownerSecurityUnavailable())
+});
 const server = createApp({
   config,
   log: logger,
   readiness: database.readiness,
   auth,
-  tenants
+  tenants,
+  ownerSecurity
 });
 
 server.requestTimeout = config.requestTimeoutMs;
@@ -57,6 +69,17 @@ server.listen(config.port, config.host, () => {
       .then((result) => {
         database.markSchemaReady();
         tenantService = createTenantService({ db, platformBaseDomain: config.platformBaseDomain });
+        if (config.ownerEmails.length) {
+          ownerSecurityService = createOwnerSecurityService({
+            db,
+            ownerEmails: config.ownerEmails,
+            encryptionKey: config.ownerMfaEncryptionKey,
+            sessionSecret: config.sessionSecret
+          });
+          logger.info("Owner security boundary is configured", { ownerAllowlistEntries: config.ownerEmails.length });
+        } else {
+          logger.warn("Owner Super Admin is disabled; configure OWNER_EMAILS and OWNER_MFA_ENCRYPTION_KEY");
+        }
         if (config.emailConfigured) {
           authService = createAuthService({
             db,
