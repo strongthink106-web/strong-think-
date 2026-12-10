@@ -112,7 +112,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     const limitedOtp = deliveredOtp;
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await assert.rejects(
-        limitedAuth.verifyRegistrationOtp({ email: "attempt.limit@example.test", otp: "999999" }),
+        limitedAuth.verifyRegistrationOtp({ email: "attempt.limit@example.test", otp: limitedOtp === "000000" ? "000001" : "000000" }),
         (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
       );
     }
