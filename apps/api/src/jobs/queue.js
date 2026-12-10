@@ -67,18 +67,29 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
   }
 
   async function closeExhaustedLease(at) {
+    const exhaustedFilter = {
+      state: "running",
+      leaseUntil: { $lte: at },
+      $expr: { $gte: ["$attempts", "$maxAttempts"] }
+    };
+    // Avoid opening a transaction on the common path where no lease has expired.
+    const candidate = await jobs.findOne(exhaustedFilter, {
+      projection: { _id: 1 },
+      sort: { leaseUntil: 1, createdAt: 1 }
+    });
+    if (!candidate) return null;
     const session = db.client?.startSession?.();
     if (!session) throw new JobLeaseError("job_transaction_unavailable");
     let closedJob = null;
     try {
       await session.withTransaction(async () => {
         const job = await jobs.findOneAndUpdate(
-          { state: "running", leaseUntil: { $lte: at }, $expr: { $gte: ["$attempts", "$maxAttempts"] } },
+          { ...exhaustedFilter, _id: candidate._id },
           {
             $set: { state: "dead", failedAt: at, lastErrorCode: "job_lease_exhausted", updatedAt: at },
             $unset: { leaseOwner: "", leaseToken: "", leaseUntil: "" }
           },
-          { sort: { leaseUntil: 1, createdAt: 1 }, returnDocument: "after", session }
+          { returnDocument: "after", session }
         );
         if (!job) return;
         const metadata = { jobType: job.jobType, attempt: job.attempts, errorCode: "job_lease_exhausted" };
