@@ -1,15 +1,20 @@
-export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs = 10_000 }) {
+export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs }) {
   if (!queue || !handlers || typeof handlers !== "object" || Array.isArray(handlers)) {
     throw new TypeError("Job worker requires a queue and handler registry");
   }
   if (!log || typeof log.info !== "function" || typeof log.warn !== "function") {
     throw new TypeError("Job worker requires a logger");
   }
+  if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) {
+    throw new TypeError("Invalid workerId");
+  }
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) {
     throw new TypeError("pollIntervalMs must be 100ms–60s");
   }
-  if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 500 || heartbeatIntervalMs > 60_000) {
-    throw new TypeError("heartbeatIntervalMs must be 500ms–60s");
+  const leaseMs = Number.isInteger(queue.leaseMs) ? queue.leaseMs : 30_000;
+  heartbeatIntervalMs ??= Math.max(500, Math.floor(leaseMs / 3));
+  if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 500 || heartbeatIntervalMs >= leaseMs) {
+    throw new TypeError("heartbeatIntervalMs must be 500ms or greater and below the queue lease duration");
   }
   const registry = new Map(Object.entries(handlers));
   for (const [type, handler] of registry) {
