@@ -1,5 +1,7 @@
 # Production Readiness Rebaseline — Strong Think Mastermind
 
+> **Roadmap note (2026-12-10):** This document's former phase-sequencing instructions are superseded by the owner's approved 16-phase roadmap in `WORKBOARD.md`. Retain the security, commerce and acceptance criteria below as release constraints; do not use the old instruction to block already completed Phases 3–5 or to bypass the current phase-by-phase approval gates.
+
 Status: ACTIVE REBASELINE. This document supersedes any assumption that the current static demo or liveness bootstrap is a sellable product.
 
 ## Owner requirement

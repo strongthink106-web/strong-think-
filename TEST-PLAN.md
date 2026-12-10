@@ -51,6 +51,20 @@ The project targets Node.js 26 LTS. Earlier local checks also ran on Node.js 22.
 
 The automated suite currently contains 15 tests. GitHub Actions run #51 passed syntax checks, all automated tests, foundation policy checks and the dedicated website verification step on the latest storefront safety changes. Run #45 also confirmed the complete CI workflow after the security documentation update.
 
+## Phase 5 tenant-registry security checks executed
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Canonical hostname lookup | Only exact registered hostname with active store and active tenant resolves | PASS — real MongoDB Atlas integration |
+| Hostname spoofing/shape | Port-suffixed, unknown and foreign-suffix hostnames do not resolve | PASS — real MongoDB Atlas integration |
+| Concurrent slug claims | Eight concurrent claims create exactly one tenant; seven receive safe conflict errors | PASS — real MongoDB Atlas integration |
+| Settings-write failure | Tenant, membership, store, settings and audit writes all roll back | PASS — real MongoDB Atlas transaction failure injection |
+| Audit-write failure | All earlier tenant provisioning writes roll back | PASS — real MongoDB Atlas transaction failure injection |
+| Tenant POST Origin | Missing and untrusted Origin rejected before authentication/provisioning | PASS — HTTP route integration test |
+| Owner identity | Browser-supplied owner ID ignored; session identity used | PASS — HTTP route integration test |
+
+Latest CI Run #394 passed 76 tests, 0 failed and 0 skipped. The MongoDB Atlas integration test ran against the dedicated `strong_think_mastermind_test` database. These tests do not verify live DNS, TLS, edge proxy trust or public storefront routing.
+
 ## QA not yet completed
 
 - Actual browser interaction testing on Chromium/Chrome.
@@ -77,7 +91,7 @@ Static checks cannot substitute for these manual/browser checks.
 11. Concurrent checkout cannot oversell stock.
 12. Sheets copy is created in the authorized client's Drive.
 13. Sync is idempotent; failures retry without duplicate rows.
-14. Trial, introductory fee and monthly ৳500 periods calculate correctly.
+14. Trial is days 1–7 free, days 8–37 one-time ৳80, then Standard ৳499/month or Premium ৳800/month.
 15. Expiry and grace-period policies behave as configured.
 16. Owner can independently control admin access, checkout and public storefront.
 17. Mobile and desktop journeys work accessibly.

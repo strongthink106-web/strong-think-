@@ -1,6 +1,6 @@
 # Security Baseline
 
-Status: Production rebaseline in progress. Some API bootstrap hardening is implemented and CI-tested, but the platform is NOT production-ready or certified. Real database, authentication, tenant authorization, durable rate limiting, threat modeling, browser E2E and independent security review remain mandatory.
+Status: Production rebaseline in progress. MongoDB Atlas integration, email-OTP/session code and the initial tenant/RBAC foundation are implemented and CI-tested. The platform is NOT production-ready or certified: live email delivery, trusted-proxy controls, public hostname routing, complete resource isolation, browser E2E, operational recovery and independent security review remain outstanding.
 
 ## Current scope and important limits
 
@@ -30,7 +30,8 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 
 ## Tenant authorization (Phases 5–6 foundation implemented; broader resource enforcement remains)
 
-- Resolve tenant from a verified hostname and server-side store registry.
+- Resolve public storefronts only through a server-controlled canonical-host registry. The tenant service now has an active-host lookup helper that requires both the store and tenant to be active; it rejects malformed or non-platform hostnames. This helper is not yet wired into public storefront HTTP routing.
+- Do not trust `X-Forwarded-Host` or other forwarded headers unless the actual hosting proxy boundary is explicitly configured and verified.
 - Verify user membership and role for every protected request.
 - Never trust a tenant ID supplied in URL, body, query, header or local storage as authorization.
 - Scope database queries, object paths, cache keys, job payloads and provider mappings to the authorized tenant.
@@ -73,7 +74,9 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 - Email OTP and 30-day server-side sessions use hashed credentials and secure cookie attributes.
 - OTP quotas are enforced atomically in MongoDB with email and platform hourly/daily ceilings.
 - Resend and Gmail-compatible SMTP adapters redact provider failures; SMTP fails closed unless the recipient appears in the provider's accepted list.
-- Tenant provisioning and owner membership are transactionally created; tenant routes enforce active membership and owner RBAC.
+- Tenant provisioning, owner membership, primary store, default settings and creation audit event are transactionally created; automated failure-injection tests verify rollback when settings or audit writes fail.
+- Tenant routes derive owner identity from the verified session, enforce active membership and owner RBAC, and reject missing/untrusted Origin on browser state-changing tenant requests.
+- Active hostname lookup is constrained to the exact server-owned canonical host; provisioning/suspended stores and suspended tenants do not resolve.
 - Readiness is dependency-driven and does not claim ready until all injected checks return `ok`; no production DB check is wired yet.
 - Request/header timeouts and a bounded graceful shutdown are configured.
 - Structured logs redact fields with sensitive names, including credentials, tokens, email, phone and address.
@@ -84,8 +87,9 @@ Status: Production rebaseline in progress. Some API bootstrap hardening is imple
 
 - Live external OTP delivery to an independent recipient inbox; provider credentials are not configured in a deployment.
 - Trusted-proxy-aware IP rate limiting, session/device management, account recovery, abuse monitoring and a full deployment-specific CSRF review.
-- Verified-hostname tenant resolution and comprehensive isolation for every future catalog/order/media/job/cache/integration resource.
+- Public storefront host routing through the trusted edge/proxy, wildcard DNS/TLS and end-to-end host-to-tenant request-context wiring remain unimplemented. The lookup helper alone is not public routing.
+- Comprehensive isolation for every future catalog/order/media/job/cache/integration resource remains required as those APIs are built.
 - Real commerce routes, transactional stock/order invariants, idempotency and payment/COD lifecycle.
 - Upload scanning/validation, object storage, backup/restore drills, audit trail and browser E2E.
 
-Passing Run #59 validates only the code and checks currently in the repository. It is not a production security certification or proof that the missing controls exist.
+Latest automated branch verification: Run #394 (https://github.com/strongthink106-web/strong-think-/actions/runs/48514211956) passed 76 tests, including real MongoDB Atlas tenant transaction, concurrency and rollback tests; npm audit reported zero vulnerabilities. This validates only the code and checks in that branch. It is not a production security certification or proof that the missing controls exist.

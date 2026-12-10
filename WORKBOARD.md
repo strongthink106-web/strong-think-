@@ -4,7 +4,7 @@ Last updated: 2026-12-10
 
 Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PENDING = not started; BLOCKED = waiting on an external dependency or owner decision; NOT VERIFIED = not exercised in its target environment.
 
-## Current execution — PHASE 4: EMAIL OTP AUTHENTICATION & SESSION SYSTEM — IN PROGRESS
+## Current execution — PHASE 5: TENANT REGISTRY & STORE OWNERSHIP — AUTOMATED SCOPE COMPLETED
 
 **Important:** the former Phase 1 foundation and Phase 2 marketing/demo work are not a sellable SaaS release. The owner explicitly requires the first two delivery gates to include real identity, database-backed tenants, production storefronts and real commerce before moving to the next phase. See [PRODUCTION-READINESS-PLAN.md](PRODUCTION-READINESS-PLAN.md). The existing foundation/demo work is retained as a starting point, not accepted as production completion.
 
@@ -28,9 +28,9 @@ Status meanings: DONE = implemented and verified; IN PROGRESS = active work; PEN
 | 1 | Repository Audit & Baseline Verification | COMPLETED — audit evidence recorded |
 | 2 | API Foundation & Request Security | COMPLETED — CI run #76/#77 passed |
 | 3 | Database Engine & Data Model | COMPLETED — real Atlas integration acceptance passed (Run #116) |
-| 4 | Email OTP Authentication & Sessions | IN PROGRESS — owner authorized 2026-12-10 |
-| 5 | Tenant Registry & Store Ownership | IMPLEMENTED — acceptance held until Phase 4 gate |
-| 6 | Tenant Isolation & RBAC | IMPLEMENTED — acceptance held until Phase 4 gate |
+| 4 | Email OTP Authentication & Sessions | COMPLETED — automated code acceptance passed; live email/production checks pending |
+| 5 | Tenant Registry & Store Ownership | COMPLETED — automated hardening and Atlas integration acceptance passed (Run #394); operational hostname/DNS/TLS gates pending |
+| 6 | Tenant Isolation & RBAC | EXISTING FOUNDATION IMPLEMENTED — no additional Phase 6 work started in this execution |
 | 7 | Owner Super Admin Security & Control Foundation | PENDING |
 | 8 | Audit Log, Background Jobs & Automation Foundation | PENDING |
 | 9 | Backup, Data Retention & Deletion | PENDING |
@@ -143,8 +143,12 @@ The owner requires important platform incidents and system updates (MongoDB/data
 - Added tenant provisioning service with strict store-name, slug, reserved-slug and category validation.
 - Tenant creation writes the tenant, owner membership, primary store, default store settings and `tenant.created` audit record in one MongoDB transaction.
 - Added authenticated API routes: `GET /tenants`, `POST /tenants`, and `GET /tenants/:tenantId`.
+- Added `resolveActiveStoreByHostname`: exact canonical host lookup against the server-owned registry; only active stores under the configured platform base domain with active tenants resolve. Unknown, malformed, port-suffixed and foreign-suffix hostnames return no store. The helper does not trust or read `X-Forwarded-Host`.
 - Owner identity is taken from the verified server-side session. A browser-supplied `ownerUserId` is ignored.
 - Added transaction-backed Atlas integration coverage for tenant/store/membership/settings/audit creation, owner listing, duplicate/cross-owner visibility checks and membership revocation.
+- Added automated concurrency coverage: eight simultaneous attempts to claim one slug must yield exactly one tenant and seven safe HTTP-409 domain failures.
+- Added real-transaction failure injection at `store_settings` and `audit_logs`; tests assert tenant, membership, store, settings and audit writes all roll back.
+- Added HTTP negative tests proving tenant creation rejects missing/untrusted browser Origin before session lookup or provisioning.
 - Tenant provisioning remains disabled with HTTP 503 until the platform's shared base hostname is configured. Wildcard DNS/TLS and public store host routing are not yet deployed.
 
 ## PHASE 6 — Tenant Isolation & RBAC — FOUNDATION IMPLEMENTED AND CI-VERIFIED
@@ -159,17 +163,16 @@ The owner requires important platform incidents and system updates (MongoDB/data
 
 ### Phase 4–6 verification evidence
 
-- GitHub Actions Run #268: https://github.com/strongthink106-web/strong-think-/actions/runs/48487788454
-- Verified implementation commit: `fb1fc7c5bfc916c321fcb4782c9a14abbd65695b`.
-- Node.js 26 syntax checks passed; **65 tests passed, 0 failed, 0 skipped**; foundation policy checks and marketing/storefront verification passed; npm audit reported **0 vulnerabilities**.
-- The real MongoDB Atlas integration test ran using the dedicated `strong_think_mastermind_test` database and verified the tenant provisioning transaction and membership boundaries.
-- Phase 4 automated code acceptance, Phase 5 tenant registry acceptance, and Phase 6 current-scope RBAC acceptance are passed.
-- Operational blocker: Gmail SMTP has not been configured in a deployment environment and no independent recipient inbox has yet received an OTP. Public registration must remain disabled until this live delivery check passes.
-- No production deployment or merge was performed. Main remains untouched; PR #1 remains unmerged.
+- Earlier baseline: GitHub Actions Run #268: https://github.com/strongthink106-web/strong-think-/actions/runs/48487788454 — 65 tests passed at that point.
+- Latest Phase 5 hardening verification: GitHub Actions Run #394: https://github.com/strongthink106-web/strong-think-/actions/runs/48514211956 — **76 tests passed, 0 failed, 0 skipped** on Node.js 26; syntax checks, foundation policy and storefront verification passed; `npm audit` reported **0 vulnerabilities**.
+- The latest run executed the real MongoDB Atlas integration test against the dedicated `strong_think_mastermind_test` database (not skipped). It verified active hostname lookup, eight-way concurrent slug contention, and real transaction rollback after store-settings and audit-write failures.
+- Phase 4 automated code acceptance and Phase 5 automated registry acceptance passed. Phase 6 remains the previously implemented RBAC foundation; this Phase 5 execution did not start new Phase 6 work.
+- Operational blockers remain: Gmail SMTP has not been configured in deployment, no independent recipient inbox has received OTP, and public wildcard DNS/TLS/host routing is not deployed. Public registration and public storefront routing must remain disabled until their respective gates pass.
+- No production deployment or merge was performed. Main remains untouched; PR #1 remains open, draft and unmerged.
 
 ## Next action
 
-Phase 4–6 code work is complete for the current approved scope. Before enabling registration or tenant provisioning, configure runtime MongoDB/secrets, complete a real Gmail OTP inbox test, and set the platform's shared base hostname plus wildcard DNS/TLS. Do not start Phase 7 until separately authorized.
+Phase 5 automated code work is complete for the current authorized scope. Manual operational checks (live Gmail OTP, deployment secrets, production HTTPS/session behavior, trusted proxy, platform base hostname, wildcard DNS/TLS and public host routing) are deferred to the owner. Tenant provisioning remains fail-closed until `PLATFORM_BASE_DOMAIN` is configured. Do not start Phase 6 or Phase 7 until separately authorized.
 
 
 ## PHASE 3 — Database Engine & Data Model — COMPLETED
