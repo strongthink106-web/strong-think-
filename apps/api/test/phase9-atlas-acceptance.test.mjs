@@ -258,8 +258,14 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await db.collection("orders").countDocuments({ tenantId: tenantA })), 0);
     assert.equal((await db.collection("customers").countDocuments({ tenantId: tenantA })), 0);
     assert.equal((await db.collection("media_assets").countDocuments({ tenantId: tenantA })), 0);
-    assert.equal((await db.collection("products").countDocuments({ tenantId: tenantB })), 1);
-    assert.equal((await db.collection("orders").countDocuments({ tenantId: tenantB })), 1);
+    for (const name of [
+      "products", "categories", "inventory", "stock_movements", "orders", "customers",
+      "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships",
+      "media_assets", "outbox_events", "background_jobs", "audit_logs"
+    ]) {
+      assert.equal(await db.collection(name).countDocuments({ tenantId: tenantB }), 1, "tenant B must remain intact in " + name);
+    }
+    assert.equal(await db.collection("payment_records").countDocuments({ tenantId: tenantB }), 2);
     assert.deepEqual(new Set(deletedMediaKeys), new Set(["media/primary/original.jpg", "media/primary/thumb.jpg"]));
 
     const retainedPayment = await db.collection("payment_records").findOne({ tenantId: tenantA, paymentReference: "primary-retain" });
