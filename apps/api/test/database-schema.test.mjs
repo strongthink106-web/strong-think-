@@ -141,6 +141,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       (error) => error instanceof AuthError && error.code === "invalid_or_expired_otp"
     );
     assert.equal(await auth.revokeSession(verified.sessionToken), true);
+    assert.equal(await auth.revokeSession(verified.sessionToken), false);
     assert.equal(await auth.findActiveSession(verified.sessionToken), null);
 
     // Existing accounts must use the login-purpose OTP; registration must not resend a signup code.
