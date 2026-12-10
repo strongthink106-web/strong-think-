@@ -183,7 +183,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       } finally { await session.endSession(); }
     } catch (error) {
       if (markerWritten && !markerWasAlreadyHeld) {
-        try { await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey }); }
+        try { await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey, releasedAt: at }); }
         catch { throw new Error("legal_hold_marker_cleanup_failed"); }
       }
       throw error;
@@ -192,7 +192,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     if (!held) {
       if (typeof tombstoneStore?.removeLegalHold !== "function") throw new Error("legal_hold_marker_store_not_configured");
       const removed = await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey });
-      if (!removed || (removed.deleted !== true && removed.alreadyAbsent !== true)) throw new Error("legal_hold_marker_release_failed");
+      if (!removed || (removed.released !== true && removed.alreadyAbsent !== true)) throw new Error("legal_hold_marker_release_failed");
     }
     return { legalHold: held };
   }
