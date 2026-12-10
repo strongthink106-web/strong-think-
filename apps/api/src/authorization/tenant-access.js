@@ -10,6 +10,23 @@ const ROLE_PERMISSIONS = Object.freeze({
   ])
 });
 const SUSPENDED_READ_PERMISSIONS = new Set(["tenant:read", "data:export"]);
+const COLLECTION_PERMISSIONS = Object.freeze({
+  stores: new Set(["store:read", "store:update", "data:export"]),
+  store_settings: new Set(["settings:read", "settings:write", "data:export"]),
+  theme_configs: new Set(["settings:read", "settings:write", "data:export"]),
+  products: new Set(["catalog:read", "catalog:write", "data:export"]),
+  categories: new Set(["catalog:read", "catalog:write", "data:export"]),
+  inventory: new Set(["inventory:read", "inventory:manage", "data:export"]),
+  stock_movements: new Set(["inventory:read", "inventory:manage", "data:export"]),
+  orders: new Set(["orders:read", "orders:manage", "data:export"]),
+  customers: new Set(["customers:read", "customers:manage", "data:export"]),
+  media_assets: new Set(["media:read", "media:manage", "data:export"]),
+  integrations: new Set(["integrations:read", "integrations:manage"]),
+  sync_jobs: new Set(["integrations:read", "integrations:manage"]),
+  subscriptions: new Set(["tenant:read"]),
+  payment_records: new Set(["tenant:read"])
+});
+
 const contexts = new WeakSet();
 
 export class TenantAccessError extends Error {
@@ -105,11 +122,12 @@ export function createTenantAccessService({ db }) {
   }
   function collectionForAccess(context, collectionName, requiredPermission) {
     if (!context || !contexts.has(context)) throw new TenantAccessError("tenant_access_context_required", 403);
-    if (typeof collectionName !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(collectionName) ||
-        ["users", "sessions", "memberships", "tenants", "audit_logs", "auth_rate_limits", "email_otps"].includes(collectionName)) {
-      throw new TenantAccessError("tenant_collection_not_allowed", 403);
+    const allowedPermissions = COLLECTION_PERMISSIONS[collectionName];
+    if (!allowedPermissions) throw new TenantAccessError("tenant_collection_not_allowed", 403);
+    if (!allowedPermissions.has(context.permission) ||
+        (requiredPermission && context.permission !== requiredPermission)) {
+      throw new TenantAccessError("tenant_permission_mismatch", 403);
     }
-    if (requiredPermission && context.permission !== requiredPermission) throw new TenantAccessError("tenant_permission_mismatch", 403);
     const canWrite = !context.permission.endsWith(":read") && context.permission !== "data:export" && context.permission !== "tenant:read";
     return scopedCollection(db.collection(collectionName), context.tenantId, canWrite);
   }
