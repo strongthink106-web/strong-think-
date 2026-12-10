@@ -84,6 +84,22 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
   assert.equal((await tombstones.remove({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).deleted, true);
   assert.equal((await tombstones.remove({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).alreadyAbsent, true);
   assert.equal((await tombstones.list()).length, 0);
+
+  const legalHold = {
+    tenantId: entry.tenantId,
+    tenantSlug: entry.tenantSlug,
+    lifecycleKey: entry.lifecycleKey,
+    reasonCode: "court_order",
+    suspendedAt: entry.deletedAt,
+    retentionEndsAt: entry.deletedAt,
+    backupRetentionEndsAt: entry.backupRetentionEndsAt,
+    placedAt: entry.deletedAt
+  };
+  assert.equal((await tombstones.writeLegalHold(legalHold)).recorded, true);
+  assert.equal((await tombstones.list()).length, 0, "legal-hold markers must never be parsed as deletion tombstones");
+  assert.equal((await tombstones.listLegalHolds()).length, 1);
+  assert.equal((await tombstones.removeLegalHold({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).deleted, true);
+  assert.equal((await tombstones.listLegalHolds()).length, 0);
 });
 
 test("R2 media deletion adapter is bounded and treats already-absent objects as deleted", async () => {
