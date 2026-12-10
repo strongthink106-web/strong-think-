@@ -86,24 +86,25 @@ export function createAuthService({
     catch { throw new AuthError("invalid_email", 400); }
   }
 
-  async function requestRegistrationOtp(email, language = "en") {
-    const emailNormalized = validatedEmail(email);
-    const issuedAt = now();
+  async function enforceOtpRequestLimits(emailNormalized, issuedAt) {
     const emailAllowed = await consumeRateLimit("email", emailNormalized, maxOtpRequestsPerEmailPerHour, issuedAt);
     if (!emailAllowed) throw new AuthError("otp_rate_limited", 429);
     const emailDailyAllowed = await consumeRateLimit("email-day", emailNormalized, maxOtpRequestsPerEmailPerDay, issuedAt, rateLimitDayMs);
     if (!emailDailyAllowed) throw new AuthError("otp_daily_rate_limited", 429);
-    const globalAllowed = await consumeRateLimit("global-hour", "registration", maxOtpRequestsPerHour, issuedAt);
+    const globalAllowed = await consumeRateLimit("global-hour", "otp", maxOtpRequestsPerHour, issuedAt);
     if (!globalAllowed) throw new AuthError("otp_service_rate_limited", 429);
-    const globalDailyAllowed = await consumeRateLimit("global-day", "registration", maxOtpRequestsPerDay, issuedAt, rateLimitDayMs);
+    const globalDailyAllowed = await consumeRateLimit("global-day", "otp", maxOtpRequestsPerDay, issuedAt, rateLimitDayMs);
     if (!globalDailyAllowed) throw new AuthError("otp_service_daily_rate_limited", 429);
+  }
+
+  async function issueOtp(emailNormalized, language, purpose, issuedAt) {
     const otp = generateOtp();
-    const otpHash = hashOtp({ email: emailNormalized, purpose: "registration", otp, pepper: otpPepper });
+    const otpHash = hashOtp({ email: emailNormalized, purpose, otp, pepper: otpPepper });
     try {
       await otps.findOneAndUpdate(
         {
           emailNormalized,
-          purpose: "registration",
+          purpose,
           $or: [{ resendAfter: { $lte: issuedAt } }, { resendAfter: { $exists: false } }]
         },
         {
@@ -128,7 +129,7 @@ export function createAuthService({
       await mailer.sendVerification({ to: emailNormalized, otp, language });
     } catch {
       await otps.updateOne(
-        { emailNormalized, purpose: "registration", otpHash, consumedAt: { $exists: false } },
+        { emailNormalized, purpose, otpHash, consumedAt: { $exists: false } },
         { $set: { consumedAt: now() } }
       );
       throw new AuthError("verification_email_unavailable", 503);
@@ -136,18 +137,36 @@ export function createAuthService({
     return { accepted: true, expiresInSeconds: Math.floor(otpTtlMs / 1000) };
   }
 
-  async function verifyRegistrationOtp({ email, otp }) {
+  async function requestRegistrationOtp(email, language = "en") {
+    const emailNormalized = validatedEmail(email);
+    const issuedAt = now();
+    await enforceOtpRequestLimits(emailNormalized, issuedAt);
+    const existingUser = await users.findOne({ emailNormalized, status: "active" });
+    if (existingUser) return { accepted: true, expiresInSeconds: Math.floor(otpTtlMs / 1000) };
+    return issueOtp(emailNormalized, language, "registration", issuedAt);
+  }
+
+  async function requestLoginOtp(email, language = "en") {
+    const emailNormalized = validatedEmail(email);
+    const issuedAt = now();
+    await enforceOtpRequestLimits(emailNormalized, issuedAt);
+    const existingUser = await users.findOne({ emailNormalized, status: "active" });
+    if (!existingUser) return { accepted: true, expiresInSeconds: Math.floor(otpTtlMs / 1000) };
+    return issueOtp(emailNormalized, language, "login", issuedAt);
+  }
+
+  async function verifyOtpAndCreateSession({ email, otp, purpose, createUser }) {
     const emailNormalized = validatedEmail(email);
     const verifiedAt = now();
-    if (!/^\d{6}$/.test(String(otp ?? ""))) throw new AuthError("invalid_or_expired_otp");
-    const record = await otps.findOne({ emailNormalized, purpose: "registration" });
+    if (!/^\\d{6}$/.test(String(otp ?? ""))) throw new AuthError("invalid_or_expired_otp");
+    const record = await otps.findOne({ emailNormalized, purpose });
     if (!record || record.consumedAt || record.expiresAt <= verifiedAt || record.attempts >= maxOtpAttempts) {
       throw new AuthError("invalid_or_expired_otp");
     }
 
     if (!verifyOtpHash({
       email: emailNormalized,
-      purpose: "registration",
+      purpose,
       otp,
       pepper: otpPepper,
       expectedHash: record.otpHash
@@ -180,24 +199,28 @@ export function createAuthService({
     if (!consumed) throw new AuthError("invalid_or_expired_otp");
 
     let user;
-    try {
-      user = await users.findOneAndUpdate(
-        { emailNormalized },
-        {
-          $setOnInsert: {
-            emailNormalized,
-            status: "active",
-            emailVerifiedAt: verifiedAt,
-            createdAt: verifiedAt,
-            updatedAt: verifiedAt,
-            schemaVersion: 1
-          }
-        },
-        { upsert: true, returnDocument: "after" }
-      );
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-      user = await users.findOne({ emailNormalized });
+    if (createUser) {
+      try {
+        user = await users.findOneAndUpdate(
+          { emailNormalized },
+          {
+            $setOnInsert: {
+              emailNormalized,
+              status: "active",
+              emailVerifiedAt: verifiedAt,
+              createdAt: verifiedAt,
+              updatedAt: verifiedAt,
+              schemaVersion: 1
+            }
+          },
+          { upsert: true, returnDocument: "after" }
+        );
+      } catch (error) {
+        if (error?.code !== 11000) throw error;
+        user = await users.findOne({ emailNormalized });
+      }
+    } else {
+      user = await users.findOne({ emailNormalized, status: "active" });
     }
     if (!user || user.status !== "active") throw new AuthError("account_unavailable", 403);
 
@@ -216,6 +239,14 @@ export function createAuthService({
       sessionToken,
       expiresAt
     };
+  }
+
+  async function verifyRegistrationOtp(input) {
+    return verifyOtpAndCreateSession({ ...input, purpose: "registration", createUser: true });
+  }
+
+  async function verifyLoginOtp(input) {
+    return verifyOtpAndCreateSession({ ...input, purpose: "login", createUser: false });
   }
 
   async function revokeSession(sessionToken) {
@@ -242,5 +273,5 @@ export function createAuthService({
     return { userId: String(user._id), email: user.emailNormalized, expiresAt: session.expiresAt };
   }
 
-  return Object.freeze({ requestRegistrationOtp, verifyRegistrationOtp, revokeSession, findActiveSession });
+  return Object.freeze({ requestRegistrationOtp, verifyRegistrationOtp, requestLoginOtp, verifyLoginOtp, revokeSession, findActiveSession });
 }
