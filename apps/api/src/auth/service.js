@@ -86,10 +86,14 @@ export function createAuthService({
     catch { throw new AuthError("invalid_email", 400); }
   }
 
-  async function enforceOtpRequestLimits(emailNormalized, issuedAt) {
-    const emailAllowed = await consumeRateLimit("email", emailNormalized, maxOtpRequestsPerEmailPerHour, issuedAt);
+  async function enforceOtpRequestLimits(emailNormalized, issuedAt, purpose) {
+    // Keep signup and login email quotas separate: anonymous signup probes must not
+    // consume the OTP allowance needed by an existing customer to sign in.
+    const emailScope = purpose === "login" ? "email-login" : "email-registration";
+    const dailyEmailScope = purpose === "login" ? "email-day-login" : "email-day-registration";
+    const emailAllowed = await consumeRateLimit(emailScope, emailNormalized, maxOtpRequestsPerEmailPerHour, issuedAt);
     if (!emailAllowed) throw new AuthError("otp_rate_limited", 429);
-    const emailDailyAllowed = await consumeRateLimit("email-day", emailNormalized, maxOtpRequestsPerEmailPerDay, issuedAt, rateLimitDayMs);
+    const emailDailyAllowed = await consumeRateLimit(dailyEmailScope, emailNormalized, maxOtpRequestsPerEmailPerDay, issuedAt, rateLimitDayMs);
     if (!emailDailyAllowed) throw new AuthError("otp_daily_rate_limited", 429);
     const globalAllowed = await consumeRateLimit("global-hour", "otp", maxOtpRequestsPerHour, issuedAt);
     if (!globalAllowed) throw new AuthError("otp_service_rate_limited", 429);
@@ -140,7 +144,7 @@ export function createAuthService({
   async function requestRegistrationOtp(email, language = "en") {
     const emailNormalized = validatedEmail(email);
     const issuedAt = now();
-    await enforceOtpRequestLimits(emailNormalized, issuedAt);
+    await enforceOtpRequestLimits(emailNormalized, issuedAt, "registration");
     const existingUser = await users.findOne({ emailNormalized, status: "active" });
     if (existingUser) return { accepted: true, expiresInSeconds: Math.floor(otpTtlMs / 1000) };
     return issueOtp(emailNormalized, language, "registration", issuedAt);
@@ -149,7 +153,7 @@ export function createAuthService({
   async function requestLoginOtp(email, language = "en") {
     const emailNormalized = validatedEmail(email);
     const issuedAt = now();
-    await enforceOtpRequestLimits(emailNormalized, issuedAt);
+    await enforceOtpRequestLimits(emailNormalized, issuedAt, "login");
     const existingUser = await users.findOne({ emailNormalized, status: "active" });
     if (!existingUser) return { accepted: true, expiresInSeconds: Math.floor(otpTtlMs / 1000) };
     return issueOtp(emailNormalized, language, "login", issuedAt);
