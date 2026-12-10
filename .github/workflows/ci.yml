@@ -33,8 +33,13 @@ jobs:
         run: |
           npm audit --json > /tmp/npm-audit.json || true
           node -e 'const a=require("/tmp/npm-audit.json"); for (const [name, item] of Object.entries(a.vulnerabilities ?? {})) console.log(JSON.stringify({name, severity:item.severity, direct:item.isDirect, range:item.range, fixAvailable:item.fixAvailable})); console.log(JSON.stringify(a.metadata?.vulnerabilities ?? {}))'
+      - name: Dependency vulnerability gate
+        run: npm audit --audit-level=low
       - name: Syntax checks
         run: npm run check
+      - name: Require real Atlas integration test configuration
+        run: |
+          node -e 'if (!process.env.MONGODB_TEST_URI) { console.error("MONGODB_TEST_URI is required; refusing to run a skipped database integration suite."); process.exit(1); }'
       - name: Automated tests
         run: npm test
       - name: Foundation policy checks
