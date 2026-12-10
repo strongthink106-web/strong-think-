@@ -56,7 +56,10 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     });
     assert.equal((await tenantService.listTenantsForUser(String(ownerA))).length, 1);
     assert.equal((await tenantService.listTenantsForUser(String(ownerA)))[0].id, ownedTenant.id);
-    assert.equal(await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: otherTenant.id }), null);
+    await assert.rejects(
+      tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: otherTenant.id }),
+      (error) => error instanceof TenantError === false && error?.code === "tenant_not_found" && error?.statusCode === 404
+    );
     assert.equal((await tenantService.getTenantForUser({ ownerUserId: String(ownerA), tenantId: ownedTenant.id })).id, ownedTenant.id);
     assert.equal(await db.collection("memberships").countDocuments({ tenantId: new ObjectId(ownedTenant.id), userId: ownerA, role: "owner", status: "active" }), 1);
     assert.equal(await db.collection("stores").countDocuments({ tenantId: new ObjectId(ownedTenant.id), canonicalHost: "owner-a-fashion.platform.example.test" }), 1);
