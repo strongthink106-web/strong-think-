@@ -63,6 +63,27 @@ Path: apps/api/src/backup/service.js
 - Re-checks legal holds immediately before provider deletion to close the eligibility/deletion race.
 - Requires an injected provider deletion adapter and provider confirmation before a manifest can become deleted.
 - Repeated provider deletion is idempotent when the provider confirms the object is already absent.
+- Persists collection counts and index-name manifests and passes them to the restore verifier for exact structural comparison.
+
+### R2 and retention runtime
+
+Paths: apps/api/src/storage/r2-object-storage.js, apps/api/src/retention/r2-deletion-adapters.js, apps/api/src/retention/runtime.js
+
+- Adds an AWS Signature V4 S3-compatible Cloudflare R2 client using Node's built-in crypto/fetch APIs; no extra SDK dependency.
+- Adds durable R2 deletion tombstones and a bounded, idempotent media-object deletion adapter.
+- Adds a scheduled retention sweep and per-tenant bounded purge-job chaining.
+- On production startup, the retention worker loads external tombstones and reconciles restored tenant data before marking the retention readiness check healthy.
+- Production readiness also includes a separate backup check. It intentionally remains unavailable until the logical backup runtime and write-quiescence adapter are configured and verified.
+
+### Logical backup provider
+
+Path: apps/api/src/backup/logical-archive-provider.js
+
+- Creates gzip mongodump archives for only the configured Mastermind database.
+- Requires a write-quiescence callback before dumping; it fails closed if no callback is supplied.
+- Uploads archives through the R2 object-storage adapter, computes SHA-256, records tenant coverage, collection counts and index names, and sets a 30-day maximum expiry.
+- Re-downloads and hashes the archive before confirmation; restore verification downloads the archive, restores into a strictly isolated phase9_restore_* database, checks collection counts and index names, and removes only that temporary database.
+- This provider is a tested code component, not yet activated by the production server. No write-quiescence implementation or production R2 credentials have been configured.
 
 ## Current infrastructure facts and blockers
 
@@ -78,7 +99,7 @@ Therefore, no Atlas-managed production backup policy or production restore drill
 
 A database-scoped mongodump without --oplog is not a point-in-time consistent backup if writes continue during the dump. --oplog requires a full replica-set dump and cannot be combined with --db; dumping the current shared cluster would also include unrelated databases. Do not present a plain database dump as a production-consistent backup.
 
-The current code exposes provider-verification, restore-verification and deletion adapters, but production credentials/provider configuration are not present in this repository. The media deletion adapter also awaits the actual object-storage provider implementation; that provider's general media upload/management work remains Phase 10 and is not being implemented here.
+The R2 adapter and logical archive provider now exist in code, but production R2 credentials/bucket are not configured. The logical archive provider also requires a production write-quiescence implementation that pauses all application and worker writes across every API instance while the database-scoped dump runs. That gate is not yet implemented or wired. The server therefore keeps the production backup readiness check unavailable. General media upload, compression and quota management remain Phase 10 and are not being implemented here.
 
 RPO and RTO have not been approved. They must be recorded before production backup policy selection; no targets are invented in code.
 
@@ -110,14 +131,14 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Resumable bounded tenant purge | Implemented; expanded negative tests pending | Persisted collection cursor and batch limit |
 | Business record deletion | Implemented in code; expanded Atlas evidence pending | Includes orders/subscriptions and tenant-scoped operational records |
 | Minimal accounting retention | Implemented in code; expanded Atlas evidence pending | Explicit legal-retention flag and allowlisted replacement |
-| Media binary deletion contract | Partially Implemented | Adapter required; real object storage provider not configured |
+| Media binary deletion contract | Implemented as adapter; production integration not verified | R2 delete adapter exists; requires bucket credentials and real object test |
 | Backup manifest and 30-day expiry | Implemented in code; Atlas integration re-run pending | Tenant coverage and maximum expiry validation |
-| Restore verifier | Implemented as an injected evidence contract | Actual archive round-trip must pass |
+| Restore verifier | Implemented as an injected evidence contract | Isolated Atlas mongodump/mongorestore CI drill must pass; production R2 archive restore remains pending |
 | Provider backup deletion | Implemented as an injected provider contract | Provider credentials and real storage are not configured |
 | Atlas-managed backup policy | Blocked | Current cluster is FREE; no backup policy is enabled/available |
-| Production backup/restore drill | Not Verified | Requires approved backup infrastructure |
+| Production backup/restore drill | Not Verified | Requires approved R2 bucket/credentials, write-quiescence gate and real provider round-trip |
 | RPO/RTO | Blocked on owner decision | No approved targets |
-| Backup restore reconciliation | Partially Implemented | Tombstone-based reconciliation tests still required |
+| Backup restore reconciliation | Implemented in code; external provider verification pending | R2 tombstones and restore-reconciliation path are implemented; real R2 test remains pending |
 | Phase 9 Acceptance Gate | NOT PASSED | Do not begin Phase 10 |
 
 ## Safety rules
