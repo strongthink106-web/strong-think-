@@ -58,7 +58,8 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
       return { id: String(result.insertedId), duplicate: false };
     } catch (error) {
       if (error?.code !== 11000) throw error;
-      const existing = await jobs.findOne({ jobType, idempotencyKey });
+      const tenantScope = tenant ? { tenantId: tenant } : { tenantId: { $exists: false } };
+      const existing = await jobs.findOne({ ...tenantScope, jobType, idempotencyKey });
       if (!existing) throw error;
       return { id: String(existing._id), duplicate: true };
     }
