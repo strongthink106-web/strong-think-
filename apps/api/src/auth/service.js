@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { createHmac } from "node:crypto";
 import {
   normalizeEmail,
   generateOtp,
@@ -26,6 +27,9 @@ export function createAuthService({
   otpTtlMs = 10 * 60 * 1000,
   resendCooldownMs = 60 * 1000,
   maxOtpAttempts = 5,
+  maxOtpRequestsPerEmailPerHour = 5,
+  maxOtpRequestsPerHour = 100,
+  rateLimitWindowMs = 60 * 60 * 1000,
   sessionTtlMs = 30 * 24 * 60 * 60 * 1000
 }) {
   if (!db || !mailer || typeof mailer.sendVerification !== "function") {
@@ -37,6 +41,35 @@ export function createAuthService({
   const otps = db.collection("email_otps");
   const users = db.collection("users");
   const sessions = db.collection("sessions");
+  const rateLimits = db.collection("auth_rate_limits");
+
+  async function consumeRateLimit(scope, key, limit, at) {
+    const windowStart = Math.floor(at.getTime() / rateLimitWindowMs) * rateLimitWindowMs;
+    const windowEndsAt = new Date(windowStart + rateLimitWindowMs);
+    const id = createHmac("sha256", otpPepper)
+      .update("auth-rate-limit:" + scope + ":" + key + ":" + windowStart)
+      .digest("hex");
+    try {
+      const bucket = await rateLimits.findOneAndUpdate(
+        { _id: id, count: { $lt: limit } },
+        {
+          $inc: { count: 1 },
+          $setOnInsert: {
+            scope,
+            windowEndsAt,
+            expiresAt: new Date(windowEndsAt.getTime() + 24 * 60 * 60 * 1000),
+            createdAt: at,
+            schemaVersion: 1
+          }
+        },
+        { upsert: true, returnDocument: "after" }
+      );
+      return Boolean(bucket && bucket.count <= limit);
+    } catch (error) {
+      if (error?.code === 11000) return false;
+      throw error;
+    }
+  }
 
   function validatedEmail(email) {
     try { return normalizeEmail(email); }
@@ -46,6 +79,10 @@ export function createAuthService({
   async function requestRegistrationOtp(email, language = "en") {
     const emailNormalized = validatedEmail(email);
     const issuedAt = now();
+    const emailAllowed = await consumeRateLimit("email", emailNormalized, maxOtpRequestsPerEmailPerHour, issuedAt);
+    if (!emailAllowed) throw new AuthError("otp_rate_limited", 429);
+    const globalAllowed = await consumeRateLimit("global", "registration", maxOtpRequestsPerHour, issuedAt);
+    if (!globalAllowed) throw new AuthError("otp_service_rate_limited", 429);
     const otp = generateOtp();
     const otpHash = hashOtp({ email: emailNormalized, purpose: "registration", otp, pepper: otpPepper });
     try {
