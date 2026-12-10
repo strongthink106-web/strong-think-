@@ -148,6 +148,18 @@ const definitions = {
     required: ["jobType", "state", "runAt", "createdAt", "schemaVersion"],
     properties: { tenantId: objectId, jobType: string, state: string, runAt: date, attempts: { bsonType: "int", minimum: 0 }, createdAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
     additionalProperties: true
+  },
+  retention_cases: {
+    bsonType: "object",
+    required: ["tenantId", "lifecycleKey", "state", "suspendedAt", "retentionEndsAt", "backupRetentionEndsAt", "legalHold", "collectionIndex", "createdAt", "updatedAt", "schemaVersion"],
+    properties: { tenantId: objectId, lifecycleKey: string, state: string, suspendedAt: date, retentionEndsAt: date, backupRetentionEndsAt: date, legalHold: bool, legalHoldReasonCode: string, collectionIndex: { bsonType: "int", minimum: 0 }, createdAt: date, updatedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    additionalProperties: true
+  },
+  backup_manifests: {
+    bsonType: "object",
+    required: ["provider", "backupRef", "databaseName", "state", "createdAt", "expiresAt", "schemaVersion"],
+    properties: { provider: string, backupRef: string, databaseName: string, state: string, createdAt: date, expiresAt: date, verifiedAt: date, restoreVerifiedAt: date, schemaVersion: { bsonType: "int", minimum: 1 } },
+    additionalProperties: true
   }
 };
 
@@ -247,6 +259,16 @@ const indexes = {
     { key: { state: 1, leaseUntil: 1 }, name: "ix_background_jobs_lease" },
     { key: { tenantId: 1, jobType: 1, idempotencyKey: 1 }, name: "uq_background_jobs_tenant_type_idempotency", unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } },
     { key: { tenantId: 1, jobType: 1, createdAt: -1 }, name: "ix_background_jobs_tenant_type" }
+  ],
+  retention_cases: [
+    { key: { tenantId: 1, lifecycleKey: 1 }, name: "uq_retention_tenant_lifecycle", unique: true },
+    { key: { state: 1, retentionEndsAt: 1 }, name: "ix_retention_state_deadline" },
+    { key: { tenantId: 1, legalHold: 1, state: 1 }, name: "ix_retention_tenant_hold_state" }
+  ],
+  backup_manifests: [
+    { key: { provider: 1, backupRef: 1 }, name: "uq_backup_provider_reference", unique: true },
+    { key: { state: 1, expiresAt: 1 }, name: "ix_backup_state_expiry" },
+    { key: { databaseName: 1, createdAt: -1 }, name: "ix_backup_database_created" }
   ]
 };
 
