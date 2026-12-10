@@ -100,7 +100,12 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (record.retentionEndsAt > at) throw new Error("tenant_retention_period_active");
         const current = await tenants.findOne({ _id: tenant, status: "suspended" }, { session });
         if (!current) throw new Error("suspended_tenant_required");
-        if (record.state === "retaining") await cases.updateOne({ _id: record._id, state: "retaining", legalHold: false }, { $set: { state: "deleting", deletionStartedAt: at, updatedAt: at } }, { session });
+        const transition = await cases.updateOne(
+          { _id: record._id, state: record.state, legalHold: false },
+          { $set: { state: "deleting", deletionStartedAt: record.deletionStartedAt ?? at, updatedAt: at }, $inc: { batchSequence: 1 } },
+          { session }
+        );
+        if (transition.matchedCount !== 1) throw new Error("retention_case_state_changed");
         const index = record.collectionIndex ?? 0;
         if (index >= PURGE_COLLECTIONS.length) {
           await tenants.updateOne({ _id: tenant, status: "suspended" }, { $set: { status: "deleted", deletedAt: at, updatedAt: at } }, { session });
