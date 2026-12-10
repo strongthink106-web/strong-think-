@@ -38,7 +38,8 @@ function validateCollectionManifest(collectionCounts = {}, indexNames = {}, coll
   for (const name of names) {
     if (!Number.isSafeInteger(collectionCounts[name]) || collectionCounts[name] < 0) throw new TypeError("Invalid backup collection count");
     if (!Array.isArray(indexNames[name]) || indexNames[name].length < 1 || indexNames[name].length > 100 ||
-        indexNames[name].some((index) => typeof index !== "string" || index.length > 128)) {
+        indexNames[name].some((index) => typeof index !== "string" || index.length < 1 || index.length > 128) ||
+        new Set(indexNames[name]).size !== indexNames[name].length) {
       throw new TypeError("Invalid backup index names");
     }
     if (typeof collectionDigests[name] !== "string" || !/^[a-f0-9]{64}$/i.test(collectionDigests[name])) {
@@ -46,9 +47,9 @@ function validateCollectionManifest(collectionCounts = {}, indexNames = {}, coll
     }
   }
   return {
-    collectionCounts: structuredClone(collectionCounts),
-    indexNames: structuredClone(indexNames),
-    collectionDigests: structuredClone(collectionDigests)
+    collectionCounts: Object.fromEntries(names.map((name) => [name, collectionCounts[name]])),
+    indexNames: Object.fromEntries(names.map((name) => [name, [...indexNames[name]].sort()])),
+    collectionDigests: Object.fromEntries(names.map((name) => [name, collectionDigests[name].toLowerCase()]))
   };
 }
 
