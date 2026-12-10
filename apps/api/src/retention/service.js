@@ -51,7 +51,10 @@ function validDate(value, name) {
 
 function mediaKeys(asset) {
   const keys = [asset.objectKey];
-  if (Array.isArray(asset.derivedObjectKeys)) keys.push(...asset.derivedObjectKeys);
+  if (Array.isArray(asset.derivedObjectKeys)) {
+    if (asset.derivedObjectKeys.length > 100) throw new Error("media_derived_object_limit_exceeded");
+    keys.push(...asset.derivedObjectKeys);
+  }
   if (keys.some((key) => typeof key !== "string" || key.length < 1 || key.length > 1024)) {
     throw new Error("media_object_key_invalid");
   }
