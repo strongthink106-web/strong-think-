@@ -1176,7 +1176,10 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       { _id: tenantId, slug: "phase9-retention-" + tenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 },
       { _id: renewalTenantId, slug: "phase9-renewal-" + renewalTenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 }
     ]);
-    const retention = createRetentionService({ db, now, batchSize: 1 });
+    const retention = createRetentionService({
+      db, now, batchSize: 1,
+      deleteMediaObjects: async ({ objectKeys }) => ({ deletedObjectKeys: objectKeys })
+    });
     const graceEndsAt = new Date(at.getTime() - 1);
     await assert.rejects(
       retention.createSuspensionCase({ tenantId: String(tenantId), lifecycleKey, graceEndsAt: new Date(at.getTime() + 1), at }),
@@ -1197,8 +1200,11 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     ]);
     await db.collection("customers").insertOne({ tenantId, customerKey: "phase9-customer", createdAt: at, updatedAt: at, schemaVersion: 1 });
     await db.collection("orders").insertOne({ tenantId, orderNumber: "PHASE9-KEEP", status: "completed", totalMinor: 1000, createdAt: at, updatedAt: at, schemaVersion: 1 });
-    await db.collection("payment_records").insertOne({ tenantId, paymentReference: "PHASE9-KEEP", status: "verified", amountMinor: 1000, createdAt: at, updatedAt: at, schemaVersion: 1 });
-    await db.collection("media_assets").insertOne({ tenantId, objectKey: "phase9-preserve-until-phase10", mimeType: "image/jpeg", bytes: 100, createdAt: at, updatedAt: at, schemaVersion: 1 });
+    await db.collection("payment_records").insertMany([
+      { tenantId, paymentReference: "PHASE9-KEEP", status: "verified", amountMinor: 1000, legalRetentionRequired: true, legalRetentionReasonCode: "accounting_retention", payerEmail: "private@example.test", createdAt: at, updatedAt: at, schemaVersion: 1 },
+      { tenantId, paymentReference: "PHASE9-DELETE", status: "rejected", amountMinor: 0, legalRetentionRequired: false, createdAt: at, updatedAt: at, schemaVersion: 1 }
+    ]);
+    await db.collection("media_assets").insertOne({ tenantId, objectKey: "phase9-delete-media", derivedObjectKeys: ["phase9-delete-thumbnail"], mimeType: "image/jpeg", bytes: 100, createdAt: at, updatedAt: at, schemaVersion: 1 });
 
     const purgeAt = new Date(retentionEnd.getTime() + 1);
     await retention.placeLegalHold({ tenantId: String(tenantId), lifecycleKey, held: true, reasonCode: "legal_review", at: purgeAt });
@@ -1218,9 +1224,16 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.equal(await db.collection("products").countDocuments({ tenantId }), 0);
     assert.equal(await db.collection("products").countDocuments({ tenantId: renewalTenantId }), 1);
     assert.equal(await db.collection("customers").countDocuments({ tenantId }), 0);
-    assert.equal(await db.collection("orders").countDocuments({ tenantId }), 1);
+    assert.equal(await db.collection("orders").countDocuments({ tenantId }), 0);
+    assert.equal(await db.collection("media_assets").countDocuments({ tenantId }), 0);
     assert.equal(await db.collection("payment_records").countDocuments({ tenantId }), 1);
-    assert.equal(await db.collection("media_assets").countDocuments({ tenantId }), 1);
+    const retainedPayment = await db.collection("payment_records").findOne({ tenantId });
+    assert.equal(retainedPayment.paymentReference, "PHASE9-KEEP");
+    assert.equal(retainedPayment.legalRetentionRequired, true);
+    assert.equal(retainedPayment.payerEmail, undefined);
+    assert.equal(retainedPayment.customerId, undefined);
+    const completedCase = await db.collection("retention_cases").findOne({ tenantId, lifecycleKey });
+    assert.equal(completedCase.backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * 24 * 60 * 60 * 1000);
     assert.ok(await db.collection("audit_logs").findOne({ tenantId, action: "tenant.retention.completed" }));
 
     const renewal = await retention.createSuspensionCase({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, graceEndsAt, at });
@@ -1228,18 +1241,28 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.deepEqual(await retention.cancelForRenewal({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, reasonCode: "subscription_renewed", at: new Date(at.getTime() + 1000) }), { state: "cancelled" });
     assert.equal((await db.collection("tenants").findOne({ _id: renewalTenantId })).status, "active");
 
-    const backup = createBackupService({ db, now });
-    const expiresAt = new Date(at.getTime() + 60 * 24 * 60 * 60 * 1000 + 1);
-    assert.equal((await backup.register({ provider: "mongodb-atlas", backupRef, databaseName: "strong_think_mastermind_test", createdAt: at, expiresAt })).duplicate, false);
-    assert.equal((await backup.register({ provider: "mongodb-atlas", backupRef, databaseName: "strong_think_mastermind_test", createdAt: at, expiresAt })).duplicate, true);
+    const backup = createBackupService({
+      db, now,
+      verifyRestore: async ({ backupRef: sourceBackupRef, targetDatabaseName }) => ({
+        passed: true, sourceBackupRef, targetDatabaseName, collectionCount: 3, integrityDigest: "b".repeat(64)
+      }),
+      deleteProviderBackup: async () => ({ deleted: true })
+    });
+    const expiresAt = new Date(at.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const backupInput = { provider: "logical-archive", backupRef, databaseName: "strong_think_mastermind_test", tenantIdsIncluded: [tenantId, renewalTenantId], createdAt: at, expiresAt };
+    assert.equal((await backup.register(backupInput)).duplicate, false);
+    assert.equal((await backup.register(backupInput)).duplicate, true);
+    await assert.rejects(backup.register({ ...backupInput, backupRef: backupRef + "-too-long", expiresAt: new Date(at.getTime() + 31 * 24 * 60 * 60 * 1000) }), /not exceed 30 days/);
     await assert.rejects(backup.confirmProviderBackup({ backupRef, checksum: "bad", at }), /SHA-256/);
-    assert.deepEqual(await backup.confirmProviderBackup({ backupRef, checksum: "a".repeat(64), at }), { state: "provider_confirmed" });
-    await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "strong_think_mastermind_test", dataIntegrityPassed: true, at }), /isolated_database/);
-    assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", dataIntegrityPassed: true, at }), { state: "restore_verified" });
+    assert.deepEqual(await backup.confirmProviderBackup({ backupRef, checksum: "a".repeat(64), at }), { state: "provider_confirmed", duplicate: false });
+    await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "strong_think_mastermind_test", at }), /isolated_database/);
+    assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", at }), { state: "restore_verified" });
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
     await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: false, state: "cancelled" } });
     assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: expiresAt }), { state: "expiry_eligible" });
+    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: expiresAt }), { state: "deleted", duplicate: false });
+    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: expiresAt }), { state: "deleted", duplicate: true });
   } finally {
     if (db) {
       await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
