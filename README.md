@@ -4,7 +4,7 @@
 
 A planned multi-tenant commerce platform: each business operates its own branded online store while the Strong Think Mastermind Core centrally governs tenant boundaries, platform rules, automation and operational controls.
 
-> Current status: production rebaseline is active. The repository now contains a static marketing website, sample-data storefront previews, MongoDB readiness, email OTP authentication, 30-day sessions, initial tenant/store provisioning and owner-membership RBAC. It is not yet a sellable production store builder: live email delivery, hostname routing, customer dashboard, storefront publishing, commerce, subscriptions and owner operations still require completion and verification. See PRODUCTION-READINESS-PLAN.md. Do not accept real customers or orders until the remaining gates pass.
+> Current status: production rebaseline is active. The repository now contains a static marketing website, sample-data storefront previews, MongoDB readiness, separate signup/login OTP flows, 30-day sessions, initial tenant/store provisioning and owner-membership RBAC. It is not yet a sellable production store builder: live email delivery, hostname routing, customer dashboard, storefront publishing, commerce, subscriptions and owner operations still require completion and verification. See PRODUCTION-READINESS-PLAN.md. Do not accept real customers or orders until the remaining gates pass.
 
 ## Product principles
 
@@ -48,7 +48,7 @@ Then open http://localhost:8080 in your browser. The site includes ten category 
 
 Supported theme keys: fashion, cosmetics, electronics, restaurant, grocery, jewellery, footwear, home, perfume and general.
 
-The preview supports category filters, product search/sorting, product details, an in-memory demo cart and a non-persistent checkout simulation. It does not call the API, persist customer data, accept payments or create real orders. Do not enter real customer information into the demo. Client registration and live commerce are not enabled.
+The preview supports category filters, product search/sorting, product details, an in-memory demo cart and a non-persistent checkout simulation. It does not call the API, persist customer data, accept payments or create real orders. Do not enter real customer information into the demo. Client registration and live commerce are not enabled. Live OTP delivery still requires deployment email secrets and an independent recipient-inbox test.
 
 ## Run the current API bootstrap
 
@@ -57,7 +57,7 @@ The preview supports category filters, product search/sorting, product details, 
 The service binds to HOST and PORT (defaults to 0.0.0.0:3000).
 
 - GET /healthz — process liveness; returns HTTP 200.
-- GET /readyz — deliberately returns HTTP 503 until a real database connection check exists.
+- GET /readyz — returns ready only after MongoDB ping and schema initialization.\n- POST /auth/register and POST /auth/verify — email OTP signup.\n- POST /auth/login and POST /auth/login/verify — email OTP login for existing active accounts.\n- GET /auth/me and POST /auth/logout — persistent 30-day browser session.
 
 ## Verify
 
