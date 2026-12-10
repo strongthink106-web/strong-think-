@@ -26,7 +26,7 @@ export function createAuthService({
   otpTtlMs = 10 * 60 * 1000,
   resendCooldownMs = 60 * 1000,
   maxOtpAttempts = 5,
-  sessionTtlMs = 7 * 24 * 60 * 60 * 1000
+  sessionTtlMs = 30 * 24 * 60 * 60 * 1000
 }) {
   if (!db || !mailer || typeof mailer.sendVerification !== "function") {
     throw new TypeError("Auth service requires a database and verification email sender");
