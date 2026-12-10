@@ -221,7 +221,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
           sendJson(response, 201, { tenant, requestId });
           return;
         }
-        const match = pathname.match(/^\\/tenants\\/([a-f0-9]{24})$/i);
+        const match = pathname.match(/^\/tenants\/([a-f0-9]{24})$/i);
         if (request.method === "GET" && match) {
           const tenant = await tenants.getTenantForUser({
             ownerUserId: session.userId,
