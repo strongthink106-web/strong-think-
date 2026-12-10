@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { ObjectId } from "mongodb";
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const OWNER_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -125,15 +126,9 @@ export function createOwnerSecurityService({
   }
 
   function userObjectId(userId) {
-    const { ObjectId } = requireMongoObjectId();
     if (userId instanceof ObjectId) return userId;
     if (typeof userId !== "string" || !/^[a-f0-9]{24}$/i.test(userId)) throw new OwnerSecurityError("owner_access_denied", 403);
     return new ObjectId(userId);
-  }
-
-  function requireMongoObjectId() {
-    // Imported synchronously from the already-installed MongoDB driver.
-    return { ObjectId: db.bsonObjectId ?? db.constructor?.ObjectId };
   }
 
   async function loadEligibleOwner(userId, email) {
