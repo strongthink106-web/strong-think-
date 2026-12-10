@@ -188,7 +188,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
 
     // Inject failures after earlier writes, using real MongoDB transactions, and
     // verify every tenant-owned row is rolled back (including an audit failure).
-    for (const failingCollection of ["store_settings", "audit_logs"]) {
+    for (const failingCollection of ["store_settings", "audit_logs", "outbox_events"]) {
       const failureOwner = new ObjectId();
       const capturedTenantIds = [];
       const failureDb = databaseWithInsertFailure(db, failingCollection, capturedTenantIds);
@@ -209,6 +209,7 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
       assert.equal(await db.collection("stores").countDocuments({ tenantId: failedTenantId }), 0);
       assert.equal(await db.collection("store_settings").countDocuments({ tenantId: failedTenantId }), 0);
       assert.equal(await db.collection("audit_logs").countDocuments({ tenantId: failedTenantId }), 0);
+      assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: failedTenantId }), 0);
     }
 
     const tenants = db.collection("tenants");
