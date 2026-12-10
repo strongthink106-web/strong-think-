@@ -14,7 +14,7 @@ function decodeXml(value) {
 }
 
 function xmlValues(xml, tag) {
-  return [...xml.matchAll(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">", "g"))].map((match) => decodeXml(match[1]));
+  return [...xml.matchAll(new RegExp("<" + tag + ">([\s\S]*?)</" + tag + ">", "g"))].map((match) => decodeXml(match[1]));
 }
 
 function signingKey(secret, dateStamp, region) {
@@ -43,15 +43,15 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
   function signedHeaders(method, key, query, payloadHash, extraHeaders) {
     const now = clock();
     if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new TypeError("R2 clock must return a valid Date");
-    const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\\.\\d{3}/, "");
+    const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     const dateStamp = amzDate.slice(0, 8);
     const headers = { host, "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate, ...extraHeaders };
     const names = Object.keys(headers).map((name) => name.toLowerCase()).sort();
-    const canonicalHeaders = names.map((name) => name + ":" + String(headers[name]).trim().replace(/\\s+/g, " ") + "\\n").join("");
+    const canonicalHeaders = names.map((name) => name + ":" + String(headers[name]).trim().replace(/\s+/g, " ") + "\n").join("");
     const signedNames = names.join(";");
-    const canonicalRequest = [method, objectPath(key), query, canonicalHeaders, signedNames, payloadHash].join("\\n");
+    const canonicalRequest = [method, objectPath(key), query, canonicalHeaders, signedNames, payloadHash].join("\n");
     const scope = dateStamp + "/" + region + "/s3/aws4_request";
-    const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, digest(canonicalRequest)].join("\\n");
+    const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, digest(canonicalRequest)].join("\n");
     const signature = hmac(signingKey(secretAccessKey, dateStamp, region), stringToSign, "hex");
     return {
       ...headers,
