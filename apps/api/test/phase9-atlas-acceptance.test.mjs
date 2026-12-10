@@ -144,12 +144,12 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal((await retention.createSuspensionCase({ tenantId: tenantA, lifecycleKey, graceEndsAt, at: graceEndsAt })).duplicate, true);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "suspended");
 
-    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "dispute_hold", at: now });
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "dispute-hold", at: now });
     await assert.rejects(
       retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: started.retentionEndsAt }),
       /legal_hold_blocks_deletion/
     );
-    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "dispute_resolved", at: now });
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "dispute-resolved", at: now });
     await assert.rejects(
       retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: new Date(started.retentionEndsAt.getTime() - 1) }),
       /tenant_retention_period_active/
@@ -164,7 +164,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       at: graceEndsAt
     });
     assert.equal((await retention.cancelForRenewal({
-      tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "renewal_paid", at: now
+      tenantId: cancelTenant, lifecycleKey: cancelKey, reasonCode: "renewal-paid", at: now
     })).state, "cancelled");
     assert.equal((await db.collection("tenants").findOne({ _id: cancelTenant })).status, "active");
     await assert.rejects(
@@ -218,7 +218,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const heldTenant = await seedTenant("held-backup", expiry);
     const heldLifecycle = "phase9-backup-hold-" + suffix.slice(0, 16);
     await retention.createSuspensionCase({ tenantId: heldTenant, lifecycleKey: heldLifecycle, graceEndsAt, at: graceEndsAt });
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "legal_hold", at: now });
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "legal-hold", at: now });
 
     const backupRef = "phase9-backup-" + suffix;
     const checksum = "a".repeat(64);
@@ -278,7 +278,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       backup.markExpiryEligible({ backupRef, at: expiresAt }),
       /legal_hold_blocks_backup_expiry/
     );
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold_released", at: expiresAt });
+    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
     assert.equal((await backup.markExpiryEligible({ backupRef, at: expiresAt })).state, "expiry_eligible");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).state, "deleted");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: expiresAt })).duplicate, true);
