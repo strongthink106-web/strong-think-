@@ -799,7 +799,8 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       retentionOutboxEventsRemoved: 0,
       retainedForBackup: 0,
       retainedForLegalHold: 0,
-      retainedForIncompleteDeletion: 0
+      retainedForIncompleteDeletion: 0,
+      retainedForActiveRetentionJobs: 0
     };
     for (const tombstone of tombstones) {
       validDate(tombstone.backupRetentionEndsAt, "tombstone.backupRetentionEndsAt");
@@ -833,6 +834,15 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       );
       if (retainedBackup) {
         summary.retainedForBackup += 1;
+        continue;
+      }
+      const activeRetentionJob = await db.collection("background_jobs").findOne({
+        tenantId: tenant,
+        jobType: { $regex: /^tenant\.retention\./ },
+        state: { $in: ["queued", "running"] }
+      }, { projection: { _id: 1 } });
+      if (activeRetentionJob) {
+        summary.retainedForActiveRetentionJobs += 1;
         continue;
       }
       const jobCleanup = await db.collection("background_jobs").deleteMany({
