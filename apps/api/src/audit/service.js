@@ -112,8 +112,11 @@ export function createAuditService({ db, now = () => new Date() }) {
       const result = await outbox.insertOne(document, session ? { session } : {});
       return { id: String(result.insertedId), eventId: document.eventId, duplicate: false };
     } catch (error) {
-      if (error?.code !== 11000 || !dedupeKey) throw error;
-      const existing = await outbox.findOne({ dedupeKey }, session ? { session } : {});
+      // A duplicate-key error aborts a MongoDB transaction. Do not attempt a
+      // read in that failed transaction; let the caller retry/handle it safely.
+      if (error?.code !== 11000 || !dedupeKey || session) throw error;
+      const tenantScope = tenant ? { tenantId: tenant } : { tenantId: { $exists: false } };
+      const existing = await outbox.findOne({ ...tenantScope, dedupeKey });
       if (!existing) throw error;
       return { id: String(existing._id), eventId: existing.eventId, duplicate: true };
     }
