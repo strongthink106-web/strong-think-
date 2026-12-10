@@ -118,6 +118,7 @@ server.listen(config.port, config.host, () => {
             restoredTenantsReconciled: retentionStart.restoreReconciliation.reconciled,
             restoredTenantsPending: retentionStart.restoreReconciliation.pending.length
           });
+          logger.warn("Phase 9 backup runtime remains unavailable until a verified write-quiescence gate and backup schedule are configured");
         } else {
           logger.warn("Phase 9 retention worker is disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
         }
