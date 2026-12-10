@@ -1249,7 +1249,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       deleteProviderBackup: async () => ({ deleted: true })
     });
     const expiresAt = new Date(at.getTime() + 30 * 24 * 60 * 60 * 1000);
-    const backupInput = { provider: "logical-archive", backupRef, databaseName: "strong_think_mastermind_test", tenantIdsIncluded: [tenantId, renewalTenantId], createdAt: at, expiresAt };
+    const backupInput = { provider: "logical-archive", backupRef, databaseName: "strong_think_mastermind_test", tenantIdsIncluded: [tenantId], createdAt: at, expiresAt };
     assert.equal((await backup.register(backupInput)).duplicate, false);
     assert.equal((await backup.register(backupInput)).duplicate, true);
     await assert.rejects(backup.register({ ...backupInput, backupRef: backupRef + "-too-long", expiresAt: new Date(at.getTime() + 31 * 24 * 60 * 60 * 1000) }), /not exceed 30 days/);
@@ -1257,16 +1257,24 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.deepEqual(await backup.confirmProviderBackup({ backupRef, checksum: "a".repeat(64), at }), { state: "provider_confirmed", duplicate: false });
     await assert.rejects(backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "strong_think_mastermind_test", at }), /isolated_database/);
     assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", at }), { state: "restore_verified" });
+
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
-    await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
-    await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: false, state: "cancelled" } });
     assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: expiresAt }), { state: "expiry_eligible" });
     assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: expiresAt }), { state: "deleted", duplicate: false });
     assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: expiresAt }), { state: "deleted", duplicate: true });
+
+    const heldBackupRef = "phase9-held-backup-" + renewalTenantId.toHexString();
+    const heldBackupInput = { ...backupInput, backupRef: heldBackupRef, tenantIdsIncluded: [renewalTenantId] };
+    await backup.register(heldBackupInput);
+    await backup.confirmProviderBackup({ backupRef: heldBackupRef, checksum: "c".repeat(64), at });
+    await assert.rejects(backup.markExpiryEligible({ backupRef: heldBackupRef, at: expiresAt }), /legal_hold_blocks_backup_expiry/);
+    await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: false, state: "cancelled" } });
+    assert.deepEqual(await backup.markExpiryEligible({ backupRef: heldBackupRef, at: expiresAt }), { state: "expiry_eligible" });
+    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef: heldBackupRef, at: expiresAt }), { state: "deleted", duplicate: false });
   } finally {
     if (db) {
       await db.collection("retention_cases").deleteMany({ tenantId: { $in: [tenantId, renewalTenantId] } });
-      await db.collection("backup_manifests").deleteMany({ backupRef });
+      await db.collection("backup_manifests").deleteMany({ backupRef: { $in: [backupRef, "phase9-held-backup-" + renewalTenantId.toHexString()] } });
       await db.collection("audit_logs").deleteMany({ "metadata.backupRef": backupRef });
       await db.collection("tenants").deleteMany({ _id: { $in: [tenantId, renewalTenantId] } });
       for (const name of ["products", "categories", "inventory", "stock_movements", "customers", "integrations", "sync_jobs", "theme_configs", "store_settings", "stores", "memberships", "orders", "payment_records", "media_assets", "audit_logs", "outbox_events"]) {
