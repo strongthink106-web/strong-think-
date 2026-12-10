@@ -81,11 +81,11 @@ function parseJsonBody(buffer) {
   }
 }
 
-function readSessionCookie(request) {
+function readCookie(request, cookieName) {
   const cookie = request.headers.cookie ?? "";
   for (const part of cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
-    if (name === "__Host-stm_session") {
+    if (name === cookieName) {
       try { return decodeURIComponent(value.join("=")); }
       catch { return ""; }
     }
@@ -93,7 +93,15 @@ function readSessionCookie(request) {
   return "";
 }
 
-export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants }) {
+function readSessionCookie(request) {
+  return readCookie(request, "__Host-stm_session");
+}
+
+function readOwnerSessionCookie(request) {
+  return readCookie(request, "__Host-stm_owner_session");
+}
+
+export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants, ownerSecurity }) {
   if (!config || !log) throw new TypeError("createApp requires validated config and a logger");
 
   return createServer(async (request, response) => {
@@ -126,7 +134,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     // allowlist. SameSite=Lax remains defense in depth; missing Origin is not trusted.
     const isSessionMutation = request.method !== "GET" && request.method !== "HEAD" &&
       request.method !== "OPTIONS" &&
-      (pathname === "/auth/logout" || pathname === "/tenants" || pathname.startsWith("/tenants/"));
+      (pathname === "/auth/logout" || pathname === "/tenants" || pathname.startsWith("/tenants/") || pathname.startsWith("/owner/"));
     if (isSessionMutation && (!origin || !config.allowedOrigins?.includes(origin))) {
       sendJson(response, 403, { error: "origin_not_allowed", requestId }, { connection: "close" });
       response.once("finish", () => request.destroy());
@@ -208,6 +216,77 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
         sendJson(response, status, { error: code, requestId });
         return;
       }
+    }
+
+    if (pathname === "/owner" || pathname.startsWith("/owner/")) {
+      if (!auth || !ownerSecurity) {
+        sendJson(response, 503, { error: "owner_security_unavailable", requestId });
+        return;
+      }
+      const body = parseJsonBody(requestBody);
+      if (request.method === "POST" && body === null) {
+        sendJson(response, 400, { error: "invalid_json", requestId });
+        return;
+      }
+      try {
+        if (request.method === "GET" && pathname === "/owner/me") {
+          const owner = await ownerSecurity.findOwnerSession(readOwnerSessionCookie(request));
+          if (!owner) {
+            sendJson(response, 401, { error: "owner_unauthenticated", requestId });
+            return;
+          }
+          sendJson(response, 200, { owner, requestId });
+          return;
+        }
+
+        const session = await auth.findActiveSession(readSessionCookie(request));
+        if (!session) {
+          if (request.method === "POST" && pathname === "/owner/logout") {
+            response.setHeader("set-cookie", "__Host-stm_owner_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+            sendJson(response, 200, { status: "logged_out", requestId });
+            return;
+          }
+          sendJson(response, 401, { error: "unauthenticated", requestId });
+          return;
+        }
+
+        if (request.method === "GET" && pathname === "/owner/mfa/status") {
+          const status = await ownerSecurity.getMfaStatus({ userId: session.userId, email: session.email });
+          sendJson(response, 200, { mfa: status, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/owner/mfa/enroll") {
+          const enrollment = await ownerSecurity.beginMfaEnrollment({ userId: session.userId, email: session.email });
+          sendJson(response, 201, { enrollment, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/owner/mfa/confirm") {
+          const result = await ownerSecurity.confirmMfaEnrollment({ userId: session.userId, email: session.email, code: body.code });
+          sendJson(response, 200, { status: "mfa_enabled", ...result, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/owner/session") {
+          const result = await ownerSecurity.createOwnerSession({ userId: session.userId, email: session.email, code: body.code });
+          const maxAge = Math.max(0, Math.floor((result.expiresAt.getTime() - Date.now()) / 1000));
+          response.setHeader("set-cookie", "__Host-stm_owner_session=" + encodeURIComponent(result.token) + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge);
+          sendJson(response, 200, { owner: result.owner, expiresAt: result.expiresAt, requestId });
+          return;
+        }
+        if (request.method === "POST" && pathname === "/owner/logout") {
+          const token = readOwnerSessionCookie(request);
+          if (token) await ownerSecurity.revokeOwnerSession(token);
+          response.setHeader("set-cookie", "__Host-stm_owner_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+          sendJson(response, 200, { status: "logged_out", requestId });
+          return;
+        }
+        sendJson(response, 404, { error: "not_found", requestId });
+      } catch (error) {
+        const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+        const code = typeof error?.code === "string" && /^[a-z0-9_]+$/.test(error.code) ? error.code : "owner_security_failed";
+        if (status >= 500) log.error("Owner security operation failed", { requestId, errorName: error?.name ?? "Error" });
+        sendJson(response, status, { error: code, requestId });
+      }
+      return;
     }
 
     if (pathname === "/tenants" || pathname.startsWith("/tenants/")) {
