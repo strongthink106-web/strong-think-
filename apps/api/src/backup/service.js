@@ -157,6 +157,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
   async function markExpiryEligible({ backupRef, at = now() }) {
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("Invalid backupRef");
     if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new TypeError("at must be a valid Date");
+    let duplicate = false;
     const session = db.client.startSession();
     try {
       await session.withTransaction(async () => {
@@ -165,7 +166,11 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
           state: { $in: ["provider_confirmed", "restore_verified"] },
           expiresAt: { $lte: at }
         }, { session });
-        if (!manifest) throw new Error("backup_not_expired_or_not_confirmed");
+        if (!manifest) {
+          const existing = await manifests.findOne({ backupRef, state: "expiry_eligible", expiresAt: { $lte: at } }, { session });
+          if (existing) { duplicate = true; return; }
+          throw new Error("backup_not_expired_or_not_confirmed");
+        }
         if (!Array.isArray(manifest.tenantIdsIncluded) || manifest.tenantIdsIncluded.length === 0) {
           throw new Error("backup_manifest_tenant_scope_missing");
         }
@@ -191,7 +196,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     } finally {
       await session.endSession();
     }
-    return { state: "expiry_eligible" };
+    return { state: "expiry_eligible", duplicate };
   }
 
   async function deleteExpiredBackup({ backupRef, at = now() }) {
