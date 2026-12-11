@@ -282,31 +282,92 @@ test("retention sweep schedules the next 12-hour sweep", async () => {
 });
 
 
-test("logical archive provider fails closed instead of retaining unrelated tenants in a shared archive", async () => {
-  let writeGateAcquisitions = 0;
-  let archiveUploads = 0;
-  let dumpCalls = 0;
+test("logical archive provider writes tenant-isolated and platform-only archives", async () => {
+  const { gunzipSync } = await import("node:zlib");
+  const tenantA = new ObjectId();
+  const tenantB = new ObjectId();
+  const rows = {
+    tenants: [{ _id: tenantA, status: "active" }, { _id: tenantB, status: "active" }],
+    products: [
+      { _id: new ObjectId(), tenantId: tenantA, productKey: "a-product" },
+      { _id: new ObjectId(), tenantId: tenantB, productKey: "b-product" }
+    ],
+    users: [{ _id: new ObjectId(), emailNormalized: "owner@example.invalid" }],
+    themes: [{ _id: new ObjectId(), themeKey: "base" }],
+    owner_mfa: [],
+    audit_logs: [
+      { _id: new ObjectId(), tenantId: tenantA, action: "tenant-a" },
+      { _id: new ObjectId(), tenantId: tenantB, action: "tenant-b" },
+      { _id: new ObjectId(), action: "platform-event" }
+    ]
+  };
+  const names = Object.keys(rows);
+  const objectStore = new Map();
+  let released = 0;
+  const db = {
+    listCollections: () => ({ toArray: async () => names.map((name) => ({ name, type: "collection" })) }),
+    collection: (name) => ({
+      listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
+      find: (filter = {}) => {
+        let selected = (rows[name] ?? []).filter((doc) => {
+          if (filter._id) return String(doc._id) === String(filter._id);
+          if (filter.tenantId && filter.tenantId.$exists === false) return !Object.hasOwn(doc, "tenantId");
+          if (filter.tenantId) return String(doc.tenantId) === String(filter.tenantId);
+          return true;
+        }).sort((x, y) => String(x._id).localeCompare(String(y._id)));
+        return {
+          sort() { return this; },
+          async *[Symbol.asyncIterator]() { for (const doc of selected) yield doc; }
+        };
+      }
+    })
+  };
+  const storage = {
+    async putObject({ key, body }) {
+      const chunks = [];
+      for await (const chunk of body) chunks.push(Buffer.from(chunk));
+      objectStore.set(key, Buffer.concat(chunks));
+      return { uploaded: true };
+    },
+    async getObject({ key }) {
+      const value = objectStore.get(key);
+      return value ? { found: true, body: Readable.from([value]) } : { found: false };
+    },
+    async deleteObject({ key }) {
+      const existed = objectStore.delete(key);
+      return existed ? { deleted: true } : { alreadyAbsent: true };
+    }
+  };
   const provider = createLogicalArchiveProvider({
-    mongoUri: "mongodb://test.invalid/mastermind_test?authSource=admin",
+    mongoUri: "mongodb://test.invalid/mastermind_test",
     databaseName: "mastermind_test",
-    db: {
-      collection: (name) => ({
-        find: () => ({ toArray: async () => name === "tenants" ? [{ _id: new ObjectId() }, { _id: new ObjectId() }] : [] })
-      }),
-      listCollections: () => ({ toArray: async () => [{ name: "tenants", type: "collection" }] })
-    },
-    storage: {
-      putObject: async () => { archiveUploads += 1; },
-      getObject: async () => ({ found: false }),
-      deleteObject: async () => ({ alreadyAbsent: true })
-    },
-    quiesceWrites: async () => { writeGateAcquisitions += 1; return async () => {}; },
-    runCommand: async () => { dumpCalls += 1; }
+    db, storage,
+    quiesceWrites: async () => async () => { released += 1; }
   });
-  await assert.rejects(provider.createBackup(), /tenant_partitioned_backup_not_implemented/);
-  assert.equal(writeGateAcquisitions, 0, "disabled backup must fail before pausing application writes");
-  assert.equal(dumpCalls, 0, "database-wide dump must not run before tenant partitioning exists");
-  assert.equal(archiveUploads, 0, "unsafe shared archive must never be uploaded");
+
+  const tenantBackup = await provider.createBackup({ tenantId: String(tenantA), backupBatchId: "batch-0123456789abcdef0123" });
+  assert.deepEqual(tenantBackup.tenantIdsIncluded, [String(tenantA)]);
+  assert.equal(tenantBackup.partitionKind, "tenant");
+  const tenantKey = [...objectStore.keys()].find((key) => key.endsWith(tenantBackup.backupRef + ".jsonl.gz"));
+  const tenantRecords = gunzipSync(objectStore.get(tenantKey)).toString("utf8").trim().split("\\n").map((line) => JSON.parse(line));
+  const tenantProducts = tenantRecords.filter((item) => item.kind === "document" && item.collection === "products");
+  assert.equal(tenantProducts.length, 1);
+  assert.equal(tenantProducts[0].document.productKey, "a-product");
+  assert.equal(tenantRecords.some((item) => item.kind === "document" && item.collection === "tenants" && String(item.document._id.$oid).toLowerCase() === String(tenantB).toLowerCase()), false);
+
+  const platformBackup = await provider.createBackup({ platformOnly: true, backupBatchId: "batch-0123456789abcdef0123" });
+  assert.deepEqual(platformBackup.tenantIdsIncluded, []);
+  assert.equal(platformBackup.partitionKind, "platform");
+  const platformKey = [...objectStore.keys()].find((key) => key.endsWith(platformBackup.backupRef + ".jsonl.gz"));
+  const platformRecords = gunzipSync(objectStore.get(platformKey)).toString("utf8").trim().split("\\n").map((line) => JSON.parse(line));
+  assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "tenants"), false);
+  assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "products"), false);
+  assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "audit_logs" && item.document.action === "tenant-a"), false);
+  assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "audit_logs" && item.document.action === "platform-event"), true);
+  assert.equal(released, 2, "write gate must be released after each partition");
+  const evidence = await provider.verifyBackup({ backupRef: tenantBackup.backupRef, databaseName: "mastermind_test" });
+  assert.equal(evidence.exists, true);
+  assert.equal(evidence.checksum, tenantBackup.checksum);
 });
 
 test("logical archive provider always releases the write gate after dump failure", async () => {
