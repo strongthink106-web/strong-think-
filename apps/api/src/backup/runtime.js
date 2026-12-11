@@ -223,7 +223,7 @@ export function createBackupRuntime({
           await backup.deleteExpiredBackup({ backupRef: manifest.backupRef, at });
           deleted += 1;
         } catch (error) {
-          if (["legal_hold_marker_reconciliation_required", "legal_hold_blocks_backup_expiry", "backup_deletion_already_in_progress"].includes(error?.message)) { held += 1; continue; }
+          if (["legal_hold_marker_reconciliation_required", "legal_hold_blocks_backup_expiry", "backup_retention_window_active", "backup_deletion_already_in_progress"].includes(error?.message)) { held += 1; continue; }
           throw error;
         }
       }
