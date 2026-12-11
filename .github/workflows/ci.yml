@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 concurrency:
-  # Each integration suite uses unique disposable database names; this group serializes the Phase 9 Atlas restore drill.
-  group: mastermind-phase9-isolated-atlas-tests
+  # Keep push and PR validations independent; only superseded runs for the same event/ref are cancelled.
+  group: mastermind-phase9-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
