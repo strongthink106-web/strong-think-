@@ -78,7 +78,7 @@ jobs:
             }));
             process.exitCode = 1;
           } finally {
-            if (created) await client.db(databaseName).dropDatabase().catch(() => {});
+            if (created) await client.db(databaseName).collection("permission_probe").drop().catch(() => {});
             await client.close().catch(() => {});
           }
           NODE
