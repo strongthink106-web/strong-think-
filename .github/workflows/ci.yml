@@ -59,7 +59,7 @@ jobs:
       - name: Install MongoDB Database Tools for optional Atlas drill
         if: env.MONGODB_TEST_URI != ''
         run: |
-          curl -fsSLo /tmp/mongodb-database-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2604-x86_64-100.20.1.deb
+          curl -fsSLo /tmp/mongodb-database-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-x86_64-100.20.1.deb
           sudo apt-get update
           sudo apt-get install -y /tmp/mongodb-database-tools.deb
           mongodump --version
