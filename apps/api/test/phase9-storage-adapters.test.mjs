@@ -308,7 +308,8 @@ test("retention runtime reconciles tombstones but does not start destructive pur
     collection: () => ({
       find: () => ({ toArray: async () => [] }),
       findOne: async () => null,
-      insertOne: async () => { jobWrites += 1; return { insertedId: new ObjectId() }; }
+      insertOne: async () => { jobWrites += 1; return { insertedId: new ObjectId() }; },
+      deleteMany: async () => ({ deletedCount: 0 })
     })
   };
   const runtime = createRetentionRuntime({
