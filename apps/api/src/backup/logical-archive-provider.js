@@ -19,10 +19,10 @@ const TENANT_COLLECTIONS = Object.freeze([
   "integrations", "sync_jobs", "media_assets", "audit_logs", "outbox_events",
   "background_jobs", "retention_cases"
 ]);
-const PLATFORM_COLLECTIONS = Object.freeze(["users", "themes", "owner_mfa"]);
+const PLATFORM_COLLECTIONS = Object.freeze(["users", "themes", "owner_mfa", "backup_manifests"]);
 const PLATFORM_SCOPED_COLLECTIONS = Object.freeze(["audit_logs", "outbox_events", "background_jobs"]);
 const EPHEMERAL_COLLECTIONS = new Set([
-  "sessions", "email_otps", "owner_sessions", "auth_rate_limits", "runtime_locks", "backup_manifests"
+  "sessions", "email_otps", "owner_sessions", "auth_rate_limits", "runtime_locks"
 ]);
 
 function stableJson(value) { return EJSON.stringify(value, { relaxed: false }); }
