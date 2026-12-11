@@ -60,13 +60,15 @@ function validDate(value) { return value instanceof Date && Number.isFinite(valu
 
 export function createLogicalArchiveProvider({
   mongoUri, databaseName, db, storage, quiesceWrites, now = () => new Date(),
-  prefix = "strong-think-mastermind/backups"
+  prefix = "strong-think-mastermind/backups",
+  mongoClientFactory = (uri, options) => new MongoClient(uri, options)
 }) {
   if (typeof mongoUri !== "string" || !mongoUri.startsWith("mongodb")) throw new TypeError("A MongoDB URI is required");
   if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
   if (!db || typeof db.collection !== "function" || typeof db.listCollections !== "function") throw new TypeError("A connected MongoDB database is required");
   if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" || typeof storage.deleteObject !== "function") throw new TypeError("Backup object storage adapter is incomplete");
   if (typeof quiesceWrites !== "function") throw new Error("backup_write_quiescence_adapter_required");
+  if (typeof mongoClientFactory !== "function") throw new TypeError("mongoClientFactory must be a function");
   if (typeof prefix !== "string" || !/^[a-z0-9][a-z0-9/-]{2,180}$/i.test(prefix) || prefix.endsWith("/")) throw new TypeError("Invalid backup prefix");
 
   async function checkTools() { return { logicalArchive: true, tenantPartitioned: true, platformPartitioned: true }; }
@@ -225,7 +227,8 @@ export function createLogicalArchiveProvider({
     if (!object?.found || !object.body) throw new Error("backup_archive_not_found");
     const directory = await mkdtemp(path.join(tmpdir(), "strong-think-partition-restore-"));
     const archivePath = path.join(directory, "partition.jsonl.gz");
-    const client = new MongoClient(mongoUri, { appName: "strong-think-phase9-restore-verifier", serverSelectionTimeoutMS: 10_000 });
+    const client = mongoClientFactory(mongoUri, { appName: "strong-think-phase9-restore-verifier", serverSelectionTimeoutMS: 10_000 });
+    if (!client || typeof client.connect !== "function" || typeof client.db !== "function" || typeof client.close !== "function") throw new TypeError("Restore MongoDB client adapter is incomplete");
     let connected = false;
     let targetCreated = false;
     try {
