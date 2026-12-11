@@ -362,7 +362,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       tenantSlug: heldTenantRow.slug,
       lifecycleKey: heldLifecycle,
       deletedAt: now,
-      backupRetentionEndsAt: new Date(now.getTime() + 30 * DAY)
+      backupRetentionEndsAt: new Date(now.getTime() + 60 * DAY)
     });
     await db.collection("tenants").updateOne({ _id: heldTenant }, { $set: { status: "active" } });
     await db.collection("retention_cases").updateOne(
@@ -378,7 +378,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const backupRef = "phase9-backup-" + suffix;
     const checksum = "a".repeat(64);
     const expiresAt = new Date(now.getTime() + 30 * DAY);
-    const backupRetentionElapsedAt = new Date(purgeAt.getTime() + 29 * DAY);
+    const backupRetentionElapsedAt = new Date(purgeAt.getTime() + 30 * DAY);
     const lateHoldAt = new Date(backupRetentionElapsedAt.getTime() + 1);
     const lateHoldReleaseAt = new Date(backupRetentionElapsedAt.getTime() + 2);
     const lateHoldRaceAt = new Date(backupRetentionElapsedAt.getTime() + 5 * 60 * 1000 + 2);
