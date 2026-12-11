@@ -91,7 +91,7 @@ test("backup runtime creates, verifies and restore-tests a daily backup before r
   assert.equal(first.backupCreated, true);
   assert.equal(first.backupReady, true);
   assert.deepEqual(calls, ["create","register","confirm","restore"]);
-  assert.deepEqual(readiness, [false,true]);
+  assert.deepEqual(readiness, [true]);
   const second = await runtime.runNow();
   assert.equal(second.backupCreated, false);
   assert.equal(second.backupReady, true);
@@ -121,7 +121,7 @@ test("backup runtime does not report ready when isolated restore verification fa
   });
   await assert.rejects(runtime.runNow(), /restore_integrity_check_failed/);
   assert.equal(runtime.ready, false);
-  assert.deepEqual(readiness, [false]);
+  assert.deepEqual(readiness, []);
   assert.equal(db.lock("phase9-backup-scheduler").ownerToken, undefined);
 });
 
