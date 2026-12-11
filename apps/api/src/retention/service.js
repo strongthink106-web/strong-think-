@@ -203,7 +203,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
     if (!held) {
       if (typeof tombstoneStore?.removeLegalHold !== "function") throw new Error("legal_hold_marker_store_not_configured");
-      const removed = await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey });
+      const removed = await tombstoneStore.removeLegalHold({ tenantId: String(tenant), lifecycleKey, releasedAt: at });
       if (!removed || (removed.released !== true && removed.alreadyAbsent !== true)) throw new Error("legal_hold_marker_release_failed");
     }
     return { legalHold: held };
