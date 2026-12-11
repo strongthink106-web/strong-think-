@@ -246,12 +246,19 @@ export function createBackupRuntime({
     return true;
   }
   async function recoverRegisteredBackups(at) {
-    const pending = await manifests.find({ state: "registered", createdAt: { $lte: new Date(at.getTime() - 5 * 60 * 1000) } }, { sort: { createdAt: 1 }, limit: 10 }).toArray();
+    const pending = await manifests.find({
+      state: { $in: ["registered", "provider_confirmed"] },
+      createdAt: { $lte: new Date(at.getTime() - 5 * 60 * 1000) }
+    }, { sort: { createdAt: 1 }, limit: 20 }).toArray();
     let recovered = 0;
     for (const manifest of pending) {
       const evidence = await provider.verifyBackup({ backupRef: manifest.backupRef, databaseName: manifest.databaseName });
       if (evidence?.exists !== true || typeof evidence.checksum !== "string") continue;
-      await backup.confirmProviderBackup({ backupRef: manifest.backupRef, checksum: evidence.checksum, at });
+      if (manifest.state === "registered") {
+        await backup.confirmProviderBackup({ backupRef: manifest.backupRef, checksum: evidence.checksum, at });
+      } else if (manifest.checksum !== evidence.checksum) {
+        throw new Error("backup_recovery_checksum_mismatch");
+      }
       await backup.recordRestoreVerification({
         backupRef: manifest.backupRef, restoreCheckId: "restore-recovery-" + randomUUID(),
         isolatedDatabaseName: "phase9_restore_" + randomUUID().replaceAll("-", "").slice(0, 20), at
