@@ -97,8 +97,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
 
   return Object.freeze({
     "tenant.retention.purge": purgeTenant,
-    "tenant.retention.sweep": sweepRetention,
-    scheduleDueRetentionCases
+    "tenant.retention.sweep": sweepRetention
   });
 }
 
