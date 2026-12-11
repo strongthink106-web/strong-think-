@@ -222,7 +222,7 @@ const definitions = {
       provider: string,
       backupRef: string,
       databaseName: string,
-      tenantIdsIncluded: { bsonType: "array", minItems: 1, maxItems: 50000, items: objectId },
+      tenantIdsIncluded: { bsonType: "array", maxItems: 50000, items: objectId },
       collectionCounts: { bsonType: "object" },
       indexNames: { bsonType: "object" },
       collectionDigests: { bsonType: "object" },

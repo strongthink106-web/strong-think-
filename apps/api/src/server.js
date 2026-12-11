@@ -122,20 +122,27 @@ server.listen(config.port, config.host, () => {
           retentionRuntime = createRetentionRuntime({
             db,
             r2Config: config.r2,
+            mongoUri: config.mongodbUri,
+            databaseName: config.databaseName,
             log: logger,
+            onBackupReadinessChange: async (ready) => {
+              backupReady = ready;
+              if (!retentionRuntime || !config.retentionPurgeEnabled) return;
+              if (ready) await retentionRuntime.enablePurge();
+              else await retentionRuntime.disablePurge();
+            },
             workerId: "stm-retention-" + process.pid,
             writeGate
           });
-          const purgeActivationApproved = config.retentionPurgeEnabled && backupReady;
-          const retentionStart = await retentionRuntime.start({ enablePurge: purgeActivationApproved });
+          const retentionStart = await retentionRuntime.start({ enablePurge: false });
           retentionReady = true;
           logger.info("Phase 9 retention tombstone reconciliation initialized", {
             restoredTenantsReconciled: retentionStart.restoreReconciliation.reconciled,
             restoredTenantsPending: retentionStart.restoreReconciliation.pending.length,
             purgeWorkerEnabled: retentionStart.purgeEnabled
           });
-          if (!retentionStart.purgeEnabled) logger.warn("Phase 9 destructive purge worker remains disabled until explicit opt-in and verified backup runtime readiness are both true");
-          logger.warn("Phase 9 backup runtime remains unavailable until a verified write-quiescence gate and backup schedule are configured");
+          if (!retentionStart.backupSchedulerStarted) logger.error("Phase 9 backup scheduler is unavailable; destructive tenant purge remains disabled");
+          if (!config.retentionPurgeEnabled) logger.info("Phase 9 automatic tenant purge remains disabled by the explicit safety setting");
         } else {
           logger.warn("Phase 9 retention worker is disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
         }
