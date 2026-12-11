@@ -17,6 +17,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       MONGODB_TEST_URI: ${{ secrets.MONGODB_TEST_URI }}
     steps:
@@ -37,10 +38,12 @@ jobs:
           mongodump --version
           mongorestore --version
       - name: Dependency vulnerability summary
+        timeout-minutes: 5
         run: |
           npm audit --json > /tmp/npm-audit.json || true
           node -e 'const a=require("/tmp/npm-audit.json"); for (const [name, item] of Object.entries(a.vulnerabilities ?? {})) console.log(JSON.stringify({name, severity:item.severity, direct:item.isDirect, range:item.range, fixAvailable:item.fixAvailable})); console.log(JSON.stringify(a.metadata?.vulnerabilities ?? {}))'
       - name: Dependency vulnerability gate
+        timeout-minutes: 5
         run: npm audit --audit-level=low
       - name: Syntax checks
         run: npm run check
@@ -85,12 +88,15 @@ jobs:
       - name: Clean abandoned disposable Atlas test databases
         run: npm run cleanup:test-dbs
       - name: Automated tests
+        timeout-minutes: 20
         run: npm test
       - name: Phase 9 Atlas backup and isolated restore drill
+        timeout-minutes: 15
         run: npm run test:phase9:restore
       - name: Foundation policy checks
         run: npm run verify:foundation
       - name: Build and inspect production API container
+        timeout-minutes: 15
         run: |
           docker build --pull -t strong-think-mastermind:ci .
           docker run --rm --entrypoint mongodump strong-think-mastermind:ci --version
