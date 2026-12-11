@@ -145,6 +145,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     const id = new ObjectId();
     const root = "tenants/" + reservation.tenant.toHexString() + "/media/" + id.toHexString();
     const uploadedKeys = [];
+    let assetInserted = false;
     try {
       for (const item of variants) {
         const key = root + "/" + item.suffix;
@@ -161,13 +162,16 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
         status: "active", createdAt, updatedAt: createdAt, schemaVersion: VERSION
       };
       await assets.insertOne(document);
+      assetInserted = true;
       await release(reservation, true);
       return { id: id.toHexString(), fileName: name, kind: descriptor.kind, mimeType: document.mimeType, bytes: totalBytes, durationSeconds: document.durationSeconds ?? null, createdAt };
     } catch (error) {
-      for (const key of uploadedKeys.reverse()) {
-        try { await storage.deleteObject({ key }); } catch { /* retained for orphan reconciliation */ }
+      if (!assetInserted) {
+        for (const key of uploadedKeys.reverse()) {
+          try { await storage.deleteObject({ key }); } catch { /* retained for orphan reconciliation */ }
+        }
+        try { await release(reservation, false); } catch { /* reservation reconciliation is surfaced by monitoring */ }
       }
-      try { await release(reservation, false); } catch { /* reservation reconciliation is surfaced by monitoring */ }
       throw error;
     }
   }
