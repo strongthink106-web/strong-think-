@@ -24,6 +24,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
   const tombstones = new Map();
   const legalHoldMarkers = new Map();
   const deletedMediaKeys = [];
+  const permanentlyDeletedMediaKeys = [];
   let mediaDeleteMode = "success";
   let backupDeleteCalls = 0;
   let failBackupDeleteOnce = true;
@@ -82,11 +83,15 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     now: () => now,
     batchSize: 1,
     tombstoneStore,
-    deleteMediaObjects: async ({ objectKeys, idempotencyKey }) => {
+    deleteMediaObjects: async ({ objectKeys, idempotencyKey, permanently = false }) => {
       assert.ok(idempotencyKey);
       if (mediaDeleteMode === "fail") return { deletedObjectKeys: [] };
+      if (permanently) {
+        permanentlyDeletedMediaKeys.push(...objectKeys);
+        return { deletedObjectKeys: [...objectKeys] };
+      }
       deletedMediaKeys.push(...objectKeys);
-      return { deletedObjectKeys: [...objectKeys] };
+      return { deletedObjectKeys: [...objectKeys], retainedObjectKeys: [...objectKeys] };
     }
   });
 
@@ -483,6 +488,8 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(tombstoneCleanup.removed, 1, "only the fully deleted tenant tombstone may expire");
     assert.equal(tombstoneCleanup.retentionJobsRemoved, 1);
     assert.equal(tombstoneCleanup.backupManifestsRemoved, 1);
+    assert.deepEqual(new Set(permanentlyDeletedMediaKeys), new Set(["media/primary/original.jpg", "media/primary/thumb.jpg"]));
+    assert.equal(tombstoneCleanup.mediaObjectsRemoved, 2, "retained media must be physically removed at the 30-day backup expiry");
     assert.equal(await db.collection("backup_manifests").countDocuments({}), 0);
     assert.ok(tombstoneCleanup.retentionOutboxEventsRemoved > 0);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA }), 0);

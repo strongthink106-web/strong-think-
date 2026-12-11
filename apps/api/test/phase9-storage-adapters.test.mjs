@@ -91,7 +91,8 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
     tenantSlug: "phase9-deleted-store",
     lifecycleKey: "phase9-lifecycle-123",
     deletedAt: new Date("2026-12-10T12:00:00.000Z"),
-    backupRetentionEndsAt: new Date("2027-01-09T12:00:00.000Z")
+    backupRetentionEndsAt: new Date("2027-01-09T12:00:00.000Z"),
+    retainedMediaObjectKeys: []
   };
   assert.equal((await tombstones.write(entry)).recorded, true);
   const listed = await tombstones.list();
@@ -99,6 +100,11 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
   assert.equal(listed[0].tenantId, entry.tenantId);
   assert.equal(listed[0].tenantSlug, entry.tenantSlug);
   assert.equal(listed[0].deletedAt.toISOString(), entry.deletedAt.toISOString());
+  await Promise.all([
+    tombstones.write({ ...entry, retainedMediaObjectKeys: ["media/a.jpg"] }),
+    tombstones.write({ ...entry, retainedMediaObjectKeys: ["media/b.jpg"] })
+  ]);
+  assert.deepEqual(new Set((await tombstones.list())[0].retainedMediaObjectKeys), new Set(["media/a.jpg", "media/b.jpg"]));
   await assert.rejects(tombstones.write({ ...entry, tenantSlug: "../unsafe" }), /Invalid tombstone tenantSlug/);
   assert.equal((await tombstones.remove({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).deleted, true);
   assert.equal((await tombstones.remove({ tenantId: entry.tenantId, lifecycleKey: entry.lifecycleKey })).alreadyAbsent, true);
@@ -181,11 +187,12 @@ test("R2 legal-hold marker transitions remain ordered under concurrent release a
   );
 });
 
-test("R2 media deletion adapter is bounded and treats already-absent objects as deleted", async () => {
+test("R2 media deletion retains private objects through the backup window and deletes them at expiry", async () => {
   const seen = [];
   const adapter = createR2MediaDeletionAdapter({
     concurrency: 2,
     storage: {
+      headObject: async ({ key }) => ({ found: key !== "media/missing.jpg" }),
       deleteObject: async ({ key }) => {
         seen.push(key);
         return key === "media/missing.jpg" ? { alreadyAbsent: true } : { deleted: true };
@@ -193,9 +200,13 @@ test("R2 media deletion adapter is bounded and treats already-absent objects as 
     }
   });
   const keys = ["media/a.jpg", "media/b.jpg", "media/missing.jpg"];
-  const result = await adapter({ objectKeys: keys });
-  assert.deepEqual(new Set(result.deletedObjectKeys), new Set(keys));
-  assert.equal(seen.length, 3);
+  const retired = await adapter({ objectKeys: keys });
+  assert.deepEqual(new Set(retired.deletedObjectKeys), new Set(keys));
+  assert.deepEqual(new Set(retired.retainedObjectKeys), new Set(["media/a.jpg", "media/b.jpg"]));
+  assert.equal(seen.length, 0, "private media objects remain retained during the backup window");
+  const expired = await adapter({ objectKeys: retired.retainedObjectKeys, permanently: true });
+  assert.deepEqual(new Set(expired.deletedObjectKeys), new Set(["media/a.jpg", "media/b.jpg"]));
+  assert.equal(seen.length, 2);
 });
 
 
