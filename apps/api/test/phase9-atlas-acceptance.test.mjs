@@ -420,7 +420,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
         if (!holdRaceChecked) {
           holdRaceChecked = true;
           await assert.rejects(
-            retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold-race", at: lateHoldRaceAt }),
+            retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "late-hold-race", at: lateHoldRaceAt }),
             /backup_deletion_in_progress_legal_hold_rejected/
           );
         }
@@ -435,7 +435,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       provider: "logical-archive",
       backupRef,
       databaseName,
-      tenantIdsIncluded: [tenantA, heldTenant],
+      tenantIdsIncluded: [tenantA],
+      partitionKind: "tenant",
+      backupBatchId: "batch-" + suffix.slice(0, 24),
       collectionCounts: { tenants: 3 },
       indexNames: { tenants: ["_id_", "uq_tenants_slug"] },
       collectionDigests: { tenants: "c".repeat(64) },
@@ -447,7 +449,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       provider: "logical-archive",
       backupRef,
       databaseName,
-      tenantIdsIncluded: [tenantA, heldTenant],
+      tenantIdsIncluded: [tenantA],
+      partitionKind: "tenant",
+      backupBatchId: "batch-" + suffix.slice(0, 24),
       collectionCounts: { tenants: 3 },
       indexNames: { tenants: ["_id_", "uq_tenants_slug"] },
       collectionDigests: { tenants: "c".repeat(64) },
@@ -467,6 +471,8 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       backupRef: "phase9-platform-only-" + suffix,
       databaseName,
       tenantIdsIncluded: [],
+      partitionKind: "platform",
+      backupBatchId: "batch-" + suffix.slice(0, 24),
       collectionCounts: { tenants: 0 },
       indexNames: { tenants: ["_id_"] },
       collectionDigests: { tenants: "e".repeat(64) },
@@ -485,16 +491,16 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       backup.markExpiryEligible({ backupRef, at: expiresAt }),
       /legal_hold_marker_reconciliation_required/
     );
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "hold-released", at: expiresAt });
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "hold-released", at: expiresAt });
     await assert.rejects(
       backup.markExpiryEligible({ backupRef, at: expiresAt }),
       /backup_retention_window_active/
     );
     assert.equal((await backup.markExpiryEligible({ backupRef, at: backupRetentionElapsedAt })).state, "expiry_eligible");
     assert.equal((await backup.markExpiryEligible({ backupRef, at: backupRetentionElapsedAt })).duplicate, true);
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: true, reasonCode: "late-hold", at: lateHoldAt });
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: true, reasonCode: "late-hold", at: lateHoldAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: backupRetentionElapsedAt }), /legal_hold_marker_reconciliation_required/);
-    await retention.placeLegalHold({ tenantId: heldTenant, lifecycleKey: heldLifecycle, held: false, reasonCode: "late-hold-released", at: lateHoldReleaseAt });
+    await retention.placeLegalHold({ tenantId: tenantA, lifecycleKey, held: false, reasonCode: "late-hold-released", at: lateHoldReleaseAt });
     await assert.rejects(backup.deleteExpiredBackup({ backupRef, at: backupRetentionElapsedAt }), /simulated_provider_delete_failure/);
     assert.equal((await db.collection("backup_manifests").findOne({ backupRef })).state, "deletion_in_progress");
     assert.equal((await backup.deleteExpiredBackup({ backupRef, at: new Date(backupRetentionElapsedAt.getTime() + 5 * 60 * 1000 + 1) })).state, "deleted");
