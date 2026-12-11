@@ -23,7 +23,6 @@ let ownerSecurityService = null;
 let retentionRuntime = null;
 let writeGate = null;
 let retentionReady = false;
-let backupReady = false;
 const readiness = async () => {
   const checks = await database.readiness();
   if (writeGate) {
