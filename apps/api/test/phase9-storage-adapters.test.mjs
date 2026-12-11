@@ -282,88 +282,31 @@ test("retention sweep schedules the next 12-hour sweep", async () => {
 });
 
 
-test("logical archive provider excludes ephemeral auth state from a checksummed backup", async () => {
-  const objects = new Map();
-  const calls = [];
-  const now = new Date("2026-12-10T12:00:00.000Z");
-  let writesPaused = false;
+test("logical archive provider fails closed instead of retaining unrelated tenants in a shared archive", async () => {
   let writesReleased = false;
-  const storage = {
-    putObject: async ({ key, body, sha256 }) => {
-      assert.equal(writesPaused, false, "writes should resume once the archive file is sealed, before the slower object upload");
-      const chunks = [];
-      for await (const chunk of body) chunks.push(Buffer.from(chunk));
-      const bytes = Buffer.concat(chunks);
-      assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256);
-      objects.set(key, bytes);
-      return { etag: '"archive"' };
-    },
-    getObject: async ({ key }) => {
-      const bytes = objects.get(key);
-      return bytes ? { found: true, body: Readable.from([bytes]) } : { found: false, body: null };
-    },
-    deleteObject: async ({ key }) => {
-      const existed = objects.delete(key);
-      return existed ? { deleted: true } : { alreadyAbsent: true };
-    }
-  };
-  const db = {
-    collection: (name) => ({
-      find: () => ({ toArray: async () => name === "tenants" ? [{ _id: new ObjectId() }] : [] }),
-      countDocuments: async () => name === "products" ? 2 : 1,
-      listIndexes: () => ({ toArray: async () => [{ name: "_id_" }, { name: "tenantId_1" }] })
-    }),
-    listCollections: () => ({ toArray: async () => [
-      { name: "products", type: "collection" }, { name: "tenants", type: "collection" },
-      { name: "runtime_locks", type: "collection" }, { name: "sessions", type: "collection" },
-      { name: "email_otps", type: "collection" }, { name: "owner_sessions", type: "collection" },
-      { name: "auth_rate_limits", type: "collection" }
-    ] })
-  };
+  let archiveUploads = 0;
+  let dumpCalls = 0;
   const provider = createLogicalArchiveProvider({
-    mongoUri: "mongodb://test.invalid/mastermind_test?authSource=admin&retryWrites=true&w=majority",
+    mongoUri: "mongodb://test.invalid/mastermind_test?authSource=admin",
     databaseName: "mastermind_test",
-    db,
-    storage,
-    now: () => now,
-    quiesceWrites: async () => {
-      writesPaused = true;
-      return async () => { writesPaused = false; writesReleased = true; };
+    db: {
+      collection: (name) => ({
+        find: () => ({ toArray: async () => name === "tenants" ? [{ _id: new ObjectId() }, { _id: new ObjectId() }] : [] })
+      }),
+      listCollections: () => ({ toArray: async () => [{ name: "tenants", type: "collection" }] })
     },
-    runCommand: async (command, args) => {
-      calls.push(command);
-      assert.equal(writesPaused, true);
-      assert.equal(command, "mongodump");
-      for (const name of ["runtime_locks", "sessions", "email_otps", "owner_sessions", "auth_rate_limits"]) {
-        assert.ok(args.includes("--excludeCollection=" + name), name + " must not enter the logical backup");
-      }
-      assert.ok(args.includes("--config"));
-      assert.equal(args.some((argument) => argument.includes("mongodb://")), false, "MongoDB URI must not appear in process arguments");
-      const configPath = args[args.indexOf("--config") + 1];
-      const configInfo = await stat(configPath);
-      assert.equal(configInfo.mode & 0o777, 0o600);
-      assert.ok((await readFile(configPath, "utf8")).includes('uri: "mongodb://test.invalid/?authSource=admin&retryWrites=true&w=majority"'), "tool config must remove the URI default database to avoid conflict with --db while preserving connection options");
-      const archivePath = args[args.indexOf("--archive") + 1];
-      await writeFile(archivePath, Buffer.from("isolated-logical-archive-probe"));
-    }
+    storage: {
+      putObject: async () => { archiveUploads += 1; },
+      getObject: async () => ({ found: false }),
+      deleteObject: async () => ({ alreadyAbsent: true })
+    },
+    quiesceWrites: async () => async () => { writesReleased = true; },
+    runCommand: async () => { dumpCalls += 1; }
   });
-  const backup = await provider.createBackup();
-  assert.deepEqual(calls, ["mongodump"]);
-  assert.equal(writesPaused, false);
-  assert.equal(writesReleased, true);
-  assert.equal(backup.provider, "logical-archive");
-  assert.equal(backup.tenantIdsIncluded.length, 1);
-  assert.deepEqual(backup.collectionCounts, { products: 2, tenants: 1 });
-  assert.deepEqual(backup.indexNames.products, ["_id_", "tenantId_1"]);
-  assert.deepEqual(Object.keys(backup.collectionDigests), ["products", "tenants"]);
-  assert.ok(Object.values(backup.collectionDigests).every((digest) => /^[a-f0-9]{64}$/.test(digest)));
-  assert.equal(backup.expiresAt.getTime(), now.getTime() + 30 * 24 * 60 * 60 * 1000);
-  assert.deepEqual(await provider.verifyBackup({ backupRef: backup.backupRef, databaseName: backup.databaseName }), {
-    exists: true, checksum: backup.checksum
-  });
-  assert.deepEqual(await provider.deleteProviderBackup({ backupRef: backup.backupRef, databaseName: backup.databaseName }), {
-    deleted: true, alreadyAbsent: false
-  });
+  await assert.rejects(provider.createBackup(), /tenant_partitioned_backup_not_implemented/);
+  assert.equal(dumpCalls, 0, "database-wide dump must not run before tenant partitioning exists");
+  assert.equal(archiveUploads, 0, "unsafe shared archive must never be uploaded");
+  assert.equal(writesReleased, true, "write gate must always be released after fail-closed rejection");
 });
 
 test("logical archive provider always releases the write gate after dump failure", async () => {
