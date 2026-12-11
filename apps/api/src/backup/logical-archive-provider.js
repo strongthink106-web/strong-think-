@@ -78,7 +78,12 @@ export function createLogicalArchiveProvider({
       : ["tenants", ...TENANT_COLLECTIONS];
     const existingRows = await db.listCollections({ type: "collection" }).toArray();
     const existing = new Set(existingRows.map((row) => row.name));
-    const names = partitionCollections.filter((name) => existing.has(name) && !EPHEMERAL_COLLECTIONS.has(name)).sort();
+    const classified = new Set([...TENANT_COLLECTIONS, "tenants", ...PLATFORM_COLLECTIONS, ...PLATFORM_SCOPED_COLLECTIONS, ...EPHEMERAL_COLLECTIONS]);
+    const unclassified = [...existing].filter((name) => !name.startsWith("system.") && !classified.has(name));
+    if (unclassified.length) throw new Error("backup_collection_ownership_unclassified:" + unclassified.sort().join(","));
+    const missing = partitionCollections.filter((name) => !existing.has(name));
+    if (missing.length) throw new Error("backup_partition_collection_missing:" + missing.sort().join(","));
+    const names = partitionCollections.filter((name) => !EPHEMERAL_COLLECTIONS.has(name)).sort();
     if (!names.length) throw new Error("backup_partition_has_no_collections");
 
     const releaseWrites = await quiesceWrites({ reason: "phase9_partition_backup", databaseName, partitionKind, tenantId: tenantId ?? null });
