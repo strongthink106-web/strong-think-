@@ -393,7 +393,9 @@ test("logical archive provider performs a tenant-scoped isolated restore with vi
     listCollections: () => ({ toArray: async () => names.map((name) => ({ name, type: "collection" })) }),
     collection: (name) => ({
       findOne: async (filter) => sourceRows[name].find((row) => String(row._id) === String(filter._id)) ?? null,
-      listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
+      listIndexes: () => ({ toArray: async () => name === "products"
+        ? [{ name: "_id_", key: { _id: 1 } }, { name: "sku_1", key: { sku: 1 }, unique: true }]
+        : [{ name: "_id_", key: { _id: 1 } }] }),
       find: (filter = {}) => ({
         sort() { return this; },
         async *[Symbol.asyncIterator]() {
