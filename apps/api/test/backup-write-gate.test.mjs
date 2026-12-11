@@ -5,9 +5,12 @@ import { createDatabaseWriteGate } from "../src/backup/write-gate.js";
 function createLockDb(initial = null) {
   let record = initial ? structuredClone(initial) : null;
   const matches = (document, filter) => Object.entries(filter).every(([key, expected]) => {
+    if (key === "$or") return expected.some((clause) => matches(document, clause));
     if (expected && typeof expected === "object") {
       if ("$gte" in expected) return document[key] >= expected.$gte;
       if ("$gt" in expected) return document[key] > expected.$gt;
+      if ("$lte" in expected) return document[key] <= expected.$lte;
+      if ("$exists" in expected) return (document[key] !== undefined) === expected.$exists;
       return false;
     }
     return document[key] === expected;
@@ -74,4 +77,26 @@ test("database write gate timeout safely reopens after active writes cannot drai
   assert.equal((await gate.status()).ready, false, "the still-active write remains counted");
   await releaseWrite();
   assert.deepEqual(await gate.status(), { state: "open", activeWrites: 0, ready: true });
+});
+
+
+test("database write gate automatically recovers an expired backup pause after a process crash", async () => {
+  const old = new Date(Date.now() - 10 * 60_000);
+  const db = createLockDb({
+    _id: "platform-write-gate",
+    state: "paused",
+    activeWrites: 0,
+    pauseToken: "crashed-process",
+    pausedAt: old,
+    pauseLeaseUntil: old,
+    createdAt: old,
+    updatedAt: old,
+    schemaVersion: 1
+  });
+  const gate = createDatabaseWriteGate({ db });
+  assert.deepEqual(await gate.initialize(), { state: "open", activeWrites: 0 });
+  assert.equal((await gate.status()).ready, true);
+  const release = await gate.enterWrite();
+  assert.equal(typeof release, "function");
+  await release();
 });

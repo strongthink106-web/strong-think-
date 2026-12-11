@@ -40,3 +40,36 @@ test("job worker does not claim or mutate jobs while the platform write gate is 
   assert.equal(await worker.runOne(), false);
   assert.equal(claimed, 0);
 });
+
+
+test("job worker restricts claims to its registered handler types", async () => {
+  let claimedTypes;
+  const worker = createJobWorker({
+    queue: { leaseMs: 5_000, claimNext: async ({ jobTypes }) => { claimedTypes = jobTypes; return null; } },
+    handlers: { "test.one": async () => {}, "test.two": async () => {} },
+    workerId: "worker-filtered",
+    log,
+    jobTypes: ["test.two"]
+  });
+  assert.equal(await worker.runOne(), false);
+  assert.deepEqual(claimedTypes, ["test.two"]);
+  assert.throws(
+    () => createJobWorker({ queue: { leaseMs: 5_000 }, handlers, workerId: "worker-invalid-filter", log, jobTypes: ["not.registered"] }),
+    /unique subset/
+  );
+});
+
+test("job queue applies job-type filters to claims and expired-lease cleanup", async () => {
+  let claimFilter;
+  let expiredFilter;
+  const jobs = {
+    async findOne(filter) { expiredFilter = filter; return null; },
+    async findOneAndUpdate(filter) { claimFilter = filter; return null; }
+  };
+  const db = { collection: () => jobs, client: {} };
+  const queue = createJobQueue({ db });
+  await queue.claimNext({ workerId: "worker-scoped", jobTypes: ["test.only"] });
+  assert.deepEqual(claimFilter.jobType, { $in: ["test.only"] });
+  assert.deepEqual(expiredFilter.jobType, { $in: ["test.only"] });
+  await assert.rejects(queue.claimNext({ workerId: "worker-scoped", jobTypes: [] }), /Invalid jobTypes/);
+});
