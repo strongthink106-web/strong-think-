@@ -110,7 +110,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (expiresAt <= createdAt || expiresAt.getTime() > createdAt.getTime() + MAX_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must not exceed 30 days");
     const tenantIds = normalizeTenantIds(tenantIdsIncluded);
     const collectionManifest = validateCollectionManifest(collectionCounts, indexNames, collectionDigests);
-    const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, ...collectionManifest, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
+    const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, legalHoldFence: 0, ...collectionManifest, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
     try {
       const inserted = await manifests.insertOne(document);
       return { id: String(inserted.insertedId), state: document.state, duplicate: false };
@@ -223,8 +223,11 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
         }, { session, projection: { _id: 1, tenantId: 1 } });
         if (held) throw new Error("legal_hold_blocks_backup_expiry");
         await assertTenantBackupRetentionElapsed(manifest.tenantIdsIncluded, at, session);
+        const legalHoldFenceFilter = manifest.legalHoldFence === undefined
+          ? { $or: [{ legalHoldFence: { $exists: false } }, { legalHoldFence: 0 }] }
+          : { legalHoldFence: manifest.legalHoldFence };
         const result = await manifests.updateOne(
-          { _id: manifest._id, state: manifest.state, expiresAt: { $lte: at }, legalHoldFence: manifest.legalHoldFence ?? 0 },
+          { _id: manifest._id, state: manifest.state, expiresAt: { $lte: at }, ...legalHoldFenceFilter },
           { $set: { state: "expiry_eligible", expiryEligibleAt: at } },
           { session }
         );
