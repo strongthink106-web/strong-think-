@@ -173,11 +173,6 @@ function shutdown(signal) {
   server.close(async (error) => {
     clearTimeout(forceExit);
     try {
-    } catch {
-      logger.error("Backup scheduler shutdown failed");
-      process.exitCode = 1;
-    }
-    try {
       await retentionRuntime?.stop();
     } catch {
       logger.error("Retention worker shutdown failed");
