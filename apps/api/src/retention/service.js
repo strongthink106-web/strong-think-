@@ -308,7 +308,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (remaining !== 0) throw new Error("tenant_purge_incomplete");
           const backupRetentionEndsAt = new Date(Math.max(
             record.backupRetentionEndsAt instanceof Date ? record.backupRetentionEndsAt.getTime() : 0,
-            at.getTime() + 29 * DAY_MS
+            at.getTime() + 30 * DAY_MS
           ));
           if (record.state !== "finalizing") {
             const finalizing = await cases.updateOne(
@@ -546,7 +546,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             { session: finalizeSession }
           );
           if (caseChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
-          const metadata = { deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 29 };
+          const metadata = { deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
           await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.completed", metadata, session: finalizeSession });
           const restoreGeneration = Number.isInteger(currentCase.restoreGeneration) ? currentCase.restoreGeneration : 0;
           await audit.recordEvent({
