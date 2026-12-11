@@ -83,6 +83,10 @@ try {
   }));
 } finally {
   await runtime?.stop().catch(() => {});
-  await client.db(databaseName).dropDatabase().catch(() => {});
+  const sourceDb = client.db(databaseName);
+  const sourceCollections = await sourceDb.listCollections({}, { nameOnly: true }).toArray().catch(() => []);
+  for (const { name } of sourceCollections) {
+    await sourceDb.collection(name).drop().catch(() => {});
+  }
   await client.close().catch(() => {});
 }

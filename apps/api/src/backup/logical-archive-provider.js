@@ -272,7 +272,15 @@ export function createLogicalArchiveProvider({
       };
     } finally {
       if (connected && targetCreated) {
-        try { await client.db(targetDatabaseName).dropDatabase(); } catch {}
+        try {
+          const targetDb = client.db(targetDatabaseName);
+          const collections = await targetDb.listCollections({}, { nameOnly: true }).toArray();
+          for (const { name } of collections) {
+            await targetDb.collection(name).drop().catch((error) => {
+              if (error?.codeName !== "NamespaceNotFound" && error?.code !== 26) throw error;
+            });
+          }
+        } catch {}
       }
       if (connected) await client.close().catch(() => {});
       await rm(directory, { recursive: true, force: true });
