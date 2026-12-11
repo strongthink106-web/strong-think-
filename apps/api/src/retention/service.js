@@ -104,7 +104,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         const expectedGraceEndsAt = new Date(subscription.expiresAt.getTime() + 7 * DAY_MS);
         if (expectedGraceEndsAt.getTime() !== graceEndsAt.getTime()) throw new Error("tenant_grace_boundary_mismatch");
         const retentionEndsAt = new Date(at.getTime() + 30 * DAY_MS);
-        const backupRetentionEndsAt = new Date(retentionEndsAt.getTime() + 30 * DAY_MS);
+        const backupRetentionEndsAt = new Date(retentionEndsAt.getTime() + 29 * DAY_MS);
         const document = {
           tenantId: tenant, lifecycleKey, state: "retaining", suspendedAt: at,
           retentionEndsAt, backupRetentionEndsAt, legalHold: false, collectionIndex: 0, restoreGeneration: 0,
@@ -117,7 +117,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           { session }
         );
         if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
-        const metadata = { retentionDays: 30, backupRetentionDays: 30 };
+        const metadata = { retentionDays: 30, backupRetentionDays: 29 };
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.started", metadata, session });
         await audit.recordEvent({ eventType: "tenant.retention.started", tenantId: tenant, payload: metadata, dedupeKey: retentionEventDedupeKey("start", lifecycleKey), session });
         result = { id: String(inserted.insertedId), duplicate: false, state: "retaining", retentionEndsAt, backupRetentionEndsAt };
@@ -308,7 +308,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (remaining !== 0) throw new Error("tenant_purge_incomplete");
           const backupRetentionEndsAt = record.state === "finalizing" && record.backupRetentionEndsAt instanceof Date
             ? record.backupRetentionEndsAt
-            : new Date(at.getTime() + 30 * DAY_MS);
+            : new Date(at.getTime() + 29 * DAY_MS);
           if (record.state !== "finalizing") {
             const finalizing = await cases.updateOne(
               { _id: record._id, state: "deleting", legalHold: false, collectionIndex: PURGE_COLLECTIONS.length },
@@ -521,7 +521,10 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (!currentTenant) throw new Error("suspended_tenant_required");
           const remaining = await countRemainingTenantRecords(db, tenant, finalizeSession);
           if (remaining !== 0) throw new Error("tenant_purge_incomplete");
-          const backupRetentionEndsAt = currentCase.backupRetentionEndsAt ?? outcome.tombstone.backupRetentionEndsAt;
+          const backupRetentionEndsAt = new Date(Math.max(
+            currentCase.backupRetentionEndsAt instanceof Date ? currentCase.backupRetentionEndsAt.getTime() : 0,
+            at.getTime() + 29 * DAY_MS
+          ));
           const changed = await tenants.updateOne(
             { _id: tenant, status: "suspended" },
             { $set: { status: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
@@ -530,11 +533,19 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
           const caseChanged = await cases.updateOne(
             { _id: currentCase._id, state: "finalizing", legalHold: false },
-            { $set: { state: "deleted", deletedAt: at, backupRetentionEndsAt, updatedAt: at } },
+            {
+              $set: {
+                state: "deleted", deletedAt: at, backupRetentionEndsAt,
+                retainedMediaObjectCount: currentCase.retainedMediaObjectKeys?.length ?? 0,
+                retainedMediaObjectsRetainedAt: at,
+                updatedAt: at
+              },
+              $unset: { retainedMediaObjectKeys: "", mediaDeletionPending: "" }
+            },
             { session: finalizeSession }
           );
           if (caseChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
-          const metadata = { deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
+          const metadata = { deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 29 };
           await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.completed", metadata, session: finalizeSession });
           const restoreGeneration = Number.isInteger(currentCase.restoreGeneration) ? currentCase.restoreGeneration : 0;
           await audit.recordEvent({
@@ -945,6 +956,11 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           throw new Error("retained_media_expiry_incomplete");
         }
         summary.mediaObjectsRemoved += retainedMediaObjectKeys.length;
+        const mediaAudit = await cases.updateOne(
+          { tenantId: tenant, lifecycleKey: tombstone.lifecycleKey, state: "deleted" },
+          { $set: { retainedMediaObjectsPurgedAt: at, updatedAt: at }, $unset: { retainedMediaObjectKeys: "" } }
+        );
+        if (mediaAudit.matchedCount !== 1) throw new Error("retained_media_purge_audit_unconfirmed");
       }
       const result = await tombstoneStore.remove({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey });
       if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) {

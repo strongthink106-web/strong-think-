@@ -11,6 +11,7 @@ import { BSON, MongoClient } from "mongodb";
 const { EJSON } = BSON;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const BACKUP_EXCLUDED_COLLECTIONS = Object.freeze(["runtime_locks", "sessions", "email_otps", "owner_sessions", "auth_rate_limits"]);
 const SAFE_DB = /^[A-Za-z0-9_-]{1,38}$/;
 
 function runTool(command, args) {
@@ -112,7 +113,7 @@ export function createLogicalArchiveProvider({
       // Runtime locks are coordination state, not business data. The backup scheduler
       // renews its lease while dumping, so this ephemeral collection must be excluded.
       const collectionRows = (await db.listCollections({ type: "collection" }).toArray())
-        .filter((row) => row.name !== "runtime_locks");
+        .filter((row) => !BACKUP_EXCLUDED_COLLECTIONS.includes(row.name));
       const collectionCounts = {};
       const indexNames = {};
       const collectionDigests = {};
@@ -124,7 +125,7 @@ export function createLogicalArchiveProvider({
       }
 
       await assertWritesPaused();
-      await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, "--excludeCollection=runtime_locks", "--archive", archivePath, "--gzip"]);
+      await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, ...BACKUP_EXCLUDED_COLLECTIONS.map((name) => "--excludeCollection=" + name), "--archive", archivePath, "--gzip"]);
       await assertWritesPaused();
       const archiveInfo = await stat(archivePath);
       if (!archiveInfo.size) throw new Error("backup_archive_empty");

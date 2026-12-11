@@ -281,7 +281,7 @@ test("retention sweep schedules the next daily sweep", async () => {
 });
 
 
-test("logical archive provider requires write quiescence and creates a checksummed 30-day backup", async () => {
+test("logical archive provider excludes ephemeral auth state from a checksummed backup", async () => {
   const objects = new Map();
   const calls = [];
   const now = new Date("2026-12-10T12:00:00.000Z");
@@ -312,7 +312,12 @@ test("logical archive provider requires write quiescence and creates a checksumm
       countDocuments: async () => name === "products" ? 2 : 1,
       listIndexes: () => ({ toArray: async () => [{ name: "_id_" }, { name: "tenantId_1" }] })
     }),
-    listCollections: () => ({ toArray: async () => [{ name: "products", type: "collection" }, { name: "tenants", type: "collection" }] })
+    listCollections: () => ({ toArray: async () => [
+      { name: "products", type: "collection" }, { name: "tenants", type: "collection" },
+      { name: "runtime_locks", type: "collection" }, { name: "sessions", type: "collection" },
+      { name: "email_otps", type: "collection" }, { name: "owner_sessions", type: "collection" },
+      { name: "auth_rate_limits", type: "collection" }
+    ] })
   };
   const provider = createLogicalArchiveProvider({
     mongoUri: "mongodb://test.invalid",
@@ -328,7 +333,9 @@ test("logical archive provider requires write quiescence and creates a checksumm
       calls.push(command);
       assert.equal(writesPaused, true);
       assert.equal(command, "mongodump");
-      assert.ok(args.includes("--excludeCollection=runtime_locks"), "ephemeral coordination locks must not enter the logical backup");
+      for (const name of ["runtime_locks", "sessions", "email_otps", "owner_sessions", "auth_rate_limits"]) {
+        assert.ok(args.includes("--excludeCollection=" + name), name + " must not enter the logical backup");
+      }
       assert.ok(args.includes("--config"));
       assert.equal(args.some((argument) => argument.includes("mongodb://")), false, "MongoDB URI must not appear in process arguments");
       const configPath = args[args.indexOf("--config") + 1];
