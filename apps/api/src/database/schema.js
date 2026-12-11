@@ -358,7 +358,8 @@ const indexes = {
     { key: { state: 1, expiresAt: 1 }, name: "ix_backup_state_expiry" },
     { key: { state: 1, deletionLeaseUntil: 1 }, name: "ix_backup_deletion_lease" },
     { key: { tenantIdsIncluded: 1, state: 1 }, name: "ix_backup_tenant_hold_state" },
-    { key: { databaseName: 1, createdAt: -1 }, name: "ix_backup_database_created" }
+    { key: { databaseName: 1, createdAt: -1 }, name: "ix_backup_database_created" },
+    { key: { backupBatchId: 1, state: 1 }, name: "ix_backup_batch_state" }
   ]
 };
 
