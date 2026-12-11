@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createAuditService } from "../audit/service.js";
 
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
-const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_DB = /^[A-Za-z0-9_-]{1,38}$/;
 const MAX_BACKUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 function validDate(value, name) {
