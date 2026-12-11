@@ -71,8 +71,13 @@ try {
   ]);
   console.log(JSON.stringify({ phase: 9, result: "passed", collectionsRestored: names.length, productsRestored: docs.length, archiveBytes: archiveInfo.size, sha256: digest }));
 } finally {
-  try { await client.db(targetName).dropDatabase(); } catch {}
-  try { await client.db(sourceName).dropDatabase(); } catch {}
+  for (const databaseName of [targetName, sourceName]) {
+    try {
+      const targetDb = client.db(databaseName);
+      const collections = await targetDb.listCollections({}, { nameOnly: true }).toArray();
+      for (const { name } of collections) await targetDb.collection(name).drop();
+    } catch {}
+  }
   await client.close().catch(() => {});
   await rm(tempDir, { recursive: true, force: true });
 }
