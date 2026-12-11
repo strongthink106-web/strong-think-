@@ -173,6 +173,7 @@ const definitions = {
       legalHoldMarkerPlacedAt: date,
       legalHoldMarkerReleasedAt: date,
       collectionIndex: { bsonType: "int", minimum: 0 },
+      restoreGeneration: { bsonType: "int", minimum: 0 },
       mediaDeletionPending: {
         bsonType: "object",
         required: ["assetIds", "assets", "objectKeys", "idempotencyKey", "hasMore", "startedAt"],
