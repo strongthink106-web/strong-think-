@@ -1286,6 +1286,12 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     const completedCase = await db.collection("retention_cases").findOne({ tenantId, lifecycleKey });
     assert.equal(completedCase.backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * 24 * 60 * 60 * 1000);
     assert.equal(deletionTombstones.has(String(tenantId) + ":" + lifecycleKey), true);
+    assert.equal(completedCase.restoreGeneration, 0);
+    const firstCompletionEvents = await db.collection("outbox_events").find({
+      tenantId, eventType: "tenant.retention.completed"
+    }).toArray();
+    assert.equal(firstCompletionEvents.length, 1);
+    assert.equal(firstCompletionEvents[0].dedupeKey, "retention-complete:" + lifecycleKey + ":0");
 
     // Simulate restoring a pre-deletion snapshot: the external tombstone must
     // force the tenant back through the deletion lifecycle before it can be active.
@@ -1299,8 +1305,17 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.equal(reconciled.reconciled, 1);
     assert.equal(await db.collection("products").countDocuments({ tenantId }), 0);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantId })).status, "deleted");
-    assert.equal((await db.collection("retention_cases").findOne({ tenantId, lifecycleKey })).state, "deleted");
+    const restoredCompletedCase = await db.collection("retention_cases").findOne({ tenantId, lifecycleKey });
+    assert.equal(restoredCompletedCase.state, "deleted");
+    assert.equal(restoredCompletedCase.restoreGeneration, 1);
     assert.ok(await db.collection("audit_logs").findOne({ tenantId, action: "tenant.retention.completed" }));
+    const completionEventsAfterRestore = await db.collection("outbox_events").find({
+      tenantId, eventType: "tenant.retention.completed"
+    }).sort({ dedupeKey: 1 }).toArray();
+    assert.deepEqual(completionEventsAfterRestore.map((event) => event.dedupeKey), [
+      "retention-complete:" + lifecycleKey + ":0",
+      "retention-complete:" + lifecycleKey + ":1"
+    ]);
 
     blockedTenantId = new ObjectId();
     const blockedLifecycleKey = "phase9-media-blocked-" + blockedTenantId.toHexString();
