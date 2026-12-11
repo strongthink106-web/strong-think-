@@ -55,7 +55,7 @@ function validateCollectionManifest(collectionCounts = {}, indexNames = {}, coll
   };
 }
 
-export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup, listLegalHolds }) {
+export function createBackupService({ db, now = () => new Date(), verifyBackup, verifyRestore, deleteProviderBackup, listLegalHolds, listDeletionTombstones }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup service requires transactional MongoDB");
   if (verifyBackup !== undefined && typeof verifyBackup !== "function") throw new TypeError("verifyBackup must be a function");
   if (verifyRestore !== undefined && typeof verifyRestore !== "function") throw new TypeError("verifyRestore must be a function");
@@ -87,6 +87,19 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
       projection: { _id: 1, tenantId: 1, backupRetentionEndsAt: 1 }
     });
     if (retained) throw new Error("backup_retention_window_active");
+    if (typeof listDeletionTombstones === "function") {
+      const tombstones = await listDeletionTombstones();
+      if (!Array.isArray(tombstones)) throw new Error("deletion_tombstone_list_invalid");
+      const included = new Set(tenantIds.map((value) => String(value).toLowerCase()));
+      for (const tombstone of tombstones) {
+        if (!included.has(String(tombstone.tenantId).toLowerCase())) continue;
+        if (!(tombstone.backupRetentionEndsAt instanceof Date) ||
+            !Number.isFinite(tombstone.backupRetentionEndsAt.getTime()) ||
+            tombstone.backupRetentionEndsAt > at) {
+          throw new Error("backup_retention_window_active");
+        }
+      }
+    }
   }
 
   async function register({ provider, backupRef, databaseName, tenantIdsIncluded, collectionCounts = {}, indexNames = {}, collectionDigests = {}, createdAt = now(), expiresAt }) {
