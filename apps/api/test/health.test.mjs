@@ -414,3 +414,15 @@ test("destructive tenant purge is disabled by default and requires explicit comp
   assert.equal(enabled.retentionPurgeEnabled, true);
   assert.equal(enabled.r2Configured, true);
 });
+
+
+test("state-changing HTTP requests fail closed while the platform write gate is paused", async () => {
+  let entered = 0;
+  await withServer(async (baseUrl) => {
+    const response = await fetch(baseUrl + "/unknown", { method: "POST", body: "{}" });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error, "platform_maintenance");
+    assert.equal(response.headers.get("retry-after"), "30");
+    assert.equal(entered, 1);
+  }, { writeGate: { enterWrite: async () => { entered += 1; return null; } } });
+});

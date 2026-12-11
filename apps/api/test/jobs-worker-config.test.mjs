@@ -26,3 +26,17 @@ test("job worker validates its worker identity before starting", () => {
     /Invalid workerId/
   );
 });
+
+
+test("job worker does not claim or mutate jobs while the platform write gate is paused", async () => {
+  let claimed = 0;
+  const worker = createJobWorker({
+    queue: { leaseMs: 5_000, claimNext: async () => { claimed += 1; return null; } },
+    handlers,
+    workerId: "worker-write-gate",
+    log,
+    writeGate: { enterWrite: async () => null }
+  });
+  assert.equal(await worker.runOne(), false);
+  assert.equal(claimed, 0);
+});

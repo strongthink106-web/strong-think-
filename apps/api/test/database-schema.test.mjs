@@ -12,6 +12,7 @@ import { createJobQueue, JobLeaseError } from "../src/jobs/queue.js";
 import { createJobWorker } from "../src/jobs/worker.js";
 import { createRetentionService } from "../src/retention/service.js";
 import { createBackupService } from "../src/backup/service.js";
+import { createDatabaseWriteGate } from "../src/backup/write-gate.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -91,6 +92,20 @@ test("real MongoDB schema, indexes, validation and unique constraints", { skip: 
     for (const { name } of previousCollections) await db.collection(name).drop();
 
     const setup = await ensureDatabaseSchema(db);
+    const writeGate = createDatabaseWriteGate({ db, pollIntervalMs: 10, quiesceTimeoutMs: 5_000 });
+    await writeGate.initialize();
+    const activeWriteRelease = await writeGate.enterWrite();
+    const quiescence = writeGate.quiesceWrites();
+    for (let i = 0; i < 100 && (await writeGate.status()).state !== "paused"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal((await writeGate.status()).state, "paused");
+    assert.equal(await writeGate.enterWrite(), null);
+    await activeWriteRelease();
+    const releaseGate = await quiescence;
+    assert.equal((await writeGate.status()).ready, false);
+    await releaseGate();
+    assert.equal((await writeGate.status()).ready, true);
     database.markSchemaReady();
     assert.deepEqual(await database.readiness(), { database: "ok" });
     assert.equal(setup.collections, collectionNames.length);
