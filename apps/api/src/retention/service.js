@@ -606,6 +606,15 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       if (marker.state !== "active") throw new Error("legal_hold_marker_state_invalid");
       const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey: marker.lifecycleKey });
       if (currentCase?.legalHoldMarkerReleasedAt instanceof Date && currentCase.legalHoldMarkerReleasedAt >= marker.placedAt) {
+        const released = await tombstoneStore.removeLegalHold({
+          tenantId: String(tenant),
+          lifecycleKey: marker.lifecycleKey,
+          releasedAt: currentCase.legalHoldMarkerReleasedAt
+        });
+        if (!released || (released.released !== true && released.alreadyAbsent !== true)) {
+          throw new Error("legal_hold_marker_release_reconciliation_failed");
+        }
+        summary.legalHoldsReleasedRestored += 1;
         continue;
       }
       const backupDeletionConflict = await backupManifests.findOne({
