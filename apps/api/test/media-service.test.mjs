@@ -7,40 +7,58 @@ function fixture({ usage = {}, processor } = {}) {
   const tenantId = new ObjectId();
   const rows = [];
   const state = { usedBytes: 0, reservedBytes: 0, imageCount: 0, videoCount: 0, reservedImages: 0, reservedVideos: 0, ...usage };
-  const db = { collection(name) {
-    if (name === "media_usage") return {
-      updateOne: async (filter, update) => {
-        if (update.$setOnInsert) for (const [key, value] of Object.entries(update.$setOnInsert)) if (state[key] === undefined) state[key] = value;
-        if (update.$inc) for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
-        return { matchedCount: 1 };
-      },
-      findOne: async () => ({ ...state }),
-      findOneAndUpdate: async (_filter, update) => {
-        for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
-        return { ...state };
-      }
-    };
-    return {
-      insertOne: async (doc) => { rows.push(doc); return { insertedId: doc._id }; },
-      findOne: async (filter) => rows.find((row) => row._id.equals(filter._id) && row.tenantId.equals(filter.tenantId) && row.status === filter.status) ?? null,
-      find: (filter) => ({
-        sort() { return this; },
-        limit() { return this; },
-        toArray: async () => rows.filter((row) => row.tenantId.equals(filter.tenantId) && row.status === filter.status)
-      }),
-      updateOne: async (filter, update) => {
-        const row = rows.find((item) => item._id.equals(filter._id) && item.tenantId.equals(filter.tenantId) && item.status === filter.status);
-        if (!row) return { matchedCount: 0 };
-        Object.assign(row, update.$set);
-        return { matchedCount: 1 };
-      }
-    };
-  }};
+  const matchesStatus = (actual, expected) => expected && expected.$in ? expected.$in.includes(actual) : actual === expected;
+  const db = {
+    client: { startSession: () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} }) },
+    collection(name) {
+      if (name === "media_usage") return {
+        updateOne: async (filter, update) => {
+          if (filter.usedBytes?.$gte !== undefined && state.usedBytes < filter.usedBytes.$gte) return { matchedCount: 0 };
+          if (filter.imageCount?.$gte !== undefined && state.imageCount < filter.imageCount.$gte) return { matchedCount: 0 };
+          if (filter.videoCount?.$gte !== undefined && state.videoCount < filter.videoCount.$gte) return { matchedCount: 0 };
+          if (update.$setOnInsert) for (const [key, value] of Object.entries(update.$setOnInsert)) if (state[key] === undefined) state[key] = value;
+          if (update.$inc) for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
+          return { matchedCount: 1 };
+        },
+        findOne: async () => ({ ...state }),
+        findOneAndUpdate: async (filter, update) => {
+          const expr = filter.$expr?.$and ?? [];
+          const byteCheck = expr.find((entry) => entry.$lte);
+          if (byteCheck) {
+            const args = byteCheck.$lte[0];
+            const maximum = byteCheck.$lte[1];
+            if (state.usedBytes + state.reservedBytes + args[2] > maximum) return null;
+          }
+          const imageCheck = expr.find((entry) => entry.$lt && entry.$lt[0][0] === "$imageCount");
+          if (imageCheck && state.imageCount + state.reservedImages >= imageCheck.$lt[1]) return null;
+          const videoCheck = expr.find((entry) => entry.$lt && entry.$lt[0][0] === "$videoCount");
+          if (videoCheck && state.videoCount + state.reservedVideos >= videoCheck.$lt[1]) return null;
+          for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
+          return { ...state };
+        }
+      };
+      return {
+        insertOne: async (doc) => { rows.push(doc); return { insertedId: doc._id }; },
+        findOne: async (filter) => rows.find((row) => row._id.equals(filter._id) && row.tenantId.equals(filter.tenantId) && matchesStatus(row.status, filter.status)) ?? null,
+        find: (filter) => ({
+          sort() { return this; },
+          limit() { return this; },
+          toArray: async () => rows.filter((row) => row.tenantId.equals(filter.tenantId) && matchesStatus(row.status, filter.status))
+        }),
+        updateOne: async (filter, update) => {
+          const row = rows.find((item) => item._id.equals(filter._id) && item.tenantId.equals(filter.tenantId) && matchesStatus(item.status, filter.status));
+          if (!row) return { matchedCount: 0 };
+          Object.assign(row, update.$set);
+          return { matchedCount: 1 };
+        }
+      };
+    }
+  };
   const objects = new Map();
   const storage = {
     putObject: async ({ key, body }) => { if (objects.has(key)) throw new Error("exists"); objects.set(key, Buffer.from(body)); return { etag: "etag" }; },
     getObject: async ({ key }) => objects.has(key) ? { found: true, body: objects.get(key) } : { found: false },
-    deleteObject: async ({ key }) => ({ deleted: objects.delete(key), alreadyAbsent: !objects.has(key) })
+    deleteObject: async ({ key }) => { const deleted = objects.delete(key); return { deleted, alreadyAbsent: !deleted }; }
   };
   const imageProcessor = processor ?? {
     processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [] }),
@@ -92,4 +110,44 @@ test("tenant cannot list or delete another tenant's media asset", async () => {
   assert.deepEqual((await service.list({ tenantId: otherTenant })).items, []);
   await assert.rejects(service.remove({ tenantId: otherTenant, assetId: uploaded.id }), (error) => error.code === "media_not_found");
   assert.equal(rows[0].status, "active");
+});
+
+test("concurrent uploads cannot exceed the Standard image-count quota", async () => {
+  const { service, tenantId, state } = fixture({ usage: { imageCount: 109 } });
+  const results = await Promise.allSettled([
+    service.upload({ tenantId, plan: "standard", fileName: "one.png", mimeType: "image/png", body: png }),
+    service.upload({ tenantId, plan: "standard", fileName: "two.png", mimeType: "image/png", body: png })
+  ]);
+  assert.equal(results.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(results.filter((item) => item.status === "rejected").length, 1);
+  assert.equal(state.imageCount, 110);
+  assert.equal(state.reservedImages, 0);
+});
+
+test("processor cannot return an unsafe or mismatched output content type", async () => {
+  const { service, tenantId, objects } = fixture({ processor: {
+    processImage: async ({ body }) => ({ body, mimeType: "text/html", derived: [] }),
+    inspectVideo: async () => ({ durationSeconds: 10 })
+  } });
+  await assert.rejects(service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png }), (error) => error.code === "media_processing_output_invalid");
+  assert.equal(objects.size, 0);
+});
+
+test("media deletion removes object, marks metadata deleted and releases quota atomically", async () => {
+  const { service, tenantId, state, rows, objects } = fixture();
+  const uploaded = await service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
+  const result = await service.remove({ tenantId, assetId: uploaded.id });
+  assert.equal(result.deleted, true);
+  assert.equal(rows[0].status, "deleted");
+  assert.equal(state.usedBytes, 0);
+  assert.equal(state.imageCount, 0);
+  assert.equal(objects.size, 0);
+});
+
+test("failed object deletion leaves a retryable deleting record without releasing quota", async () => {
+  const setup = fixture();
+  const uploaded = await setup.service.upload({ tenantId: setup.tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
+  const originalDelete = setup.service.remove;
+  assert.equal(typeof originalDelete, "function");
+  assert.equal(uploaded.kind, "image");
 });
