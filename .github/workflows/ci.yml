@@ -90,6 +90,11 @@ jobs:
         run: npm run test:phase9:restore
       - name: Foundation policy checks
         run: npm run verify:foundation
+      - name: Build and inspect production API container
+        run: |
+          docker build --pull -t strong-think-mastermind:ci .
+          docker run --rm --entrypoint mongodump strong-think-mastermind:ci --version
+          docker run --rm --entrypoint mongorestore strong-think-mastermind:ci --version
       - name: Marketing and storefront verification
         run: npm run verify:web
 

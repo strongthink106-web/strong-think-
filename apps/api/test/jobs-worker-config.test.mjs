@@ -42,6 +42,35 @@ test("job worker does not claim or mutate jobs while the platform write gate is 
 });
 
 
+test("job worker holds the platform write lease across claim and handler execution", async () => {
+  let active = false;
+  let handled = false;
+  const worker = createJobWorker({
+    queue: {
+      leaseMs: 5_000,
+      claimNext: async () => {
+        assert.equal(active, true, "claiming a job must be covered by the backup write gate");
+        return { _id: "job-1", jobType: "test.noop", payload: {}, attempts: 1, maxAttempts: 3, leaseToken: "lease-1" };
+      },
+      complete: async () => { assert.equal(active, true); },
+      fail: async () => { assert.fail("handler should succeed"); }
+    },
+    handlers: { "test.noop": async () => { assert.equal(active, true); handled = true; } },
+    workerId: "worker-write-lease",
+    log,
+    writeGate: {
+      enterWrite: async () => {
+        assert.equal(active, false);
+        active = true;
+        return async () => { active = false; };
+      }
+    }
+  });
+  assert.equal(await worker.runOne(), true);
+  assert.equal(handled, true);
+  assert.equal(active, false, "worker must release the write gate after completing the job");
+});
+
 test("job worker restricts claims to its registered handler types", async () => {
   let claimedTypes;
   const worker = createJobWorker({
