@@ -1,6 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { MongoClient, ObjectId } from "mongodb";
 import { createDatabase } from "../src/database/client.js";
 import { collectionNames, ensureDatabaseSchema, indexDefinitions } from "../src/database/schema.js";
@@ -1291,7 +1291,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       tenantId, eventType: "tenant.retention.completed"
     }).toArray();
     assert.equal(firstCompletionEvents.length, 1);
-    assert.equal(firstCompletionEvents[0].dedupeKey, "retention-complete:" + lifecycleKey + ":0");
+    assert.equal(firstCompletionEvents[0].dedupeKey, "retention-complete:" + createHash("sha256").update(lifecycleKey).digest("hex") + ":0");
 
     // Simulate restoring a pre-deletion snapshot: the external tombstone must
     // force the tenant back through the deletion lifecycle before it can be active.
@@ -1313,8 +1313,8 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       tenantId, eventType: "tenant.retention.completed"
     }).sort({ dedupeKey: 1 }).toArray();
     assert.deepEqual(completionEventsAfterRestore.map((event) => event.dedupeKey), [
-      "retention-complete:" + lifecycleKey + ":0",
-      "retention-complete:" + lifecycleKey + ":1"
+      "retention-complete:" + createHash("sha256").update(lifecycleKey).digest("hex") + ":0",
+      "retention-complete:" + createHash("sha256").update(lifecycleKey).digest("hex") + ":1"
     ]);
 
     blockedTenantId = new ObjectId();
