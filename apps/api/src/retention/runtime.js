@@ -95,10 +95,18 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
     return { ...scheduled, reconciliation, tombstoneCleanup };
   }
 
-  return Object.freeze({
+  const registry = {
     "tenant.retention.purge": purgeTenant,
     "tenant.retention.sweep": sweepRetention
+  };
+  // Expose the scheduler for explicit orchestration and tests without registering it as a job handler.
+  Object.defineProperty(registry, "scheduleDueRetentionCases", {
+    value: scheduleDueRetentionCases,
+    enumerable: false,
+    writable: false,
+    configurable: false
   });
+  return Object.freeze(registry);
 }
 
 export function createRetentionRuntime({ db, r2Config, log, workerId, now = () => new Date(), pollIntervalMs = 1_000 }) {
