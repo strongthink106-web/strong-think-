@@ -13,6 +13,8 @@ import { createJobWorker } from "../src/jobs/worker.js";
 import { createRetentionService } from "../src/retention/service.js";
 import { createBackupService } from "../src/backup/service.js";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 
 function totpForTest(secret, at) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
