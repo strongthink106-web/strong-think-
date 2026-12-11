@@ -173,6 +173,9 @@ const definitions = {
       legalHoldMarkerPlacedAt: date,
       legalHoldMarkerReleasedAt: date,
       retainedMediaObjectKeys: { bsonType: "array", maxItems: 5000, uniqueItems: true, items: { bsonType: "string", minLength: 1, maxLength: 1024 } },
+      retainedMediaObjectCount: { bsonType: "int", minimum: 0, maximum: 5000 },
+      retainedMediaObjectsRetainedAt: date,
+      retainedMediaObjectsPurgedAt: date,
       collectionIndex: { bsonType: "int", minimum: 0 },
       restoreGeneration: { bsonType: "int", minimum: 0 },
       mediaDeletionPending: {

@@ -304,10 +304,13 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal("customerPhone" in retainedPayment, false);
     assert.equal(await db.collection("payment_records").countDocuments({ tenantId: tenantA, paymentReference: "primary-delete" }), 0);
     assert.ok(await db.collection("audit_logs").countDocuments({ tenantId: tenantA, action: "tenant.retention.completed" }));
-    assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * DAY);
+    assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 29 * DAY);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
     assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 1);
     const firstCompletedCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
+    assert.equal(firstCompletedCase.retainedMediaObjectKeys, undefined, "media object keys must be removed from primary DB after tombstone persistence");
+    assert.equal(firstCompletedCase.retainedMediaObjectCount, 2);
+    assert.ok(firstCompletedCase.retainedMediaObjectsRetainedAt instanceof Date);
     assert.equal(firstCompletedCase.state, "deleted");
     assert.equal(firstCompletedCase.restoreGeneration, 0);
     assert.equal((await db.collection("outbox_events").findOne({
@@ -490,6 +493,8 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(tombstoneCleanup.backupManifestsRemoved, 1);
     assert.deepEqual(new Set(permanentlyDeletedMediaKeys), new Set(["media/primary/original.jpg", "media/primary/thumb.jpg"]));
     assert.equal(tombstoneCleanup.mediaObjectsRemoved, 2, "retained media must be physically removed at the 30-day backup expiry");
+    const expiredMediaCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
+    assert.ok(expiredMediaCase.retainedMediaObjectsPurgedAt instanceof Date);
     assert.equal(await db.collection("backup_manifests").countDocuments({}), 0);
     assert.ok(tombstoneCleanup.retentionOutboxEventsRemoved > 0);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA }), 0);

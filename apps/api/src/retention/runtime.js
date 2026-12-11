@@ -6,7 +6,7 @@ import { createRetentionService } from "./service.js";
 import { createR2ObjectStorage } from "../storage/r2-object-storage.js";
 import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "./r2-deletion-adapters.js";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
 function batchKey(record, backupRef = "verified-backup", backupVerifiedAt = "verified") {
   const value = [
@@ -97,7 +97,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
     const tombstoneCleanup = backupVerified && typeof retention.cleanupExpiredTombstones === "function"
       ? await retention.cleanupExpiredTombstones({ at })
       : { examined: 0, removed: 0, skipped: true, blocked: !backupVerified };
-    const nextRun = new Date(at.getTime() + DAY_MS);
+    const nextRun = new Date(at.getTime() + SWEEP_INTERVAL_MS);
     await queue.enqueue({
       jobType: "tenant.retention.sweep",
       idempotencyKey: "retention-sweep:" + nextRun.toISOString().slice(0, 10),
