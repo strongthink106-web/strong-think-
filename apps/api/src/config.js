@@ -35,6 +35,10 @@ export function loadConfig(env = process.env) {
     throw new Error("RETENTION_PURGE_ENABLED must be exactly true or false");
   }
   const retentionPurgeEnabled = retentionPurgeRaw === "true";
+  const backupIntervalHours = Number(env.BACKUP_INTERVAL_HOURS ?? 24);
+  if (!Number.isInteger(backupIntervalHours) || backupIntervalHours < 6 || backupIntervalHours > 168) throw new Error("BACKUP_INTERVAL_HOURS must be an integer between 6 and 168");
+  const backupExpirySweepHours = Number(env.BACKUP_EXPIRY_SWEEP_HOURS ?? 24);
+  if (!Number.isInteger(backupExpirySweepHours) || backupExpirySweepHours < 1 || backupExpirySweepHours > 168) throw new Error("BACKUP_EXPIRY_SWEEP_HOURS must be an integer between 1 and 168");
   if (retentionPurgeEnabled && !r2Configured) {
     throw new Error("RETENTION_PURGE_ENABLED requires complete R2 configuration");
   }
@@ -172,6 +176,8 @@ export function loadConfig(env = process.env) {
     databaseName,
     r2Configured,
     retentionPurgeEnabled,
+    backupIntervalHours,
+    backupExpirySweepHours,
     r2: r2Configured ? Object.freeze({ accountId: r2AccountId, bucket: r2Bucket, accessKeyId: r2AccessKeyId, secretAccessKey: r2SecretAccessKey }) : null,
     platformBaseDomain,
     sessionSecret,

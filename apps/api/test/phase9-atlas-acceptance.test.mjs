@@ -431,14 +431,19 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       createdAt: now,
       expiresAt
     }), /must not contain duplicates/);
-    await assert.rejects(backup.register({
+    const platformOnlyBackup = await backup.register({
       provider: "logical-archive",
-      backupRef: "phase9-empty-tenant-scope-" + suffix,
+      backupRef: "phase9-platform-only-" + suffix,
       databaseName,
       tenantIdsIncluded: [],
+      collectionCounts: { tenants: 0 },
+      indexNames: { tenants: ["_id_"] },
+      collectionDigests: { tenants: "e".repeat(64) },
       createdAt: now,
       expiresAt
-    }), /at least one tenant/);
+    });
+    assert.equal(platformOnlyBackup.duplicate, false, "a new platform with no customers still needs a system backup");
+    assert.equal((await db.collection("backup_manifests").findOne({ backupRef: "phase9-platform-only-" + suffix })).tenantIdsIncluded.length, 0);
     assert.equal((await backup.confirmProviderBackup({ backupRef, checksum })).state, "provider_confirmed");
     assert.equal((await backup.confirmProviderBackup({ backupRef, checksum })).duplicate, true);
     const restoreCheckId = "phase9-restore-check-" + suffix.slice(0, 16);

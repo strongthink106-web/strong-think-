@@ -8,7 +8,7 @@ on:
 
 concurrency:
   # Keep push and PR validations independent; only superseded runs for the same event/ref are cancelled.
-  group: mastermind-phase9-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: mastermind-phase9-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:

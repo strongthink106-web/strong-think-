@@ -9,6 +9,7 @@ import { createSmtpMailer } from "./auth/smtp-mailer.js";
 import { createTenantService, TenantError } from "./tenants/service.js";
 import { createOwnerSecurityService, OwnerSecurityError } from "./owner/security.js";
 import { createRetentionRuntime } from "./retention/runtime.js";
+import { createBackupRuntime } from "./backup/runtime.js";
 import { createDatabaseWriteGate } from "./backup/write-gate.js";
 
 const config = loadConfig();
@@ -21,6 +22,7 @@ let authService = null;
 let tenantService = null;
 let ownerSecurityService = null;
 let retentionRuntime = null;
+let backupRuntime = null;
 let writeGate = null;
 let retentionReady = false;
 let backupReady = false;
@@ -34,7 +36,7 @@ const readiness = async () => {
   }
   if (config.appEnv === "production") {
     checks.retention = retentionReady ? "ok" : "unavailable";
-    checks.backup = backupReady ? "ok" : "unavailable";
+    checks.backup = backupRuntime?.status().ready ? "ok" : "unavailable";
   }
   return checks;
 };
@@ -119,24 +121,51 @@ server.listen(config.port, config.host, () => {
           logger.warn("Email OTP authentication is disabled; configure either Resend or secure SMTP email settings");
         }
         if (config.r2Configured) {
+          backupRuntime = createBackupRuntime({
+            db,
+            mongoUri: config.mongodbUri,
+            databaseName: config.databaseName,
+            r2Config: config.r2,
+            writeGate,
+            log: logger,
+            workerId: "stm-backup-" + process.pid,
+            backupIntervalHours: config.backupIntervalHours,
+            expirySweepIntervalHours: config.backupExpirySweepHours
+          });
+          const backupStart = await backupRuntime.start();
+          backupReady = backupStart.ready;
+          if (backupReady) {
+            logger.info("Phase 9 logical backup and isolated restore runtime is ready", {
+              lastBackupRef: backupStart.lastBackupRef,
+              nextBackupAt: backupStart.nextBackupAt?.toISOString() ?? null
+            });
+          } else {
+            logger.error("Phase 9 backup runtime is not ready; retention deletion will remain fail-closed");
+          }
+
           retentionRuntime = createRetentionRuntime({
             db,
             r2Config: config.r2,
             log: logger,
             workerId: "stm-retention-" + process.pid,
-            writeGate
+            writeGate,
+            backupReady: () => backupRuntime?.status() ?? { ready: false }
           });
-          const retentionStart = await retentionRuntime.start({ enablePurge: false });
+          const retentionStart = await retentionRuntime.start({ enablePurge: config.retentionPurgeEnabled });
           retentionReady = true;
-          logger.info("Phase 9 retention tombstone reconciliation initialized", {
+          logger.info("Phase 9 retention reconciliation initialized", {
             restoredTenantsReconciled: retentionStart.restoreReconciliation.reconciled,
             restoredTenantsPending: retentionStart.restoreReconciliation.pending.length,
-            purgeWorkerEnabled: retentionStart.purgeEnabled
+            purgeWorkerEnabled: retentionStart.purgeEnabled,
+            backupReady
           });
-          logger.warn("Phase 9 destructive tenant purge remains disabled until MongoDB Atlas managed backups and an isolated restore drill are configured and verified");
-          if (!config.retentionPurgeEnabled) logger.info("Phase 9 automatic tenant purge remains disabled by the explicit safety setting");
+          if (config.retentionPurgeEnabled && !backupReady) {
+            logger.warn("Retention worker is running in fail-closed mode until a fresh verified backup is available");
+          } else if (!config.retentionPurgeEnabled) {
+            logger.info("Automatic tenant purge remains disabled by RETENTION_PURGE_ENABLED=false");
+          }
         } else {
-          logger.warn("Phase 9 retention worker is disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
+          logger.warn("Phase 9 backup and retention runtimes are disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
         }
         logger.info("MongoDB schema is ready", result);
       })
@@ -163,6 +192,12 @@ function shutdown(signal) {
 
   server.close(async (error) => {
     clearTimeout(forceExit);
+    try {
+      await backupRuntime?.stop();
+    } catch {
+      logger.error("Backup scheduler shutdown failed");
+      process.exitCode = 1;
+    }
     try {
       await retentionRuntime?.stop();
     } catch {
