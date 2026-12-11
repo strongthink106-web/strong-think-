@@ -57,7 +57,7 @@ jobs:
           const databaseName = "stm_ci_access_probe_" + randomUUID().replaceAll("-", "");
           console.log(JSON.stringify({
             host: parsed.host,
-            databaseInUri: parsed.pathname.replace(/^\\//, "") || null,
+            databaseInUri: parsed.pathname.slice(1) || null,
             authSource: parsed.searchParams.get("authSource"),
             usernameConfigured: Boolean(parsed.username)
           }));
