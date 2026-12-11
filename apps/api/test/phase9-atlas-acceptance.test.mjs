@@ -308,7 +308,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal("customerPhone" in retainedPayment, false);
     assert.equal(await db.collection("payment_records").countDocuments({ tenantId: tenantA, paymentReference: "primary-delete" }), 0);
     assert.ok(await db.collection("audit_logs").countDocuments({ tenantId: tenantA, action: "tenant.retention.completed" }));
-    assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 29 * DAY);
+    assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * DAY);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
     assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 1);
     const firstCompletedCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
