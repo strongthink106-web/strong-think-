@@ -29,6 +29,23 @@ Status: IN PROGRESS — design baseline; implementation and acceptance tests pen
 - Purge tenant-owned application data in bounded, resumable batches. Keep the tenant tombstone and audit evidence. Exclude legally required financial records and legal-hold material.
 - Backup copies remain protected until the additional 30-day backup-retention deadline. Backup expiry must be separately authorized and auditable; deleting application rows does not prove backup copies have expired.
 
+## Additional concurrency and recovery safeguards
+
+- External Legal Hold markers are authoritative safety barriers for backup expiry and tenant deletion. R2 writes must use atomic conditional headers (`If-None-Match: *` for first creation and `If-Match: <current ETag>` for transitions); unconditional overwrites are prohibited.
+- Before changing a persisted Legal Hold marker, validate its JSON shape, tenant identity, lifecycle identity, timestamps and active/released state. A stale release must never overwrite a newer placement; a stale placement must never overwrite a newer release.
+- Reconciliation must repair a stale active R2 marker when MongoDB records a later release timestamp. It must never silently remove an active hold when the MongoDB state is ambiguous.
+- A duplicate purge delivery must verify both the retention case and tenant state. If a supposedly deleted tenant has been restored to active/suspended state or tenant-owned records have reappeared, stop and require restore reconciliation rather than returning a successful duplicate.
+- Audit/outbox metadata must omit opaque lifecycle identifiers; correlate events using tenant-scoped case records and deduplication keys without placing long numeric-looking identifiers into generic metadata fields.
+
+## Additional automated acceptance cases
+
+- R2 conditional create/update conflicts and signed conditional headers.
+- Concurrent Legal Hold placement versus release, stale marker replay, invalid persisted marker rejection and restore reconciliation of a released marker.
+- Duplicate purge after tenant restoration must fail closed until reconciliation completes.
+- Scheduler helper exposure must not register a non-job helper as a background worker handler.
+- Runtime tombstone cleanup must safely handle an empty backup-manifest collection in tests.
+- CI must use a unique disposable Atlas database for each integration run and must not silently skip the Atlas suite.
+
 ## Deletion safeguards
 - Use explicit collection allowlists; never enumerate and delete every MongoDB collection dynamically.
 - Keep audit_logs as evidence. Retain legally required payment/financial records according to the approved retention schedule.
