@@ -229,9 +229,13 @@ export function createBackupRuntime({
           typeof manifest.checksum !== "string" || !/^[a-f0-9]{64}$/i.test(manifest.checksum)) {
         ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; return false;
       }
-      const evidence = await provider.verifyBackup({ backupRef: manifest.backupRef, databaseName: manifest.databaseName });
-      if (evidence?.exists !== true || evidence.checksum !== manifest.checksum) {
-        ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; return false;
+      const evidence = await provider.verifyBackupPresence({
+        backupRef: manifest.backupRef,
+        databaseName: manifest.databaseName,
+        expectedChecksum: manifest.checksum
+      });
+      if (evidence?.exists !== true || evidence.checksumMatches !== true) {
+        ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; lastBackupBatchId = null; return false;
       }
     }
     const oldestCreatedAt = new Date(Math.min(...batch.map((item) => item.createdAt.getTime())));
@@ -305,13 +309,13 @@ export function createBackupRuntime({
       if (ready && lastBackupRef && lastChecksum &&
           (!validDate(lastObjectCheckAt) || at.getTime() - lastObjectCheckAt.getTime() >= 60 * 1000)) {
         try {
-          const presence = await provider.verifyBackupPresence({ backupRef: lastBackupRef, databaseName, expectedChecksum: lastChecksum });
+          // Reconcile the complete batch, not only the platform object: a missing tenant
+          // partition must immediately withdraw backup readiness.
+          await refreshLatestVerifiedBackup();
           lastObjectCheckAt = at;
-          if (presence.exists !== true || presence.checksumMatches !== true) {
-            ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null;
-          }
         } catch (error) {
-          ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null;
+          ready = false; lastSuccessfulAt = null; lastVerifiedAt = null;
+          lastBackupRef = null; lastBackupBatchId = null; lastChecksum = null;
           throw error;
         }
       }
