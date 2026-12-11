@@ -140,55 +140,99 @@ export function createBackupRuntime({
   async function performBackup() {
     if (!leader) throw new Error("backup_scheduler_lease_required");
     await renewLease();
-    const snapshot = await provider.createBackup();
-    await backup.register({
-      provider: snapshot.provider, backupRef: snapshot.backupRef, databaseName: snapshot.databaseName,
-      tenantIdsIncluded: snapshot.tenantIdsIncluded, collectionCounts: snapshot.collectionCounts,
-      indexNames: snapshot.indexNames, collectionDigests: snapshot.collectionDigests,
-      createdAt: snapshot.createdAt, expiresAt: snapshot.expiresAt
-    });
-    await backup.confirmProviderBackup({ backupRef: snapshot.backupRef, checksum: snapshot.checksum, at: currentTime() });
-    await backup.recordRestoreVerification({
-      backupRef: snapshot.backupRef,
-      restoreCheckId: "restore-check-" + randomUUID(),
-      isolatedDatabaseName: "phase9_restore_" + randomUUID().replaceAll("-", "").slice(0, 20),
-      at: currentTime()
-    });
+    const backupBatchId = "batch-" + randomUUID();
+    const tenantRows = await db.collection("tenants").find(
+      { status: { $ne: "deleted" } },
+      { projection: { _id: 1 }, sort: { _id: 1 } }
+    ).toArray();
+    const snapshots = [];
+    for (const tenant of tenantRows) {
+      const snapshot = await provider.createBackup({ tenantId: String(tenant._id), backupBatchId });
+      snapshots.push(snapshot);
+    }
+    snapshots.push(await provider.createBackup({ platformOnly: true, backupBatchId }));
+
+    for (const snapshot of snapshots) {
+      await backup.register({
+        provider: snapshot.provider, backupRef: snapshot.backupRef, databaseName: snapshot.databaseName,
+        tenantIdsIncluded: snapshot.tenantIdsIncluded, partitionKind: snapshot.partitionKind,
+        backupBatchId: snapshot.backupBatchId, collectionCounts: snapshot.collectionCounts,
+        indexNames: snapshot.indexNames, collectionDigests: snapshot.collectionDigests,
+        createdAt: snapshot.createdAt, expiresAt: snapshot.expiresAt
+      });
+      await backup.confirmProviderBackup({ backupRef: snapshot.backupRef, checksum: snapshot.checksum, at: currentTime() });
+      await backup.recordRestoreVerification({
+        backupRef: snapshot.backupRef,
+        restoreCheckId: "restore-check-" + randomUUID(),
+        isolatedDatabaseName: "phase9_restore_" + randomUUID().replaceAll("-", "").slice(0, 20),
+        at: currentTime()
+      });
+    }
+
     const verifiedAt = currentTime();
-    lastSuccessfulAt = snapshot.createdAt;
+    const platformSnapshot = snapshots[snapshots.length - 1];
+    lastSuccessfulAt = new Date(Math.min(...snapshots.map((snapshot) => snapshot.createdAt.getTime())));
     lastVerifiedAt = verifiedAt;
-    lastBackupRef = snapshot.backupRef;
-    lastChecksum = snapshot.checksum;
+    lastBackupRef = platformSnapshot.backupRef;
+    lastChecksum = platformSnapshot.checksum;
     lastObjectCheckAt = verifiedAt;
     ready = true;
-    nextBackupAt = new Date(snapshot.createdAt.getTime() + backupIntervalMs);
-    await persistSchedulerState({ lastBackupAt: snapshot.createdAt, lastBackupVerifiedAt: verifiedAt, lastBackupRef: snapshot.backupRef, nextBackupAt });
-    await notifyBackupReady();
-    log.info("Logical database backup and isolated restore verification passed", {
-      backupRef: snapshot.backupRef, collectionCount: Object.keys(snapshot.collectionCounts).length,
-      tenantCount: snapshot.tenantIdsIncluded.length, archiveBytes: snapshot.archiveBytes
+    nextBackupAt = new Date(lastSuccessfulAt.getTime() + backupIntervalMs);
+    await persistSchedulerState({
+      lastBackupAt: lastSuccessfulAt, lastBackupVerifiedAt: verifiedAt,
+      lastBackupRef: platformSnapshot.backupRef, lastBackupBatchId: backupBatchId, nextBackupAt
     });
-    return snapshot;
+    await notifyBackupReady();
+    log.info("Tenant-partitioned and platform-only backup batch passed isolated restore verification", {
+      backupBatchId, partitionCount: snapshots.length, tenantCount: tenantRows.length,
+      collectionCount: snapshots.reduce((sum, snapshot) => sum + Object.keys(snapshot.collectionCounts).length, 0),
+      archiveBytes: snapshots.reduce((sum, snapshot) => sum + snapshot.archiveBytes, 0)
+    });
+    return { backupBatchId, snapshots };
   }
   async function refreshLatestVerifiedBackup() {
     const at = currentTime();
-    const latest = await manifests.find({ state: "restore_verified", expiresAt: { $gt: at } }, { sort: { createdAt: -1 }, limit: 1 }).toArray();
-    const manifest = latest[0];
-    if (!manifest || !validDate(manifest.createdAt) || !validDate(manifest.restoreVerifiedAt) || typeof manifest.checksum !== "string") {
+    const latest = await manifests.find(
+      { state: "restore_verified", partitionKind: "platform", backupBatchId: { $exists: true }, expiresAt: { $gt: at } },
+      { sort: { createdAt: -1 }, limit: 1 }
+    ).toArray();
+    const platformManifest = latest[0];
+    if (!platformManifest || !validDate(platformManifest.createdAt) ||
+        !validDate(platformManifest.restoreVerifiedAt) || typeof platformManifest.checksum !== "string") {
       ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; return false;
     }
-    const age = at.getTime() - manifest.createdAt.getTime();
+    const batch = await manifests.find(
+      { backupBatchId: platformManifest.backupBatchId, state: "restore_verified", expiresAt: { $gt: at } }
+    ).toArray();
+    const currentTenants = await db.collection("tenants").find(
+      { status: { $ne: "deleted" } }, { projection: { _id: 1 } }
+    ).toArray();
+    const expectedTenantIds = currentTenants.map((row) => String(row._id).toLowerCase()).sort();
+    const tenantManifests = batch.filter((item) => item.partitionKind === "tenant");
+    const actualTenantIds = tenantManifests.flatMap((item) => (item.tenantIdsIncluded ?? []).map((id) => String(id).toLowerCase())).sort();
+    const hasPlatformPartition = batch.filter((item) => item.partitionKind === "platform" && (item.tenantIdsIncluded ?? []).length === 0).length === 1;
+    if (!hasPlatformPartition || JSON.stringify(actualTenantIds) !== JSON.stringify(expectedTenantIds) ||
+        tenantManifests.length !== expectedTenantIds.length || batch.length !== expectedTenantIds.length + 1) {
+      ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; return false;
+    }
+    for (const manifest of batch) {
+      if (!validDate(manifest.createdAt) || !validDate(manifest.restoreVerifiedAt) ||
+          typeof manifest.checksum !== "string" || !/^[a-f0-9]{64}$/i.test(manifest.checksum)) {
+        ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; return false;
+      }
+      const evidence = await provider.verifyBackup({ backupRef: manifest.backupRef, databaseName: manifest.databaseName });
+      if (evidence?.exists !== true || evidence.checksum !== manifest.checksum) {
+        ready = false; lastSuccessfulAt = null; lastVerifiedAt = null; lastBackupRef = null; lastChecksum = null; return false;
+      }
+    }
+    const oldestCreatedAt = new Date(Math.min(...batch.map((item) => item.createdAt.getTime())));
+    const age = at.getTime() - oldestCreatedAt.getTime();
     if (age < 0 || age > backupIntervalMs + 60 * 60 * 1000) {
-      ready = false; lastSuccessfulAt = manifest.createdAt; lastVerifiedAt = null; lastBackupRef = manifest.backupRef; lastChecksum = manifest.checksum; return false;
+      ready = false; lastSuccessfulAt = oldestCreatedAt; lastVerifiedAt = null; lastBackupRef = platformManifest.backupRef; lastChecksum = platformManifest.checksum; return false;
     }
-    const evidence = await provider.verifyBackup({ backupRef: manifest.backupRef, databaseName: manifest.databaseName });
-    if (evidence?.exists !== true || evidence.checksum !== manifest.checksum) {
-      ready = false; lastSuccessfulAt = null; lastBackupRef = null; lastChecksum = null; return false;
-    }
-    ready = true; lastSuccessfulAt = manifest.createdAt; lastVerifiedAt = at; lastBackupRef = manifest.backupRef;
-    lastChecksum = manifest.checksum;
-    lastObjectCheckAt = at;
-    nextBackupAt = new Date(manifest.createdAt.getTime() + backupIntervalMs);
+    ready = true; lastSuccessfulAt = oldestCreatedAt; lastVerifiedAt = at;
+    lastBackupRef = platformManifest.backupRef; lastChecksum = platformManifest.checksum;
+    lastObjectCheckAt = at; nextBackupAt = new Date(oldestCreatedAt.getTime() + backupIntervalMs);
     await notifyBackupReady();
     return true;
   }
