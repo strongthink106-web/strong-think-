@@ -36,6 +36,13 @@ function safeIndexOptions(index) {
   }
   return result;
 }
+function safeCollectionOptions(row) {
+  const result = {};
+  for (const key of ["validator", "validationLevel", "validationAction", "collation", "capped", "size", "max", "timeseries", "expireAfterSeconds", "clusteredIndex"]) {
+    if (row?.options?.[key] !== undefined) result[key] = row.options[key];
+  }
+  return result;
+}
 async function writeLine(stream, value) {
   if (!stream.write(stableJson(value) + "\n")) await once(stream, "drain");
 }
@@ -78,6 +85,7 @@ export function createLogicalArchiveProvider({
       : ["tenants", ...TENANT_COLLECTIONS];
     const existingRows = await db.listCollections({ type: "collection" }).toArray();
     const existing = new Set(existingRows.map((row) => row.name));
+    const collectionInfo = new Map(existingRows.map((row) => [row.name, row]));
     const classified = new Set([...TENANT_COLLECTIONS, "tenants", ...PLATFORM_COLLECTIONS, ...PLATFORM_SCOPED_COLLECTIONS, ...EPHEMERAL_COLLECTIONS]);
     const unclassified = [...existing].filter((name) => !name.startsWith("system.") && !classified.has(name));
     if (unclassified.length) throw new Error("backup_collection_ownership_unclassified:" + unclassified.sort().join(","));
@@ -129,7 +137,7 @@ export function createLogicalArchiveProvider({
         indexDefinitions[name] = indexes.map((index) => ({ key: index.key, options: safeIndexOptions(index) }));
         const digest = createHash("sha256");
         let count = 0;
-        await writeLine(gzip, { kind: "collection", name, indexes: indexDefinitions[name] });
+        await writeLine(gzip, { kind: "collection", name, options: safeCollectionOptions(collectionInfo.get(name)), indexes: indexDefinitions[name] });
         const cursor = collection.find(queryFor(name), { sort: { _id: 1 } });
         if (!cursor || typeof cursor[Symbol.asyncIterator] !== "function") throw new Error("backup_cursor_stream_required:" + name);
         for await (const document of cursor) {
@@ -244,7 +252,7 @@ export function createLogicalArchiveProvider({
           if (record.partitionKind !== expectedKind || JSON.stringify(expectedTenantIds) !== JSON.stringify(record.tenantId ? [String(record.tenantId).toLowerCase()] : [])) throw new Error("restore_archive_partition_scope_mismatch");
         } else if (record.kind === "collection") {
           if (!header || pending.has(record.name) || !expectedNames.includes(record.name) || !Array.isArray(record.indexes)) throw new Error("restore_archive_collection_invalid");
-          await target.createCollection(record.name);
+          await target.createCollection(record.name, record.options ?? {});
           pending.set(record.name, []);
           restoredIndexes.set(record.name, record.indexes);
         } else if (record.kind === "document") {
