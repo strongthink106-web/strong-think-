@@ -72,6 +72,10 @@ export function createDatabaseWriteGate({
     );
     await recoverExpiredPause(at);
     await recoverExpiredWriteLeases(at);
+    await locks.updateOne(
+      { _id: LOCK_ID, activeWrites: 0, writeLeases: { $exists: false } },
+      { $set: { writeLeases: {}, updatedAt: at } }
+    );
     const record = await locks.findOne({ _id: LOCK_ID });
     if (!record || !["open", "paused"].includes(record.state) ||
         !Number.isSafeInteger(record.activeWrites) || record.activeWrites < 0 ||
