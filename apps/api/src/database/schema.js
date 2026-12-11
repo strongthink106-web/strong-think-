@@ -129,6 +129,11 @@ const definitions = {
     required: [...tenantOwned.required, "provider", "state", "idempotencyKey"],
     properties: { ...tenantOwned.properties, provider: string, state: string, idempotencyKey: string }
   },
+  media_usage: {
+    ...tenantOwned,
+    required: [...tenantOwned.required, "usedBytes", "reservedBytes", "imageCount", "videoCount", "reservedImages", "reservedVideos"],
+    properties: { ...tenantOwned.properties, usedBytes: number, reservedBytes: number, imageCount: { bsonType: "int", minimum: 0 }, videoCount: { bsonType: "int", minimum: 0 }, reservedImages: { bsonType: "int", minimum: 0 }, reservedVideos: { bsonType: "int", minimum: 0 } }
+  },
   media_assets: {
     ...tenantOwned,
     required: [...tenantOwned.required, "objectKey", "mimeType", "bytes"],
@@ -325,6 +330,7 @@ const indexes = {
     { key: { tenantId: 1, idempotencyKey: 1 }, name: "uq_sync_jobs_tenant_idempotency", unique: true },
     { key: { state: 1, nextRunAt: 1 }, name: "ix_sync_jobs_state_next_run" }
   ],
+  media_usage: [{ key: { tenantId: 1 }, name: "uq_media_usage_tenant", unique: true }],
   media_assets: [
     { key: { tenantId: 1, objectKey: 1 }, name: "uq_media_tenant_object", unique: true },
     { key: { tenantId: 1, createdAt: -1 }, name: "ix_media_tenant_created" }
