@@ -2,30 +2,51 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDatabaseWriteGate } from "../src/backup/write-gate.js";
 
-function createLockDb(initial = null) {
-  let record = initial ? structuredClone(initial) : null;
-  const matches = (document, filter) => Object.entries(filter).every(([key, expected]) => {
+function getPath(document, path) {
+  return path.split(".").reduce((value, key) => value?.[key], document);
+}
+function setPath(document, path, value) {
+  const parts = path.split(".");
+  let target = document;
+  for (const key of parts.slice(0, -1)) target = target[key] ??= {};
+  target[parts.at(-1)] = value;
+}
+function unsetPath(document, path) {
+  const parts = path.split(".");
+  let target = document;
+  for (const key of parts.slice(0, -1)) {
+    target = target?.[key];
+    if (!target) return;
+  }
+  delete target[parts.at(-1)];
+}
+function matches(document, filter) {
+  return Object.entries(filter).every(([key, expected]) => {
     if (key === "$or") return expected.some((clause) => matches(document, clause));
+    const actual = getPath(document, key);
     if (expected && typeof expected === "object") {
-      if ("$gte" in expected) return document[key] >= expected.$gte;
-      if ("$gt" in expected) return document[key] > expected.$gt;
-      if ("$lte" in expected) return document[key] <= expected.$lte;
-      if ("$exists" in expected) return (document[key] !== undefined) === expected.$exists;
+      if ("$gte" in expected) return actual >= expected.$gte;
+      if ("$gt" in expected) return actual > expected.$gt;
+      if ("$lte" in expected) return actual <= expected.$lte;
+      if ("$exists" in expected) return (actual !== undefined) === expected.$exists;
       return false;
     }
-    return document[key] === expected;
+    return actual === expected;
   });
+}
+function createLockDb(initial = null) {
+  let record = initial ? structuredClone(initial) : null;
   const collection = {
     async updateOne(filter, update, options = {}) {
       if (!record && options.upsert) {
         record = { _id: filter._id };
-        Object.assign(record, update.$setOnInsert ?? {});
+        for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) setPath(record, key, value);
       }
       if (!record || !matches(record, filter)) return { matchedCount: 0, modifiedCount: 0 };
       const before = structuredClone(record);
-      for (const [key, amount] of Object.entries(update.$inc ?? {})) record[key] = (record[key] ?? 0) + amount;
-      Object.assign(record, update.$set ?? {});
-      for (const key of Object.keys(update.$unset ?? {})) delete record[key];
+      for (const [key, amount] of Object.entries(update.$inc ?? {})) setPath(record, key, (getPath(record, key) ?? 0) + amount);
+      for (const [key, value] of Object.entries(update.$set ?? {})) setPath(record, key, value);
+      for (const key of Object.keys(update.$unset ?? {})) unsetPath(record, key);
       return { matchedCount: 1, modifiedCount: JSON.stringify(before) === JSON.stringify(record) ? 0 : 1 };
     },
     async findOne(filter) { return record && matches(record, filter) ? structuredClone(record) : null; }
@@ -99,4 +120,30 @@ test("database write gate automatically recovers an expired backup pause after a
   const release = await gate.enterWrite();
   assert.equal(typeof release, "function");
   await release();
+});
+
+
+test("database write gate reclaims an abandoned active-write lease after a process crash", async () => {
+  const now = new Date("2026-12-11T12:00:00.000Z");
+  const expiredAt = new Date(now.getTime() - 1);
+  const db = createLockDb({
+    _id: "platform-write-gate",
+    state: "open",
+    activeWrites: 1,
+    writeLeases: {
+      "abandonedwriterlease1234567890": {
+        startedAt: new Date(now.getTime() - 60_000),
+        expiresAt: expiredAt
+      }
+    },
+    createdAt: expiredAt,
+    updatedAt: expiredAt,
+    schemaVersion: 1
+  });
+  const gate = createDatabaseWriteGate({ db, now: () => now });
+  assert.deepEqual(await gate.initialize(), { state: "open", activeWrites: 0 });
+  assert.deepEqual(await gate.status(), { state: "open", activeWrites: 0, ready: true });
+  const release = await gate.enterWrite();
+  assert.equal(typeof release, "function");
+  assert.equal(await release(), true);
 });
