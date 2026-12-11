@@ -29,9 +29,10 @@ test("R2 object storage signs requests and rejects unsafe object paths", async (
     }
   });
   const body = Buffer.from("phase9-backup-probe");
-  const result = await storage.putObject({ key: "backups/test.archive.gz", body, contentLength: body.length, sha256: (await import("node:crypto")).createHash("sha256").update(body).digest("hex") });
+  const result = await storage.putObject({ key: "backups/test.archive.gz", body, contentLength: body.length, sha256: (await import("node:crypto")).createHash("sha256").update(body).digest("hex"), ifNoneMatch: "*" });
   assert.equal(result.etag, '"probe"');
   assert.equal(calls[0].init.method, "PUT");
+  assert.equal(calls[0].init.headers["if-none-match"], "*");
   assert.match(calls[0].url, /mastermind-backups\/backups\/test\.archive\.gz$/);
   assert.match(calls[0].init.headers.authorization, /^AWS4-HMAC-SHA256 Credential=TESTACCESSKEY123\//);
   assert.ok(calls[0].init.headers.authorization.includes("SignedHeaders="));
@@ -55,10 +56,19 @@ test("R2 object listing parses pagination and object keys", async () => {
 test("R2 deletion tombstone store writes and reads validated durable records", async () => {
   const objects = new Map();
   const storage = {
-    putObject: async ({ key, body }) => { objects.set(key, Buffer.from(body)); return { etag: "test" }; },
+    putObject: async ({ key, body, ifMatch, ifNoneMatch }) => {
+      const current = objects.get(key);
+      const currentEtag = current ? createHash("sha256").update(current).digest("hex") : null;
+      if ((ifNoneMatch === "*" && current) || (ifMatch !== undefined && ifMatch !== currentEtag)) {
+        throw new Error("r2_conditional_write_conflict");
+      }
+      const bytes = Buffer.from(body);
+      objects.set(key, bytes);
+      return { etag: createHash("sha256").update(bytes).digest("hex") };
+    },
     getObject: async ({ key }) => {
       const body = objects.get(key);
-      return body ? { found: true, body: Readable.from([body]) } : { found: false, body: null };
+      return body ? { found: true, body: Readable.from([body]), etag: createHash("sha256").update(body).digest("hex") } : { found: false, body: null };
     },
     listObjects: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)), nextContinuationToken: null }),
     deleteObject: async ({ key }) => {
