@@ -321,7 +321,7 @@ test("logical archive provider excludes ephemeral auth state from a checksummed 
     ] })
   };
   const provider = createLogicalArchiveProvider({
-    mongoUri: "mongodb://test.invalid",
+    mongoUri: "mongodb://test.invalid/mastermind_test?authSource=admin&retryWrites=true&w=majority",
     databaseName: "mastermind_test",
     db,
     storage,
@@ -342,7 +342,7 @@ test("logical archive provider excludes ephemeral auth state from a checksummed 
       const configPath = args[args.indexOf("--config") + 1];
       const configInfo = await stat(configPath);
       assert.equal(configInfo.mode & 0o777, 0o600);
-      assert.ok((await readFile(configPath, "utf8")).includes('uri: "mongodb://test.invalid"'));
+      assert.ok((await readFile(configPath, "utf8")).includes('uri: "mongodb://test.invalid/?authSource=admin&retryWrites=true&w=majority"'), "tool config must remove the URI default database to avoid conflict with --db while preserving connection options");
       const archivePath = args[args.indexOf("--archive") + 1];
       await writeFile(archivePath, Buffer.from("isolated-logical-archive-probe"));
     }
