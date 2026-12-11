@@ -78,7 +78,10 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     const retained = await retentionCases.findOne({
       tenantId: { $in: tenantIds },
       state: { $in: ["retaining", "deleting", "finalizing", "deleted"] },
-      backupRetentionEndsAt: { $gt: at }
+      $or: [
+        { backupRetentionEndsAt: { $gt: at } },
+        { backupRetentionEndsAt: { $exists: false } }
+      ]
     }, {
       ...(session ? { session } : {}),
       projection: { _id: 1, tenantId: 1, backupRetentionEndsAt: 1 }
