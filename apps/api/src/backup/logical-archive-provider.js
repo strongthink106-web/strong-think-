@@ -92,6 +92,8 @@ export function createLogicalArchiveProvider({
       if (typeof releaseWrites.assertOwned === "function") await releaseWrites.assertOwned();
     };
     let directory;
+    let gzip = null;
+    let output = null;
     let released = false;
     try {
       if (!platformOnly) {
@@ -103,8 +105,8 @@ export function createLogicalArchiveProvider({
       const mongoConfigPath = path.join(directory, "archive-metadata.json");
       await writeFile(mongoConfigPath, stableJson({ databaseName, partitionKind, tenantId: tenantId ?? null, backupBatchId }), { flag: "wx", mode: 0o600 });
       await chmod(mongoConfigPath, 0o600);
-      const gzip = createGzip({ level: 6 });
-      const output = createWriteStream(archivePath, { flags: "wx", mode: 0o600 });
+      gzip = createGzip({ level: 6 });
+      output = createWriteStream(archivePath, { flags: "wx", mode: 0o600 });
       gzip.pipe(output);
       const collectionCounts = {};
       const indexNames = {};
@@ -167,6 +169,8 @@ export function createLogicalArchiveProvider({
         archiveBytes: archiveInfo.size
       });
     } finally {
+      if (gzip && !gzip.destroyed) gzip.destroy();
+      if (output && !output.closed) output.destroy();
       if (directory) await rm(directory, { recursive: true, force: true });
       if (!released) await releaseWrites();
     }
