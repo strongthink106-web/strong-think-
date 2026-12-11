@@ -47,6 +47,41 @@ jobs:
       - name: Require real Atlas integration test configuration
         run: |
           node -e 'if (!process.env.MONGODB_TEST_URI) { console.error("MONGODB_TEST_URI is required; refusing to run a skipped database integration suite."); process.exit(1); }'
+      - name: Verify disposable MongoDB test access
+        run: |
+          node --input-type=module <<'NODE'
+          import { MongoClient } from "mongodb";
+          import { randomUUID } from "node:crypto";
+          const uri = process.env.MONGODB_TEST_URI;
+          const parsed = new URL(uri);
+          const databaseName = "stm_ci_access_probe_" + randomUUID().replaceAll("-", "");
+          console.log(JSON.stringify({
+            host: parsed.host,
+            databaseInUri: parsed.pathname.replace(/^\\//, "") || null,
+            authSource: parsed.searchParams.get("authSource"),
+            usernameConfigured: Boolean(parsed.username)
+          }));
+          const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "strong-think-ci-access-probe" });
+          let created = false;
+          try {
+            await client.connect();
+            await client.db("admin").command({ ping: 1 });
+            await client.db(databaseName).createCollection("permission_probe");
+            created = true;
+            console.log("MongoDB connection and disposable-database write permission: passed");
+          } catch (error) {
+            console.error(JSON.stringify({
+              name: error?.name,
+              code: error?.code,
+              codeName: error?.codeName,
+              message: String(error?.message ?? "MongoDB connection failed").replace(uri, "[REDACTED]")
+            }));
+            process.exitCode = 1;
+          } finally {
+            if (created) await client.db(databaseName).dropDatabase().catch(() => {});
+            await client.close().catch(() => {});
+          }
+          NODE
       - name: Automated tests
         run: npm test
       - name: Phase 9 Atlas backup and isolated restore drill
