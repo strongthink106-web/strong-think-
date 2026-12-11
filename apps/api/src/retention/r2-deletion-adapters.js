@@ -129,26 +129,44 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
       placedAt: entry.placedAt.toISOString()
     };
     const key = prefix + "/legal-holds/" + normalized.tenantId + "/" + encodeURIComponent(normalized.lifecycleKey) + ".json";
-    const existingObject = await storage.getObject({ key });
-    if (existingObject?.found && existingObject.body) {
-      let existing;
-      try { existing = JSON.parse(await readText(existingObject.body)); }
-      catch { throw new Error("legal_hold_marker_invalid_json"); }
-      if ((existing.state === "released" && new Date(existing.releasedAt) >= entry.placedAt) ||
-          (existing.state !== "released" && existing.placedAt && new Date(existing.placedAt) > entry.placedAt)) {
-        throw new Error("stale_legal_hold_marker_write");
+    const body = Buffer.from(JSON.stringify(normalized));
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existingObject = await storage.getObject({ key });
+      let condition;
+      if (existingObject?.found && existingObject.body) {
+        let existing;
+        try { existing = JSON.parse(await readText(existingObject.body)); }
+        catch { throw new Error("legal_hold_marker_invalid_json"); }
+        if ((existing.state === "released" && new Date(existing.releasedAt) >= entry.placedAt) ||
+            (existing.state !== "released" && existing.placedAt && new Date(existing.placedAt) > entry.placedAt)) {
+          throw new Error("stale_legal_hold_marker_write");
+        }
+        if (typeof existingObject.etag !== "string" || !existingObject.etag) {
+          throw new Error("legal_hold_marker_etag_unavailable");
+        }
+        condition = { ifMatch: existingObject.etag };
+      } else {
+        condition = { ifNoneMatch: "*" };
+      }
+      try {
+        await storage.putObject({
+          key,
+          body,
+          contentLength: body.length,
+          contentType: "application/json",
+          sha256: createHash("sha256").update(body).digest("hex"),
+          metadata: { "record-type": "tenant-legal-hold", "tenant-id": normalized.tenantId },
+          ...condition
+        });
+        return { recorded: true, key };
+      } catch (error) {
+        if (error?.message !== "r2_conditional_write_conflict" || attempt === 7) {
+          if (error?.message === "r2_conditional_write_conflict") throw new Error("legal_hold_marker_concurrent_update");
+          throw error;
+        }
       }
     }
-    const body = Buffer.from(JSON.stringify(normalized));
-    await storage.putObject({
-      key,
-      body,
-      contentLength: body.length,
-      contentType: "application/json",
-      sha256: createHash("sha256").update(body).digest("hex"),
-      metadata: { "record-type": "tenant-legal-hold", "tenant-id": normalized.tenantId }
-    });
-    return { recorded: true, key };
+    throw new Error("legal_hold_marker_concurrent_update");
   }
 
   async function listLegalHoldMarkers() {
@@ -203,28 +221,36 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
     if (typeof lifecycleKey !== "string" || !SAFE_LIFECYCLE.test(lifecycleKey)) throw new TypeError("Invalid legal-hold lifecycleKey");
     if (!(releasedAt instanceof Date) || !Number.isFinite(releasedAt.getTime())) throw new TypeError("Invalid legal-hold releasedAt");
     const key = prefix + "/legal-holds/" + tenantId.toLowerCase() + "/" + encodeURIComponent(lifecycleKey) + ".json";
-    const object = await storage.getObject({ key });
-    if (!object?.found || !object.body) return { alreadyAbsent: true };
-    let existing;
-    try { existing = JSON.parse(await readText(object.body)); }
-    catch { throw new Error("legal_hold_marker_invalid_json"); }
-    if (existing.state === "released") return { alreadyAbsent: true };
-    if (existing.placedAt && new Date(existing.placedAt) > releasedAt) return { active: true };
-    const released = {
-      ...existing,
-      state: "released",
-      releasedAt: releasedAt.toISOString()
-    };
-    const body = Buffer.from(JSON.stringify(released));
-    await storage.putObject({
-      key,
-      body,
-      contentLength: body.length,
-      contentType: "application/json",
-      sha256: createHash("sha256").update(body).digest("hex"),
-      metadata: { "record-type": "tenant-legal-hold-release", "tenant-id": tenantId.toLowerCase() }
-    });
-    return { released: true };
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const object = await storage.getObject({ key });
+      if (!object?.found || !object.body) return { alreadyAbsent: true };
+      let existing;
+      try { existing = JSON.parse(await readText(object.body)); }
+      catch { throw new Error("legal_hold_marker_invalid_json"); }
+      if (existing.state === "released") return { alreadyAbsent: true };
+      if (existing.placedAt && new Date(existing.placedAt) > releasedAt) return { active: true };
+      if (typeof object.etag !== "string" || !object.etag) throw new Error("legal_hold_marker_etag_unavailable");
+      const released = { ...existing, state: "released", releasedAt: releasedAt.toISOString() };
+      const body = Buffer.from(JSON.stringify(released));
+      try {
+        await storage.putObject({
+          key,
+          body,
+          contentLength: body.length,
+          contentType: "application/json",
+          sha256: createHash("sha256").update(body).digest("hex"),
+          metadata: { "record-type": "tenant-legal-hold-release", "tenant-id": tenantId.toLowerCase() },
+          ifMatch: object.etag
+        });
+        return { released: true };
+      } catch (error) {
+        if (error?.message !== "r2_conditional_write_conflict" || attempt === 7) {
+          if (error?.message === "r2_conditional_write_conflict") throw new Error("legal_hold_marker_concurrent_update");
+          throw error;
+        }
+      }
+    }
+    throw new Error("legal_hold_marker_concurrent_update");
   }
 
   return Object.freeze({ write, list, remove, writeLegalHold, listLegalHolds, listLegalHoldMarkers, removeLegalHold });
