@@ -36,7 +36,7 @@ function totpForTest(secret, at) {
 }
 
 const uri = process.env.MONGODB_TEST_URI;
-const testDatabaseName = "strong_think_mastermind_test_" + randomUUID().replaceAll("-", "");
+const testDatabaseName = "st_" + randomUUID().replaceAll("-", "").slice(0, 32);
 after(async () => {
   if (!uri) return;
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5_000 });
