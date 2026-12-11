@@ -1433,7 +1433,7 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
     await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /backup_retention_window_active/);
     const backupRetentionElapsedAt = new Date(restoredCompletedCase.backupRetentionEndsAt.getTime() + 1);
-    assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: backupRetentionElapsedAt }), { state: "expiry_eligible" });
+    assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: backupRetentionElapsedAt }), { state: "expiry_eligible", duplicate: false });
     assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: backupRetentionElapsedAt }), { state: "deleted", duplicate: false });
     assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: backupRetentionElapsedAt }), { state: "deleted", duplicate: true });
 
