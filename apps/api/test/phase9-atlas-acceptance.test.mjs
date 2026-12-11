@@ -480,7 +480,9 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(cancelCase.state, "retaining");
     assert.ok(await db.collection("audit_logs").countDocuments({ action: "backup.restore_verified" }));
   } finally {
-    await client.db(databaseName).dropDatabase().catch(() => {});
+    const cleanupDb = client.db(databaseName);
+    const cleanupCollections = await cleanupDb.listCollections({}, { nameOnly: true }).toArray().catch(() => []);
+    for (const { name } of cleanupCollections) await cleanupDb.collection(name).drop().catch(() => {});
     await client.close().catch(() => {});
   }
 });
