@@ -1,4 +1,4 @@
-export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs, writeGate }) {
+export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs, writeGate, jobTypes }) {
   if (!queue || !handlers || typeof handlers !== "object" || Array.isArray(handlers)) {
     throw new TypeError("Job worker requires a queue and handler registry");
   }
@@ -17,6 +17,8 @@ export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs
     throw new TypeError("heartbeatIntervalMs must be 500ms or greater and below the queue lease duration");
   }
   const registry = new Map(Object.entries(handlers));
+  const allowedJobTypes = jobTypes === undefined ? [...registry.keys()] : [...jobTypes];
+  if (!Array.isArray(allowedJobTypes) || allowedJobTypes.length < 1 || allowedJobTypes.length > 100 || allowedJobTypes.some((type) => typeof type !== "string" || !registry.has(type)) || new Set(allowedJobTypes).size !== allowedJobTypes.length) throw new TypeError("jobTypes must be a unique subset of registered handlers");
   for (const [type, handler] of registry) {
     if (!/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(type) || typeof handler !== "function") {
       throw new TypeError("Job handlers must be named functions");
@@ -38,7 +40,7 @@ export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs
   }
 
   async function runOneWithWriteLease() {
-    const job = await queue.claimNext({ workerId });
+    const job = await queue.claimNext({ workerId, jobTypes: allowedJobTypes });
     if (!job) return false;
     const handler = registry.get(job.jobType);
     if (!handler) {

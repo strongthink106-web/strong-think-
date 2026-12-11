@@ -85,6 +85,12 @@ export function createLogicalArchiveProvider({
   if (typeof runCommand !== "function") throw new TypeError("runCommand must be a function");
   if (typeof prefix !== "string" || !/^[a-z0-9][a-z0-9/-]{2,180}$/i.test(prefix) || prefix.endsWith("/")) throw new TypeError("Invalid backup prefix");
 
+  async function checkTools() {
+    await runCommand("mongodump", ["--version"]);
+    await runCommand("mongorestore", ["--version"]);
+    return { mongodump: true, mongorestore: true };
+  }
+
   async function createBackup() {
     const releaseWrites = await quiesceWrites({ reason: "phase9_consistent_backup", databaseName });
     if (typeof releaseWrites !== "function") throw new Error("backup_write_quiescence_not_confirmed");
@@ -160,7 +166,7 @@ export function createLogicalArchiveProvider({
     return { exists: true, checksum: await hashStream(object.body) };
   }
 
-  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedChecksum, expectedCollectionCounts, expectedIndexes, expectedCollectionDigests }) {
+  async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, tenantIdsIncluded = [], expectedChecksum, expectedCollectionCounts, expectedIndexes, expectedCollectionDigests }) {
     if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" ||
         !/^phase9_restore_[a-z0-9_-]{1,23}$/i.test(targetDatabaseName) || targetDatabaseName === sourceDatabaseName) {
       throw new Error("restore_target_must_be_isolated");
@@ -175,6 +181,9 @@ export function createLogicalArchiveProvider({
         typeof expectedCollectionDigests !== "object" || Array.isArray(expectedCollectionDigests)) {
       throw new Error("backup_restore_manifest_incomplete");
     }
+    if (!Array.isArray(tenantIdsIncluded) || tenantIdsIncluded.length > 50_000 || tenantIdsIncluded.some((id) => typeof id !== "string" || !/^[a-f0-9]{24}$/i.test(id))) throw new Error("backup_restore_tenant_scope_invalid");
+    const expectedTenantIds = [...tenantIdsIncluded].map((id) => id.toLowerCase()).sort();
+    if (new Set(expectedTenantIds).size !== expectedTenantIds.length) throw new Error("backup_restore_tenant_scope_invalid");
     const expectedNames = Object.keys(expectedCollectionCounts).sort();
     if (expectedNames.length < 1 || JSON.stringify(expectedNames) !== JSON.stringify(Object.keys(expectedIndexes).sort()) ||
         JSON.stringify(expectedNames) !== JSON.stringify(Object.keys(expectedCollectionDigests).sort()) ||
@@ -222,11 +231,13 @@ export function createLogicalArchiveProvider({
         actualIndexes[name] = (await collection.listIndexes().toArray()).map((item) => item.name).sort();
         actualDigests[name] = await hashCollection(collection);
       }
+      const restoredTenantIds = (await target.collection("tenants").find({ status: { $ne: "deleted" } }, { projection: { _id: 1 } }).toArray()).map((row) => String(row._id).toLowerCase()).sort();
+      const tenantScopeMatches = JSON.stringify(restoredTenantIds) === JSON.stringify(expectedTenantIds);
       const countsMatch = JSON.stringify(actualCounts) === JSON.stringify(expectedCollectionCounts);
       const indexesMatch = JSON.stringify(actualIndexes) === JSON.stringify(expectedIndexes);
       const digestsMatch = JSON.stringify(actualDigests) === JSON.stringify(expectedCollectionDigests);
       return {
-        passed: countsMatch && indexesMatch && digestsMatch,
+        passed: countsMatch && indexesMatch && digestsMatch && tenantScopeMatches,
         sourceBackupRef: backupRef,
         targetDatabaseName,
         collectionCount: names.length,
@@ -249,5 +260,5 @@ export function createLogicalArchiveProvider({
     return { deleted: result?.deleted === true, alreadyAbsent: result?.alreadyAbsent === true };
   }
 
-  return Object.freeze({ createBackup, verifyBackup, verifyRestore, deleteProviderBackup });
+  return Object.freeze({ checkTools, createBackup, verifyBackup, verifyRestore, deleteProviderBackup });
 }

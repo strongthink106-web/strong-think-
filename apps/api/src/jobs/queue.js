@@ -66,8 +66,9 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
     }
   }
 
-  async function closeExhaustedLease(at) {
+  async function closeExhaustedLease(at, jobTypes) {
     const exhaustedFilter = {
+      ...(jobTypes ? { jobType: { $in: jobTypes } } : {}),
       state: "running",
       leaseUntil: { $lte: at },
       $expr: { $gte: ["$attempts", "$maxAttempts"] }
@@ -116,16 +117,18 @@ export function createJobQueue({ db, now = () => new Date(), leaseMs = 30_000 })
     return closedJob;
   }
 
-  async function claimNext({ workerId, at = now() }) {
+  async function claimNext({ workerId, at = now(), jobTypes }) {
     if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) throw new TypeError("Invalid workerId");
+    if (jobTypes !== undefined && (!Array.isArray(jobTypes) || jobTypes.length < 1 || jobTypes.length > 100 || jobTypes.some((type) => typeof type !== "string" || !JOB_TYPE.test(type)) || new Set(jobTypes).size !== jobTypes.length)) throw new TypeError("Invalid jobTypes filter");
     // Bound cleanup work per poll so a large dead-letter backlog cannot starve
     // runnable jobs. Each terminal transition and its audit/outbox records commit atomically.
     for (let processed = 0; processed < 25; processed += 1) {
-      if (!await closeExhaustedLease(at)) break;
+      if (!await closeExhaustedLease(at, jobTypes)) break;
     }
     const leaseToken = randomBytes(24).toString("base64url");
     const job = await jobs.findOneAndUpdate(
       {
+        ...(jobTypes ? { jobType: { $in: jobTypes } } : {}),
         runAt: { $lte: at },
         $expr: { $lt: ["$attempts", "$maxAttempts"] },
         $or: [
