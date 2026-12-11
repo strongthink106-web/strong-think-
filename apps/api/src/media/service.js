@@ -234,16 +234,26 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
       const result = await storage.deleteObject({ key });
       if (result?.deleted !== true && result?.alreadyAbsent !== true) throw new MediaError("media_delete_unconfirmed", 503);
     }
-    const usageResult = await usageCollection.updateOne(
-      { tenantId: tenant, usedBytes: { $gte: asset.bytes }, ...(asset.kind === "image" ? { imageCount: { $gte: 1 } } : { videoCount: { $gte: 1 } }) },
-      { $inc: { usedBytes: -asset.bytes, [asset.kind === "image" ? "imageCount" : "videoCount"]: -1 }, $set: { updatedAt: now() } }
-    );
-    if (usageResult.matchedCount !== 1) throw new MediaError("media_usage_reconciliation_required", 503);
-    const result = await assets.updateOne(
-      { _id: asset._id, tenantId: tenant, status: "deleting" },
-      { $set: { status: "deleted", deletedAt: now(), updatedAt: now() } }
-    );
-    if (result.matchedCount !== 1) throw new MediaError("media_delete_finalize_required", 503);
+    if (!db.client || typeof db.client.startSession !== "function") throw new MediaError("media_delete_transaction_unavailable", 503);
+    const session = db.client.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const usageResult = await usageCollection.updateOne(
+          { tenantId: tenant, usedBytes: { $gte: asset.bytes }, ...(asset.kind === "image" ? { imageCount: { $gte: 1 } } : { videoCount: { $gte: 1 } }) },
+          { $inc: { usedBytes: -asset.bytes, [asset.kind === "image" ? "imageCount" : "videoCount"]: -1 }, $set: { updatedAt: now() } },
+          { session }
+        );
+        if (usageResult.matchedCount !== 1) throw new MediaError("media_usage_reconciliation_required", 503);
+        const result = await assets.updateOne(
+          { _id: asset._id, tenantId: tenant, status: "deleting" },
+          { $set: { status: "deleted", deletedAt: now(), updatedAt: now() } },
+          { session }
+        );
+        if (result.matchedCount !== 1) throw new MediaError("media_delete_finalize_required", 503);
+      });
+    } finally {
+      await session.endSession();
+    }
     return { deleted: true, id: assetId };
   }
 
