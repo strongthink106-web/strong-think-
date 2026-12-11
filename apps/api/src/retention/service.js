@@ -798,10 +798,13 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               schemaVersion: 1
             }, { session });
           } else {
+            // A tombstone proves the previous purge reached finalization.
+            // Only a finalizing case with no resurrected tenant rows may resume;
+            // a restored "deleting" case must restart from collection zero.
             const canResumeExistingPurge =
               existingTenant?.status === "suspended" &&
-              ["deleting", "finalizing"].includes(existingCase.state) &&
-              !(existingCase.state === "finalizing" && remaining > 0);
+              existingCase.state === "finalizing" &&
+              remaining === 0;
             const restoreGeneration = (Number.isInteger(existingCase.restoreGeneration) ? existingCase.restoreGeneration : 0) +
               (canResumeExistingPurge ? 0 : 1);
             const set = {
