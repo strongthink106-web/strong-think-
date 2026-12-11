@@ -1362,7 +1362,24 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
 
     const renewal = await retention.createSuspensionCase({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, graceEndsAt, at });
     assert.equal(renewal.state, "retaining");
-    assert.deepEqual(await retention.cancelForRenewal({ tenantId: String(renewalTenantId), lifecycleKey: renewalKey, reasonCode: "subscription_renewed", at: new Date(at.getTime() + 1000) }), { state: "cancelled" });
+    const renewalSubscription = await db.collection("subscriptions").findOne({ tenantId: renewalTenantId });
+    const renewedAt = new Date(at.getTime() + 1_000);
+    await db.collection("subscriptions").updateOne(
+      { _id: renewalSubscription._id, tenantId: renewalTenantId },
+      { $set: {
+        status: "active",
+        renewedAt,
+        expiresAt: new Date(renewedAt.getTime() + 31 * DAY_MS),
+        updatedAt: renewedAt
+      } }
+    );
+    assert.deepEqual(await retention.cancelForRenewal({
+      tenantId: String(renewalTenantId),
+      lifecycleKey: renewalKey,
+      renewalSubscriptionId: renewalSubscription._id,
+      reasonCode: "subscription_renewed",
+      at: renewedAt
+    }), { state: "cancelled" });
     assert.equal((await db.collection("tenants").findOne({ _id: renewalTenantId })).status, "active");
 
     const backup = createBackupService({
