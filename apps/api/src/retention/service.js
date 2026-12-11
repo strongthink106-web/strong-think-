@@ -102,7 +102,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         const backupRetentionEndsAt = new Date(retentionEndsAt.getTime() + 30 * DAY_MS);
         const document = {
           tenantId: tenant, lifecycleKey, state: "retaining", suspendedAt: at,
-          retentionEndsAt, backupRetentionEndsAt, legalHold: false, collectionIndex: 0,
+          retentionEndsAt, backupRetentionEndsAt, legalHold: false, collectionIndex: 0, restoreGeneration: 0,
           createdAt: at, updatedAt: at, schemaVersion: 1
         };
         const inserted = await cases.insertOne(document, { session });
@@ -528,7 +528,14 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (caseChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
           const metadata = { deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
           await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.completed", metadata, session: finalizeSession });
-          await audit.recordEvent({ eventType: "tenant.retention.completed", tenantId: tenant, payload: metadata, dedupeKey: "retention-complete:" + lifecycleKey, session: finalizeSession });
+          const restoreGeneration = Number.isInteger(currentCase.restoreGeneration) ? currentCase.restoreGeneration : 0;
+          await audit.recordEvent({
+            eventType: "tenant.retention.completed",
+            tenantId: tenant,
+            payload: metadata,
+            dedupeKey: "retention-complete:" + lifecycleKey + ":" + restoreGeneration,
+            session: finalizeSession
+          });
           outcome = { state: "deleted", deletedCount: 0, completed: true, backupRetentionEndsAt };
         });
       } finally {
@@ -785,14 +792,33 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               backupRetentionEndsAt: tombstone.backupRetentionEndsAt,
               legalHold: false,
               collectionIndex: 0,
+              restoreGeneration: 1,
               createdAt: tombstone.deletedAt,
               updatedAt: at,
               schemaVersion: 1
             }, { session });
           } else {
+            const canResumeExistingPurge =
+              existingTenant?.status === "suspended" &&
+              ["deleting", "finalizing"].includes(existingCase.state) &&
+              !(existingCase.state === "finalizing" && remaining > 0);
+            const restoreGeneration = (Number.isInteger(existingCase.restoreGeneration) ? existingCase.restoreGeneration : 0) +
+              (canResumeExistingPurge ? 0 : 1);
+            const set = {
+              state: canResumeExistingPurge ? existingCase.state : "deleting",
+              collectionIndex: canResumeExistingPurge ? existingCase.collectionIndex ?? 0 : 0,
+              retentionEndsAt: new Date(0),
+              updatedAt: at,
+              restoreReconciledAt: at,
+              restoreGeneration
+            };
+            const update = { $set: set };
+            if (!canResumeExistingPurge) {
+              update.$unset = { mediaDeletionPending: "", deletionFinalizationStartedAt: "" };
+            }
             const changed = await cases.updateOne(
               { _id: existingCase._id, tenantId: tenant, legalHold: { $ne: true } },
-              { $set: { state: "deleting", collectionIndex: 0, retentionEndsAt: new Date(0), updatedAt: at, restoreReconciledAt: at } },
+              update,
               { session }
             );
             if (changed.modifiedCount !== 1) throw new Error("legal_hold_blocks_restore_reconciliation");
