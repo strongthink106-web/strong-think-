@@ -349,7 +349,7 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   assert.deepEqual(tenantBackup.tenantIdsIncluded, [String(tenantA)]);
   assert.equal(tenantBackup.partitionKind, "tenant");
   const tenantKey = [...objectStore.keys()].find((key) => key.endsWith(tenantBackup.backupRef + ".jsonl.gz"));
-  const tenantRecords = gunzipSync(objectStore.get(tenantKey)).toString("utf8").trim().split("\\n").map((line) => JSON.parse(line));
+  const tenantRecords = gunzipSync(objectStore.get(tenantKey)).toString("utf8").trim().split("\n").map((line) => JSON.parse(line));
   const tenantProducts = tenantRecords.filter((item) => item.kind === "document" && item.collection === "products");
   assert.equal(tenantProducts.length, 1);
   assert.equal(tenantProducts[0].document.productKey, "a-product");
@@ -359,7 +359,7 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   assert.deepEqual(platformBackup.tenantIdsIncluded, []);
   assert.equal(platformBackup.partitionKind, "platform");
   const platformKey = [...objectStore.keys()].find((key) => key.endsWith(platformBackup.backupRef + ".jsonl.gz"));
-  const platformRecords = gunzipSync(objectStore.get(platformKey)).toString("utf8").trim().split("\\n").map((line) => JSON.parse(line));
+  const platformRecords = gunzipSync(objectStore.get(platformKey)).toString("utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "tenants"), false);
   assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "products"), false);
   assert.equal(platformRecords.some((item) => item.kind === "document" && item.collection === "audit_logs" && item.document.action === "tenant-a"), false);
