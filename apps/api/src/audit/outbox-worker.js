@@ -22,6 +22,7 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
   if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) throw new TypeError("Invalid workerId");
   if (!log || typeof log.info !== "function" || typeof log.warn !== "function") throw new TypeError("Outbox worker requires a logger");
   if (!Number.isInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 300_000) throw new TypeError("leaseMs must be 5s–5m");
+  if (writeGate !== undefined && (!writeGate || typeof writeGate.enterWrite !== "function")) throw new TypeError("writeGate must implement enterWrite");
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 100 || pollIntervalMs > 60_000) throw new TypeError("pollIntervalMs must be 100ms–60s");
   heartbeatIntervalMs ??= Math.max(500, Math.floor(leaseMs / 3));
   if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 500 || heartbeatIntervalMs >= leaseMs) throw new TypeError("heartbeatIntervalMs must be below the lease duration");
