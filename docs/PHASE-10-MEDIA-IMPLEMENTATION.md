@@ -15,7 +15,11 @@ This work starts Phase 10 on `production-foundation-audit`. It does not merge to
 - Added upload cleanup on partial object-storage failure, tenant-scoped media listing/deletion, usage reporting and usage counter updates.
 - Added the `media_usage` MongoDB collection with a unique tenant index.
 - Added `media_usage` to tenant-partitioned backup and tenant retention purge scope so quota records follow their tenant's data lifecycle.
-- Added unit tests for binary-signature validation, upload and quota accounting, image-count enforcement, video-duration enforcement, and cross-tenant list/delete isolation.
+- Added virtual unit tests for binary-signature validation, tenant-prefixed uploads, quota accounting, image-count enforcement, concurrent quota races, video-duration enforcement, unsafe processor output rejection, cross-tenant list/delete isolation, transactional deletion accounting, deletion retry after object-storage failure, and cleanup after partial multi-object upload failure.
+
+## Virtual test coverage added (execution status is separate)
+
+The test suite now includes deterministic in-memory MongoDB/Object Storage doubles for the media service. These are virtual tests only: they do not contact Atlas, R2, email, or production infrastructure. The test source has been added to the repository's normal Node test discovery and syntax-check script. Because GitHub Actions runner provisioning is currently failing before jobs are allocated, these tests have not yet been executed by CI and are not marked passed.
 
 ## Not yet implemented / blocked
 
@@ -24,14 +28,14 @@ This work starts Phase 10 on `production-foundation-audit`. It does not merge to
 - HTTP upload/download endpoints and authenticated media delivery are not yet connected to the service.
 - R2 credentials and a real bucket are not configured; no live R2 upload/download roundtrip has been performed.
 - Upload/download size limits, storage thresholds and email/dashboard notices still need end-to-end integration.
-- Automated tests cannot currently be verified through GitHub Actions because runner provisioning fails before jobs start. Latest observed run: 48829642877 (startup_failure, zero jobs). A test that has not executed is not marked passed.
+- Automated tests cannot currently be verified through GitHub Actions because runner provisioning fails before jobs start. Latest observed run at the time of this update: CI execution remains unavailable because runner provisioning fails before jobs are allocated; check the branch's latest workflow run for current state. A test that has not executed is not marked passed.
 
 ## Current status
 
 | Area | Status |
 |---|---|
 | Tenant-scoped media service foundation | Implemented |
-| Plan quota model and atomic reservations | Implemented; automated execution pending |
+| Plan quota model and atomic reservations | Implemented; virtual test source added, execution pending |
 | MIME/signature and video-duration gates | Implemented; processor adapter required |
 | MongoDB media usage schema/index | Implemented in code; live Atlas migration not run |
 | Backup/retention classification for quota records | Implemented in code; restore/purge acceptance pending |
