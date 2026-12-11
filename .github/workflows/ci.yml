@@ -54,7 +54,7 @@ jobs:
           import { randomUUID } from "node:crypto";
           const uri = process.env.MONGODB_TEST_URI;
           const parsed = new URL(uri);
-          const databaseName = "stm_ci_access_probe_" + randomUUID().replaceAll("-", "");
+          const databaseName = "stci_" + randomUUID().replaceAll("-", "");
           console.log(JSON.stringify({
             host: parsed.host,
             databaseInUri: parsed.pathname.slice(1) || null,
