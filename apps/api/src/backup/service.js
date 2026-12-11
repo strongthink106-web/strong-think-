@@ -73,6 +73,19 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (marker) throw new Error("legal_hold_marker_reconciliation_required");
   }
 
+  async function assertTenantBackupRetentionElapsed(tenantIds, at, session) {
+    if (!Array.isArray(tenantIds) || tenantIds.length === 0) return;
+    const retained = await retentionCases.findOne({
+      tenantId: { $in: tenantIds },
+      state: { $in: ["retaining", "deleting", "finalizing", "deleted"] },
+      backupRetentionEndsAt: { $gt: at }
+    }, {
+      ...(session ? { session } : {}),
+      projection: { _id: 1, tenantId: 1, backupRetentionEndsAt: 1 }
+    });
+    if (retained) throw new Error("backup_retention_window_active");
+  }
+
   async function register({ provider, backupRef, databaseName, tenantIdsIncluded, collectionCounts = {}, indexNames = {}, collectionDigests = {}, createdAt = now(), expiresAt }) {
     if (provider !== "mongodb-atlas" && provider !== "logical-archive") throw new TypeError("Unsupported backup provider");
     if (typeof backupRef !== "string" || !SAFE_REF.test(backupRef)) throw new TypeError("backupRef must be an opaque provider reference");
@@ -193,6 +206,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
           state: { $in: ["retaining", "deleting"] }
         }, { session, projection: { _id: 1, tenantId: 1 } });
         if (held) throw new Error("legal_hold_blocks_backup_expiry");
+        await assertTenantBackupRetentionElapsed(manifest.tenantIdsIncluded, at, session);
         const result = await manifests.updateOne(
           { _id: manifest._id, state: manifest.state, expiresAt: { $lte: at }, legalHoldFence: manifest.legalHoldFence ?? 0 },
           { $set: { state: "expiry_eligible", expiryEligibleAt: at } },
@@ -249,6 +263,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
           state: { $in: ["retaining", "deleting"] }
         }, { session: claimSession, projection: { _id: 1 } });
         if (held) throw new Error("legal_hold_blocks_backup_expiry");
+        await assertTenantBackupRetentionElapsed(manifest.tenantIdsIncluded ?? [], at, claimSession);
         const changed = await manifests.updateOne(
           {
             _id: manifest._id,
