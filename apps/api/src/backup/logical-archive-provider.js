@@ -77,6 +77,13 @@ function stableDigest(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+function withoutDefaultDatabase(uri) {
+  const parsed = new URL(uri);
+  parsed.pathname = "/";
+  parsed.searchParams.delete("directConnection");
+  return parsed.toString();
+}
+
 export function createLogicalArchiveProvider({
   mongoUri,
   databaseName,
@@ -88,6 +95,7 @@ export function createLogicalArchiveProvider({
   runCommand = runTool
 }) {
   if (typeof mongoUri !== "string" || !mongoUri.startsWith("mongodb")) throw new TypeError("A MongoDB URI is required");
+  const toolMongoUri = withoutDefaultDatabase(mongoUri);
   if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
   if (!db || typeof db.collection !== "function") throw new TypeError("A connected MongoDB database is required");
   if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" || typeof storage.deleteObject !== "function") {
@@ -115,7 +123,7 @@ export function createLogicalArchiveProvider({
       directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
       const archivePath = path.join(directory, "mastermind.archive.gz");
       const mongoConfigPath = path.join(directory, "mongo-tools.yaml");
-      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\n", { flag: "wx", mode: 0o600 });
+      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(toolMongoUri) + "\n", { flag: "wx", mode: 0o600 });
       await chmod(mongoConfigPath, 0o600);
       const createdAt = now();
       if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
@@ -240,7 +248,7 @@ export function createLogicalArchiveProvider({
     let connected = false;
     let targetCreated = false;
     try {
-      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(mongoUri) + "\n", { flag: "wx", mode: 0o600 });
+      await writeFile(mongoConfigPath, "uri: " + JSON.stringify(toolMongoUri) + "\n", { flag: "wx", mode: 0o600 });
       await chmod(mongoConfigPath, 0o600);
       await pipeline(object.body, createWriteStream(archivePath, { flags: "wx" }));
       const archiveChecksum = await hashFile(archivePath);
