@@ -13,7 +13,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
   skip: !uri
 }, async () => {
   const suffix = randomUUID().replaceAll("-", "");
-  const databaseName = "phase9_retention_" + suffix;
+  const databaseName = "p9_" + suffix.slice(0, 32);
   const client = new MongoClient(uri, {
     appName: "strong-think-phase9-retention-acceptance",
     serverSelectionTimeoutMS: 10_000,
