@@ -190,7 +190,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             { session }
           );
           if (holdChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
-          await audit.append({ actorType: "system", tenantId: tenant, action: held ? "tenant.legal_hold.placed" : "tenant.legal_hold.released", metadata: { reasonCode, lifecycleKey }, session });
+          await audit.append({ actorType: "system", tenantId: tenant, action: held ? "tenant.legal_hold.placed" : "tenant.legal_hold.released", metadata: { reasonCode }, session });
         });
       } finally { await session.endSession(); }
     } catch (error) {
@@ -233,7 +233,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         );
         if (changed.modifiedCount !== 1) throw new Error("tenant_not_suspended");
         await cases.updateOne({ _id: record._id, state: "retaining" }, { $set: { state: "cancelled", cancelledAt: at, cancellationReasonCode: reasonCode, updatedAt: at } }, { session });
-        const metadata = { lifecycleKey, reasonCode };
+        const metadata = { reasonCode };
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.cancelled", metadata, session });
         await audit.recordEvent({ eventType: "tenant.retention.cancelled", tenantId: tenant, payload: metadata, dedupeKey: "retention-cancel:" + lifecycleKey, session });
       });
@@ -399,7 +399,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               deletedCount += removed.deletedCount;
             }
           }
-          await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { lifecycleKey, collectionIndex: index, deletedCount, retainedCount }, session });
+          await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { collectionIndex: index, deletedCount, retainedCount }, session });
           if (!hasMore) {
             await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
           }
@@ -409,7 +409,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
 
         const filter = { ...batchFilter, _id: { $in: batchIds.map((item) => item._id) } };
         const deleted = await collection.deleteMany(filter, { session });
-        await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { lifecycleKey, collectionIndex: index, deletedCount: deleted.deletedCount }, session });
+        await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.batch_deleted", metadata: { collectionIndex: index, deletedCount: deleted.deletedCount }, session });
         if (!hasMore) {
           await cases.updateOne({ _id: record._id, legalHold: false, collectionIndex: index }, { $inc: { collectionIndex: 1 }, $set: { updatedAt: at } }, { session });
         }
@@ -475,7 +475,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             actorType: "system",
             tenantId: tenant,
             action: "tenant.retention.batch_deleted",
-            metadata: { lifecycleKey, collectionIndex: PURGE_COLLECTIONS.indexOf("media_assets"), deletedCount: removed.deletedCount },
+            metadata: { collectionIndex: PURGE_COLLECTIONS.indexOf("media_assets"), deletedCount: removed.deletedCount },
             session: mediaSession
           });
           outcome = { state: "deleting", collection: "media_assets", deletedCount: removed.deletedCount, completed: false };
@@ -526,7 +526,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             { session: finalizeSession }
           );
           if (caseChanged.modifiedCount !== 1) throw new Error("retention_case_state_changed");
-          const metadata = { lifecycleKey, deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
+          const metadata = { deletedCollections: PURGE_COLLECTIONS.length, backupRetentionDays: 30 };
           await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.completed", metadata, session: finalizeSession });
           await audit.recordEvent({ eventType: "tenant.retention.completed", tenantId: tenant, payload: metadata, dedupeKey: "retention-complete:" + lifecycleKey, session: finalizeSession });
           outcome = { state: "deleted", deletedCount: 0, completed: true, backupRetentionEndsAt };
@@ -586,7 +586,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
                   actorType: "system",
                   tenantId: tenant,
                   action: "tenant.legal_hold.released_reconciled",
-                  metadata: { lifecycleKey: marker.lifecycleKey, reasonCode: marker.reasonCode },
+                  metadata: { reasonCode: marker.reasonCode },
                   session: releaseSession
                 });
               }
@@ -705,7 +705,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               actorType: "system",
               tenantId: tenant,
               action: "tenant.legal_hold.reconciled",
-              metadata: { lifecycleKey: marker.lifecycleKey, reasonCode: marker.reasonCode },
+              metadata: { reasonCode: marker.reasonCode },
               session: holdSession
             });
           }
