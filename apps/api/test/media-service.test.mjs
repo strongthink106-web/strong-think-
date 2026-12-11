@@ -10,7 +10,7 @@ function fixture({ usage = {}, processor } = {}) {
   const db = { collection(name) {
     if (name === "media_usage") return {
       updateOne: async (filter, update) => {
-        if (update.$setOnInsert) Object.assign(state, update.$setOnInsert);
+        if (update.$setOnInsert) for (const [key, value] of Object.entries(update.$setOnInsert)) if (state[key] === undefined) state[key] = value;
         if (update.$inc) for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
         return { matchedCount: 1 };
       },
