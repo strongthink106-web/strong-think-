@@ -1431,9 +1431,11 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
     assert.deepEqual(await backup.recordRestoreVerification({ backupRef, restoreCheckId: "phase9-restore-check", isolatedDatabaseName: "phase9_restore_sandbox", at }), { state: "restore_verified" });
 
     await db.collection("retention_cases").updateOne({ tenantId: renewalTenantId, lifecycleKey: renewalKey }, { $set: { legalHold: true, state: "retaining" } });
-    assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: expiresAt }), { state: "expiry_eligible" });
-    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: expiresAt }), { state: "deleted", duplicate: false });
-    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: expiresAt }), { state: "deleted", duplicate: true });
+    await assert.rejects(backup.markExpiryEligible({ backupRef, at: expiresAt }), /backup_retention_window_active/);
+    const backupRetentionElapsedAt = new Date(restoredCompletedCase.backupRetentionEndsAt.getTime() + 1);
+    assert.deepEqual(await backup.markExpiryEligible({ backupRef, at: backupRetentionElapsedAt }), { state: "expiry_eligible" });
+    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: backupRetentionElapsedAt }), { state: "deleted", duplicate: false });
+    assert.deepEqual(await backup.deleteExpiredBackup({ backupRef, at: backupRetentionElapsedAt }), { state: "deleted", duplicate: true });
 
     const heldBackupRef = "phase9-held-backup-" + renewalTenantId.toHexString();
     const heldBackupInput = { ...backupInput, backupRef: heldBackupRef, tenantIdsIncluded: [renewalTenantId] };
