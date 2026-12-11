@@ -16,7 +16,7 @@ const SAFE_TENANT = /^[a-f0-9]{24}$/i;
 const TENANT_COLLECTIONS = Object.freeze([
   "memberships", "stores", "store_settings", "theme_configs", "products", "categories",
   "inventory", "stock_movements", "customers", "orders", "subscriptions", "payment_records",
-  "integrations", "sync_jobs", "media_assets", "audit_logs", "outbox_events",
+  "integrations", "sync_jobs", "media_assets", "media_usage", "audit_logs", "outbox_events",
   "background_jobs", "retention_cases"
 ]);
 const PLATFORM_COLLECTIONS = Object.freeze(["users", "themes", "owner_mfa", "backup_manifests"]);
