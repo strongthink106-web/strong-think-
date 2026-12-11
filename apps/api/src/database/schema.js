@@ -198,6 +198,23 @@ const definitions = {
     },
     additionalProperties: true
   },
+  runtime_locks: {
+    bsonType: "object",
+    required: ["_id", "state", "activeWrites", "createdAt", "updatedAt", "schemaVersion"],
+    properties: {
+      _id: string,
+      state: string,
+      activeWrites: { bsonType: "int", minimum: 0 },
+      pauseToken: string,
+      pausedAt: date,
+      ownerToken: string,
+      leaseUntil: date,
+      createdAt: date,
+      updatedAt: date,
+      schemaVersion: { bsonType: "int", minimum: 1 }
+    },
+    additionalProperties: true
+  },
   backup_manifests: {
     bsonType: "object",
     required: ["provider", "backupRef", "databaseName", "tenantIdsIncluded", "collectionCounts", "indexNames", "collectionDigests", "state", "createdAt", "expiresAt", "schemaVersion"],
@@ -327,6 +344,9 @@ const indexes = {
     { key: { tenantId: 1, lifecycleKey: 1 }, name: "uq_retention_tenant_lifecycle", unique: true },
     { key: { state: 1, retentionEndsAt: 1 }, name: "ix_retention_state_deadline" },
     { key: { tenantId: 1, legalHold: 1, state: 1 }, name: "ix_retention_tenant_hold_state" }
+  ],
+  runtime_locks: [
+    { key: { leaseUntil: 1 }, name: "ix_runtime_locks_lease_until", sparse: true }
   ],
   backup_manifests: [
     { key: { provider: 1, backupRef: 1 }, name: "uq_backup_provider_reference", unique: true },

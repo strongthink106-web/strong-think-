@@ -1,4 +1,4 @@
-export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs }) {
+export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs = 1_000, heartbeatIntervalMs, writeGate }) {
   if (!queue || !handlers || typeof handlers !== "object" || Array.isArray(handlers)) {
     throw new TypeError("Job worker requires a queue and handler registry");
   }
@@ -28,6 +28,16 @@ export function createJobWorker({ queue, handlers, workerId, log, pollIntervalMs
   let inFlight = Promise.resolve();
 
   async function runOne() {
+    const releaseWrite = writeGate ? await writeGate.enterWrite() : null;
+    if (writeGate && typeof releaseWrite !== "function") return false;
+    try {
+      return await runOneWithWriteLease();
+    } finally {
+      await releaseWrite?.();
+    }
+  }
+
+  async function runOneWithWriteLease() {
     const job = await queue.claimNext({ workerId });
     if (!job) return false;
     const handler = registry.get(job.jobType);

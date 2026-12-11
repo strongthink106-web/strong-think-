@@ -9,6 +9,7 @@ import { createSmtpMailer } from "./auth/smtp-mailer.js";
 import { createTenantService, TenantError } from "./tenants/service.js";
 import { createOwnerSecurityService, OwnerSecurityError } from "./owner/security.js";
 import { createRetentionRuntime } from "./retention/runtime.js";
+import { createDatabaseWriteGate } from "./backup/write-gate.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -20,10 +21,17 @@ let authService = null;
 let tenantService = null;
 let ownerSecurityService = null;
 let retentionRuntime = null;
+let writeGate = null;
 let retentionReady = false;
 let backupReady = false;
 const readiness = async () => {
   const checks = await database.readiness();
+  if (writeGate) {
+    const gate = await writeGate.status();
+    checks.writeGate = gate.ready ? "ok" : "unavailable";
+  } else {
+    checks.writeGate = "unavailable";
+  }
   if (config.appEnv === "production") {
     checks.retention = retentionReady ? "ok" : "unavailable";
     checks.backup = backupReady ? "ok" : "unavailable";
@@ -60,7 +68,10 @@ const server = createApp({
   readiness,
   auth,
   tenants,
-  ownerSecurity
+  ownerSecurity,
+  writeGate: {
+    enterWrite: (...args) => writeGate ? writeGate.enterWrite(...args) : Promise.resolve(null)
+  }
 });
 
 server.requestTimeout = config.requestTimeoutMs;
@@ -79,6 +90,8 @@ server.listen(config.port, config.host, () => {
     database.connect()
       .then(async (db) => {
         const result = await ensureDatabaseSchema(db);
+        writeGate = createDatabaseWriteGate({ db });
+        await writeGate.initialize();
         database.markSchemaReady();
         tenantService = createTenantService({ db, platformBaseDomain: config.platformBaseDomain });
         if (config.ownerEmails.length) {
@@ -110,7 +123,8 @@ server.listen(config.port, config.host, () => {
             db,
             r2Config: config.r2,
             log: logger,
-            workerId: "stm-retention-" + process.pid
+            workerId: "stm-retention-" + process.pid,
+            writeGate
           });
           const purgeActivationApproved = config.retentionPurgeEnabled && backupReady;
           const retentionStart = await retentionRuntime.start({ enablePurge: purgeActivationApproved });

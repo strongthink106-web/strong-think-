@@ -109,7 +109,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
   return Object.freeze(registry);
 }
 
-export function createRetentionRuntime({ db, r2Config, log, workerId, now = () => new Date(), pollIntervalMs = 1_000 }) {
+export function createRetentionRuntime({ db, r2Config, log, workerId, now = () => new Date(), pollIntervalMs = 1_000, writeGate }) {
   if (!r2Config) throw new Error("r2_storage_configuration_required");
   if (!log) throw new TypeError("Retention runtime requires a logger");
   const storage = createR2ObjectStorage(r2Config);
@@ -118,7 +118,7 @@ export function createRetentionRuntime({ db, r2Config, log, workerId, now = () =
   const retention = createRetentionService({ db, now, tombstoneStore, deleteMediaObjects });
   const queue = createJobQueue({ db, now });
   const handlers = createRetentionJobHandlers({ db, queue, retention, now });
-  const worker = createJobWorker({ queue, handlers, workerId, log, pollIntervalMs });
+  const worker = createJobWorker({ queue, handlers, workerId, log, pollIntervalMs, writeGate });
   let started = false;
   let workerStarted = false;
 

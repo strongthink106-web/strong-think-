@@ -101,13 +101,37 @@ function readOwnerSessionCookie(request) {
   return readCookie(request, "__Host-stm_owner_session");
 }
 
-export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants, ownerSecurity }) {
+export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants, ownerSecurity, writeGate }) {
   if (!config || !log) throw new TypeError("createApp requires validated config and a logger");
 
   return createServer(async (request, response) => {
     const requestId = randomUUID();
     applySecurityHeaders(response, requestId);
     response.setHeader("connection", "close");
+
+    if (writeGate && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method ?? "")) {
+      let releaseWrite;
+      try {
+        releaseWrite = await writeGate.enterWrite();
+      } catch {
+        sendJson(response, 503, { error: "platform_write_gate_unavailable", requestId }, { "retry-after": "30" });
+        return;
+      }
+      if (typeof releaseWrite !== "function") {
+        sendJson(response, 503, { error: "platform_maintenance", requestId }, { "retry-after": "30" });
+        return;
+      }
+      let released = false;
+      const releaseOnce = () => {
+        if (released) return;
+        released = true;
+        Promise.resolve(releaseWrite()).catch(() => {
+          log.error("Platform write-gate lease release failed", { requestId });
+        });
+      };
+      response.once("finish", releaseOnce);
+      response.once("close", releaseOnce);
+    }
 
     const origin = request.headers.origin;
     if (origin) {
