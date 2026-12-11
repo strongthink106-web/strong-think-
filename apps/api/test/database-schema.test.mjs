@@ -1407,10 +1407,21 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       verifyRestore: async ({ backupRef: sourceBackupRef, targetDatabaseName }) => ({
         passed: true, sourceBackupRef, targetDatabaseName, collectionCount: 3, integrityDigest: "b".repeat(64)
       }),
-      deleteProviderBackup: async () => ({ deleted: true })
+      deleteProviderBackup: async () => ({ deleted: true }),
+      listLegalHolds: async () => []
     });
     const expiresAt = new Date(at.getTime() + 30 * 24 * 60 * 60 * 1000);
-    const backupInput = { provider: "logical-archive", backupRef, databaseName: testDatabaseName, tenantIdsIncluded: [tenantId], createdAt: at, expiresAt };
+    const backupInput = {
+      provider: "logical-archive",
+      backupRef,
+      databaseName: testDatabaseName,
+      tenantIdsIncluded: [tenantId],
+      collectionCounts: { tenants: 1 },
+      indexNames: { tenants: ["_id_"] },
+      collectionDigests: { tenants: "d".repeat(64) },
+      createdAt: at,
+      expiresAt
+    };
     assert.equal((await backup.register(backupInput)).duplicate, false);
     assert.equal((await backup.register(backupInput)).duplicate, true);
     await assert.rejects(backup.register({ ...backupInput, backupRef: backupRef + "-too-long", expiresAt: new Date(at.getTime() + 31 * 24 * 60 * 60 * 1000) }), /not exceed 30 days/);
