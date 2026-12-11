@@ -40,8 +40,26 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       if (existing && existing.lifecycleKey !== entry.lifecycleKey) {
         throw new Error("tombstone_conflict");
       }
+      const retainedMediaObjectKeys = [...new Set([
+        ...(existing?.retainedMediaObjectKeys ?? []),
+        ...(entry.retainedMediaObjectKeys ?? [])
+      ])];
+      const backupRetentionEndsAt = new Date(Math.max(
+        existing?.backupRetentionEndsAt?.getTime?.() ?? 0,
+        entry.backupRetentionEndsAt.getTime()
+      ));
       if (!existing || entry.deletedAt.getTime() >= existing.deletedAt.getTime()) {
-        tombstones.set(entry.tenantId, structuredClone(entry));
+        tombstones.set(entry.tenantId, {
+          ...structuredClone(entry),
+          backupRetentionEndsAt,
+          retainedMediaObjectKeys
+        });
+      } else {
+        tombstones.set(entry.tenantId, {
+          ...existing,
+          backupRetentionEndsAt,
+          retainedMediaObjectKeys
+        });
       }
       return { recorded: true };
     },
