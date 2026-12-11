@@ -302,7 +302,12 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(tombstones.get(String(tenantA)).backupRetentionEndsAt.getTime(), purgeAt.getTime() + 30 * DAY);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA, jobType: "probe.cleanup" }), 0);
     assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 1);
-    assert.equal((await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey })).state, "deleted");
+    const firstCompletedCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
+    assert.equal(firstCompletedCase.state, "deleted");
+    assert.equal(firstCompletedCase.restoreGeneration, 0);
+    assert.equal((await db.collection("outbox_events").findOne({
+      tenantId: tenantA, eventType: "tenant.retention.completed"
+    })).dedupeKey, "retention-complete:" + lifecycleKey + ":0");
     const duplicatePurge = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
     assert.equal(duplicatePurge.completed, true);
     assert.equal(duplicatePurge.duplicate, true, "duplicate worker delivery after completion must be idempotent");
@@ -321,8 +326,17 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(reconciliation.reconciled, 1);
     assert.equal((await db.collection("tenants").findOne({ _id: tenantA })).status, "deleted");
     assert.equal(await db.collection("products").countDocuments({ tenantId: tenantA }), 0);
+    const reconciledCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
+    assert.equal(reconciledCase.restoreGeneration, 1);
+    assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 2);
+    const restoreCompletionEvent = await db.collection("outbox_events").findOne({
+      tenantId: tenantA, eventType: "tenant.retention.completed", dedupeKey: "retention-complete:" + lifecycleKey + ":1"
+    });
+    assert.ok(restoreCompletionEvent);
     const repeatReconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 2), maxBatchesPerTenant: 200 });
     assert.ok(repeatReconciliation.alreadyConsistent >= 1, "retention completion outbox events must not trigger endless purge reconciliation");
+    assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 2,
+      "repeated reconciliation must not emit duplicate completion events");
 
     // Backup manifest lifecycle uses real Atlas collections and transaction-capable DB,
     // while provider verification/deletion are explicit test adapters.
