@@ -24,11 +24,20 @@ try {
     .filter((name) => disposableDatabasePatterns.some((pattern) => pattern.test(name)))
     .sort();
 
+  if (targets.length > 100) throw new Error("Refusing to clean more than 100 disposable test databases in one run");
+  let collectionsRemoved = 0;
   for (const databaseName of targets) {
-    await client.db(databaseName).dropDatabase();
-    console.log("Removed abandoned disposable test database:", databaseName);
+    const db = client.db(databaseName);
+    const collections = await db.listCollections({}, { nameOnly: true }).toArray();
+    for (const { name } of collections) {
+      await db.collection(name).drop().catch((error) => {
+        if (error?.codeName !== "NamespaceNotFound" && error?.code !== 26) throw error;
+      });
+      collectionsRemoved += 1;
+    }
+    console.log("Cleared abandoned disposable test database:", databaseName, "collections:", collections.length);
   }
-  console.log(JSON.stringify({ cleanup: "passed", databasesRemoved: targets.length }));
+  console.log(JSON.stringify({ cleanup: "passed", databasesScanned: targets.length, collectionsRemoved }));
 } finally {
   await client.close().catch(() => {});
 }
