@@ -25,9 +25,9 @@ function runTool(command, args) {
       if (code === 0) resolve();
       else {
         const safeDiagnostic = stderr
-          .replace(/mongodb(?:\\+srv)?:\\/\\/[^\\s"'<>]+/gi, "[REDACTED_MONGODB_URI]")
-          .replace(/(password|passwd|pwd|username|user)\\s*[:=]\\s*("[^"]*"|'[^']*'|[^\\s,]+)/gi, "$1=[REDACTED]")
-          .replace(/\\s+/g, " ")
+          .replace(/mongodb(?:\+srv)?:\/\/[^\s"'<>]+/gi, "[REDACTED_MONGODB_URI]")
+          .replace(/(password|passwd|pwd|username|user)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,]+)/gi, "$1=[REDACTED]")
+          .replace(/\s+/g, " ")
           .trim()
           .slice(-220);
         const category = /authentication|not authorized|unauthorized/i.test(stderr)
