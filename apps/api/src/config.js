@@ -110,8 +110,8 @@ export function loadConfig(env = process.env) {
   if (appEnv === "production" && !databaseName) {
     throw new Error("MONGODB_DB_NAME is required in production; refusing to use an implicit database");
   }
-  if (databaseName && !/^[a-zA-Z0-9_-]{1,64}$/.test(databaseName)) {
-    throw new Error("MONGODB_DB_NAME must be 1-64 letters, numbers, underscores or hyphens");
+  if (databaseName && !/^[a-zA-Z0-9_-]{1,38}$/.test(databaseName)) {
+    throw new Error("MONGODB_DB_NAME must be 1-38 letters, numbers, underscores or hyphens");
   }
 
   const ownerEmails = String(env.OWNER_EMAILS ?? "")
