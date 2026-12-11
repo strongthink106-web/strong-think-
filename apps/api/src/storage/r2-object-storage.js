@@ -109,6 +109,22 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
     return { found: true, body: Readable.fromWeb(response.body), contentLength: Number(response.headers.get("content-length") ?? 0), etag: response.headers.get("etag") ?? null };
   }
 
+  async function headObject({ key }) {
+    const response = await request("HEAD", key);
+    if (response.status === 404) return { found: false };
+    if (!response.ok) throw new Error("r2_head_object_failed");
+    return {
+      found: true,
+      etag: response.headers.get("etag") ?? null,
+      contentLength: Number(response.headers.get("content-length") ?? 0),
+      metadata: {
+        sha256: response.headers.get("x-amz-meta-sha256") ?? null,
+        backupRef: response.headers.get("x-amz-meta-backup-ref") ?? null,
+        databaseName: response.headers.get("x-amz-meta-database-name") ?? null
+      }
+    };
+  }
+
   async function deleteObject({ key }) {
     const response = await request("DELETE", key);
     if (response.status === 404) return { deleted: false, alreadyAbsent: true };
@@ -127,5 +143,5 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
     return { keys, nextContinuationToken: truncated ? next : null };
   }
 
-  return Object.freeze({ putObject, getObject, deleteObject, listObjects });
+  return Object.freeze({ putObject, getObject, headObject, deleteObject, listObjects });
 }

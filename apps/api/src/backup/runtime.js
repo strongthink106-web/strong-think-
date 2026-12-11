@@ -51,6 +51,8 @@ export function createBackupRuntime({
   let heartbeatTimer = null;
   let lastSuccessfulAt = null;
   let lastBackupRef = null;
+  let lastChecksum = null;
+  let lastObjectCheckAt = null;
   let nextBackupAt = null;
   let notifiedBackupRef = null;
 
@@ -151,6 +153,8 @@ export function createBackupRuntime({
     const verifiedAt = currentTime();
     lastSuccessfulAt = snapshot.createdAt;
     lastBackupRef = snapshot.backupRef;
+    lastChecksum = snapshot.checksum;
+    lastObjectCheckAt = verifiedAt;
     ready = true;
     nextBackupAt = new Date(snapshot.createdAt.getTime() + backupIntervalMs);
     await persistSchedulerState({ lastBackupAt: snapshot.createdAt, lastBackupVerifiedAt: verifiedAt, lastBackupRef: snapshot.backupRef, nextBackupAt });
@@ -166,17 +170,19 @@ export function createBackupRuntime({
     const latest = await manifests.find({ state: "restore_verified", expiresAt: { $gt: at } }, { sort: { createdAt: -1 }, limit: 1 }).toArray();
     const manifest = latest[0];
     if (!manifest || !validDate(manifest.createdAt) || !validDate(manifest.restoreVerifiedAt) || typeof manifest.checksum !== "string") {
-      ready = false; lastSuccessfulAt = null; lastBackupRef = null; return false;
+      ready = false; lastSuccessfulAt = null; lastBackupRef = null; lastChecksum = null; return false;
     }
     const age = at.getTime() - manifest.createdAt.getTime();
     if (age < 0 || age > backupIntervalMs + 60 * 60 * 1000) {
-      ready = false; lastSuccessfulAt = manifest.createdAt; lastBackupRef = manifest.backupRef; return false;
+      ready = false; lastSuccessfulAt = manifest.createdAt; lastBackupRef = manifest.backupRef; lastChecksum = manifest.checksum; return false;
     }
     const evidence = await provider.verifyBackup({ backupRef: manifest.backupRef, databaseName: manifest.databaseName });
     if (evidence?.exists !== true || evidence.checksum !== manifest.checksum) {
-      ready = false; lastSuccessfulAt = null; lastBackupRef = null; return false;
+      ready = false; lastSuccessfulAt = null; lastBackupRef = null; lastChecksum = null; return false;
     }
     ready = true; lastSuccessfulAt = manifest.createdAt; lastBackupRef = manifest.backupRef;
+    lastChecksum = manifest.checksum;
+    lastObjectCheckAt = at;
     nextBackupAt = new Date(manifest.createdAt.getTime() + backupIntervalMs);
     await notifyBackupReady();
     return true;
@@ -231,6 +237,19 @@ export function createBackupRuntime({
       await renewLease();
       await provider.checkTools();
       const at = currentTime();
+      if (ready && lastBackupRef && lastChecksum &&
+          (!validDate(lastObjectCheckAt) || at.getTime() - lastObjectCheckAt.getTime() >= 5 * 60 * 1000)) {
+        try {
+          const presence = await provider.verifyBackupPresence({ backupRef: lastBackupRef, databaseName, expectedChecksum: lastChecksum });
+          lastObjectCheckAt = at;
+          if (presence.exists !== true || presence.checksumMatches !== true) {
+            ready = false; lastSuccessfulAt = null; lastBackupRef = null; lastChecksum = null;
+          }
+        } catch (error) {
+          ready = false; lastSuccessfulAt = null; lastBackupRef = null; lastChecksum = null;
+          throw error;
+        }
+      }
       const schedulerState = await locks.findOne({ _id: SCHEDULER_LOCK_ID, ownerToken: token });
       const shouldRefresh = !ready || !validDate(lastSuccessfulAt) || at.getTime() - lastSuccessfulAt.getTime() > backupIntervalMs + 60 * 60 * 1000;
       const latestValid = shouldRefresh ? await refreshLatestVerifiedBackup() : ready;

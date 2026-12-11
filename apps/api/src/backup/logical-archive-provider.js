@@ -98,6 +98,7 @@ export function createLogicalArchiveProvider({
       if (typeof releaseWrites.assertOwned === "function") await releaseWrites.assertOwned();
     };
     let directory;
+    let writesReleased = false;
     try {
       directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
       const archivePath = path.join(directory, "mastermind.archive.gz");
@@ -128,6 +129,9 @@ export function createLogicalArchiveProvider({
       const archiveInfo = await stat(archivePath);
       if (!archiveInfo.size) throw new Error("backup_archive_empty");
       const checksum = await hashFile(archivePath);
+      await assertWritesPaused();
+      await releaseWrites();
+      writesReleased = true;
       const backupRef = "logical-archive-" + createdAt.getTime() + "-" + randomUUID();
       const key = objectKey(prefix, databaseName, backupRef);
       await assertWritesPaused();
@@ -159,7 +163,7 @@ export function createLogicalArchiveProvider({
       });
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true });
-      await releaseWrites();
+      if (!writesReleased) await releaseWrites();
     }
   }
 
@@ -170,6 +174,24 @@ export function createLogicalArchiveProvider({
     const object = await storage.getObject({ key: objectKey(prefix, databaseName, backupRef) });
     if (!object?.found || !object.body) return { exists: false };
     return { exists: true, checksum: await hashStream(object.body) };
+  }
+
+  async function verifyBackupPresence({ backupRef, databaseName: requestedDatabaseName, expectedChecksum }) {
+    if (requestedDatabaseName !== databaseName || typeof backupRef !== "string" || !/^logical-archive-[A-Za-z0-9._:-]{8,180}$/.test(backupRef)) {
+      throw new Error("backup_reference_invalid");
+    }
+    if (typeof expectedChecksum !== "string" || !/^[a-f0-9]{64}$/i.test(expectedChecksum)) throw new Error("backup_checksum_invalid");
+    if (typeof storage.headObject !== "function") {
+      const evidence = await verifyBackup({ backupRef, databaseName: requestedDatabaseName });
+      return { exists: evidence.exists === true, checksum: evidence.checksum ?? null, checksumMatches: evidence.checksum === expectedChecksum };
+    }
+    const head = await storage.headObject({ key: objectKey(prefix, databaseName, backupRef) });
+    return {
+      exists: head?.found === true && head.contentLength > 0,
+      checksum: head?.metadata?.sha256 ?? null,
+      checksumMatches: head?.metadata?.sha256 === expectedChecksum,
+      contentLength: head?.contentLength ?? 0
+    };
   }
 
   async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, tenantIdsIncluded = [], expectedChecksum, expectedCollectionCounts, expectedIndexes, expectedCollectionDigests }) {
@@ -266,5 +288,5 @@ export function createLogicalArchiveProvider({
     return { deleted: result?.deleted === true, alreadyAbsent: result?.alreadyAbsent === true };
   }
 
-  return Object.freeze({ checkTools, createBackup, verifyBackup, verifyRestore, deleteProviderBackup });
+  return Object.freeze({ checkTools, createBackup, verifyBackup, verifyBackupPresence, verifyRestore, deleteProviderBackup });
 }

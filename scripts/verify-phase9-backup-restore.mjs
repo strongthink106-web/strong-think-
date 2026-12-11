@@ -28,6 +28,7 @@ async function toBuffer(body) {
 const storage = {
   async putObject({ key, body }) { const bytes = await toBuffer(body); objects.set(key, bytes); return { etag: hash(bytes) }; },
   async getObject({ key }) { const bytes = objects.get(key); return bytes ? { found: true, body: Readable.from([bytes]), etag: hash(bytes) } : { found: false, body: null }; },
+  async headObject({ key }) { const bytes = objects.get(key); return bytes ? { found: true, contentLength: bytes.length, metadata: { sha256: hash(bytes) } } : { found: false }; },
   async deleteObject({ key }) { const deleted = objects.delete(key); return { deleted, alreadyAbsent: !deleted }; },
   async listObjects({ prefix = "" } = {}) { return { keys: [...objects.keys()].filter((key) => key.startsWith(prefix)).sort(), nextContinuationToken: null }; }
 };

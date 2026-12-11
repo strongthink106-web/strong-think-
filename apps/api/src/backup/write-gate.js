@@ -109,7 +109,7 @@ export function createDatabaseWriteGate({
         if (!record || record.pauseToken !== token || record.state !== "paused") throw new Error("backup_write_gate_ownership_lost");
         if (record.activeWrites === 0) {
           let released = false;
-          const release = async () => {
+          return async () => {
             if (released) return false;
             clearHeartbeat();
             const changed = await locks.updateOne(
@@ -120,18 +120,6 @@ export function createDatabaseWriteGate({
             released = true;
             return true;
           };
-          release.assertOwned = async () => {
-            const checkedAt = now();
-            const current = await locks.findOne({
-              _id: LOCK_ID,
-              state: "paused",
-              pauseToken: token,
-              pauseLeaseUntil: { $gt: checkedAt }
-            });
-            if (ownershipLost || !current) throw new Error("backup_write_gate_ownership_lost");
-            return true;
-          };
-          return release;
         }
         await delay(pollIntervalMs);
       }

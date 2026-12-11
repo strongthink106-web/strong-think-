@@ -130,16 +130,7 @@ server.listen(config.port, config.host, () => {
             log: logger,
             workerId: "stm-backup-" + process.pid,
             backupIntervalHours: config.backupIntervalHours,
-            expirySweepIntervalHours: config.backupExpirySweepHours,
-            onReady: async (backupStatus) => {
-              if (config.retentionPurgeEnabled && retentionRuntime) {
-                await retentionRuntime.queue.enqueue({
-                  jobType: "tenant.retention.sweep",
-                  idempotencyKey: "retention-sweep-backup-ready:" + backupStatus.lastBackupRef,
-                  runAt: new Date()
-                });
-              }
-            }
+            expirySweepIntervalHours: config.backupExpirySweepHours
           });
           const backupStart = await backupRuntime.start();
           backupReady = backupStart.ready;

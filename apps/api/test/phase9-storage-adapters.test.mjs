@@ -444,3 +444,28 @@ test("retention restore reconciliation and purge are blocked until a verified ba
   assert.equal(purged, 0);
   assert.equal(calls.length, 1, "only the next non-destructive sweep may be scheduled");
 });
+
+
+test("R2 HEAD verifies archive metadata without downloading the object", async () => {
+  const calls = [];
+  const storage = createR2ObjectStorage({
+    ...r2Config,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return new Response(null, {
+        status: 200,
+        headers: {
+          etag: '"archive-etag"',
+          "content-length": "4096",
+          "x-amz-meta-sha256": "a".repeat(64),
+          "x-amz-meta-backup-ref": "logical-archive-probe-12345678"
+        }
+      });
+    }
+  });
+  const result = await storage.headObject({ key: "backups/probe.archive.gz" });
+  assert.equal(calls[0].init.method, "HEAD");
+  assert.equal(result.found, true);
+  assert.equal(result.contentLength, 4096);
+  assert.equal(result.metadata.sha256, "a".repeat(64));
+});
