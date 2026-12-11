@@ -7,9 +7,9 @@ import { createGunzip, createGzip } from "node:zlib";
 import { finished, pipeline } from "node:stream/promises";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { BSON, MongoClient } from "mongodb";
+import { BSON, MongoClient, ObjectId } from "mongodb";
 
-const { EJSON, ObjectId } = BSON;
+const { EJSON } = BSON;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SAFE_DB = /^[A-Za-z0-9_-]{1,38}$/;
 const SAFE_TENANT = /^[a-f0-9]{24}$/i;
