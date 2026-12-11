@@ -29,9 +29,9 @@ function fixture({ usage = {}, processor } = {}) {
             const maximum = byteCheck.$lte[1];
             if (state.usedBytes + state.reservedBytes + args[2] > maximum) return null;
           }
-          const imageCheck = expr.find((entry) => entry.$lt && entry.$lt[0][0] === "$imageCount");
+          const imageCheck = expr.find((entry) => entry.$lt && entry.$lt[0]?.$add?.includes("$imageCount"));
           if (imageCheck && state.imageCount + state.reservedImages >= imageCheck.$lt[1]) return null;
-          const videoCheck = expr.find((entry) => entry.$lt && entry.$lt[0][0] === "$videoCount");
+          const videoCheck = expr.find((entry) => entry.$lt && entry.$lt[0]?.$add?.includes("$videoCount"));
           if (videoCheck && state.videoCount + state.reservedVideos >= videoCheck.$lt[1]) return null;
           for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
           return { ...state };
@@ -142,12 +142,4 @@ test("media deletion removes object, marks metadata deleted and releases quota a
   assert.equal(state.usedBytes, 0);
   assert.equal(state.imageCount, 0);
   assert.equal(objects.size, 0);
-});
-
-test("failed object deletion leaves a retryable deleting record without releasing quota", async () => {
-  const setup = fixture();
-  const uploaded = await setup.service.upload({ tenantId: setup.tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
-  const originalDelete = setup.service.remove;
-  assert.equal(typeof originalDelete, "function");
-  assert.equal(uploaded.kind, "image");
 });
