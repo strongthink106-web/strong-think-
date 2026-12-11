@@ -137,8 +137,21 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
         let existing;
         try { existing = JSON.parse(await readText(existingObject.body)); }
         catch { throw new Error("legal_hold_marker_invalid_json"); }
-        if ((existing.state === "released" && new Date(existing.releasedAt) >= entry.placedAt) ||
-            (existing.state !== "released" && existing.placedAt && new Date(existing.placedAt) > entry.placedAt)) {
+        const existingMarker = {
+          ...existing,
+          suspendedAt: new Date(existing.suspendedAt),
+          retentionEndsAt: new Date(existing.retentionEndsAt),
+          backupRetentionEndsAt: new Date(existing.backupRetentionEndsAt),
+          placedAt: new Date(existing.placedAt),
+          ...(existing.releasedAt ? { releasedAt: new Date(existing.releasedAt) } : {})
+        };
+        validateLegalHoldMarker(existingMarker);
+        if (existingMarker.tenantId.toLowerCase() !== normalized.tenantId ||
+            existingMarker.lifecycleKey !== normalized.lifecycleKey) {
+          throw new Error("legal_hold_marker_identity_mismatch");
+        }
+        if ((existingMarker.state === "released" && existingMarker.releasedAt >= entry.placedAt) ||
+            (existingMarker.state !== "released" && existingMarker.placedAt > entry.placedAt)) {
           throw new Error("stale_legal_hold_marker_write");
         }
         if (typeof existingObject.etag !== "string" || !existingObject.etag) {
@@ -227,8 +240,21 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
       let existing;
       try { existing = JSON.parse(await readText(object.body)); }
       catch { throw new Error("legal_hold_marker_invalid_json"); }
-      if (existing.state === "released") return { alreadyAbsent: true };
-      if (existing.placedAt && new Date(existing.placedAt) > releasedAt) return { active: true };
+      const existingMarker = {
+        ...existing,
+        suspendedAt: new Date(existing.suspendedAt),
+        retentionEndsAt: new Date(existing.retentionEndsAt),
+        backupRetentionEndsAt: new Date(existing.backupRetentionEndsAt),
+        placedAt: new Date(existing.placedAt),
+        ...(existing.releasedAt ? { releasedAt: new Date(existing.releasedAt) } : {})
+      };
+      validateLegalHoldMarker(existingMarker);
+      if (existingMarker.tenantId.toLowerCase() !== tenantId.toLowerCase() ||
+          existingMarker.lifecycleKey !== lifecycleKey) {
+        throw new Error("legal_hold_marker_identity_mismatch");
+      }
+      if (existingMarker.state === "released") return { alreadyAbsent: true };
+      if (existingMarker.placedAt > releasedAt) return { active: true };
       if (typeof object.etag !== "string" || !object.etag) throw new Error("legal_hold_marker_etag_unavailable");
       const released = { ...existing, state: "released", releasedAt: releasedAt.toISOString() };
       const body = Buffer.from(JSON.stringify(released));
