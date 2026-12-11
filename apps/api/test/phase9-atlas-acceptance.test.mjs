@@ -378,7 +378,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const backupRef = "phase9-backup-" + suffix;
     const checksum = "a".repeat(64);
     const expiresAt = new Date(now.getTime() + 30 * DAY);
-    const backupRetentionElapsedAt = new Date(purgeAt.getTime() + 30 * DAY);
+    const backupRetentionElapsedAt = new Date(purgeAt.getTime() + 30 * DAY + 2);
     const lateHoldAt = new Date(backupRetentionElapsedAt.getTime() + 1);
     const lateHoldReleaseAt = new Date(backupRetentionElapsedAt.getTime() + 2);
     const lateHoldRaceAt = new Date(backupRetentionElapsedAt.getTime() + 5 * 60 * 1000 + 2);
