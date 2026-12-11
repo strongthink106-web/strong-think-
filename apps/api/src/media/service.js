@@ -137,7 +137,17 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     }
 
     const variants = [{ body: processed.body, mimeType: processed.mimeType ?? mimeType, suffix: "original" }, ...(processed.derived ?? [])];
-    if (variants.length > 101 || variants.some((item) => !Buffer.isBuffer(item.body) || typeof item.mimeType !== "string" || typeof item.suffix !== "string" || !/^[a-z0-9_-]{1,32}$/.test(item.suffix))) {
+    if (variants.length > 101 || variants.some((item) =>
+      !Buffer.isBuffer(item.body) ||
+      !Object.hasOwn(MIME, item.mimeType) ||
+      MIME[item.mimeType].kind !== "image" ||
+      !inspectSignature(item.body, item.mimeType) ||
+      typeof item.suffix !== "string" ||
+      !/^[a-z0-9_-]{1,32}$/.test(item.suffix)
+    )) {
+      throw new MediaError("media_processing_output_invalid", 422);
+    }
+    if (descriptor.kind === "video" && (variants.length !== 1 || variants[0].mimeType !== mimeType)) {
       throw new MediaError("media_processing_output_invalid", 422);
     }
     const totalBytes = variants.reduce((sum, item) => sum + item.body.length, 0);
@@ -209,18 +219,31 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
   async function remove({ tenantId, assetId }) {
     const tenant = objectId(tenantId);
     if (typeof assetId !== "string" || !/^[a-f0-9]{24}$/i.test(assetId)) throw new MediaError("invalid_media_id");
-    const asset = await assets.findOne({ _id: new ObjectId(assetId), tenantId: tenant, status: "active" });
+    const asset = await assets.findOne({ _id: new ObjectId(assetId), tenantId: tenant, status: { $in: ["active", "deleting"] } });
     if (!asset) throw new MediaError("media_not_found", 404);
+    if (asset.status === "active") {
+      const claimed = await assets.updateOne(
+        { _id: asset._id, tenantId: tenant, status: "active" },
+        { $set: { status: "deleting", updatedAt: now() } }
+      );
+      if (claimed.matchedCount !== 1) throw new MediaError("media_delete_race", 409);
+    }
     const keys = [asset.objectKey, ...(asset.derivedObjectKeys ?? [])];
     for (const key of keys) {
       if (!key.startsWith("tenants/" + tenant.toHexString() + "/media/")) throw new MediaError("media_object_scope_invalid", 503);
       const result = await storage.deleteObject({ key });
       if (result?.deleted !== true && result?.alreadyAbsent !== true) throw new MediaError("media_delete_unconfirmed", 503);
     }
-    const result = await assets.updateOne({ _id: asset._id, tenantId: tenant, status: "active" }, { $set: { status: "deleted", deletedAt: now(), updatedAt: now() } });
-    if (result.matchedCount !== 1) throw new MediaError("media_delete_race", 409);
-    const usageResult = await usageCollection.updateOne({ tenantId: tenant, usedBytes: { $gte: asset.bytes }, ...(asset.kind === "image" ? { imageCount: { $gte: 1 } } : { videoCount: { $gte: 1 } }) }, { $inc: { usedBytes: -asset.bytes, [asset.kind === "image" ? "imageCount" : "videoCount"]: -1 }, $set: { updatedAt: now() } });
+    const usageResult = await usageCollection.updateOne(
+      { tenantId: tenant, usedBytes: { $gte: asset.bytes }, ...(asset.kind === "image" ? { imageCount: { $gte: 1 } } : { videoCount: { $gte: 1 } }) },
+      { $inc: { usedBytes: -asset.bytes, [asset.kind === "image" ? "imageCount" : "videoCount"]: -1 }, $set: { updatedAt: now() } }
+    );
     if (usageResult.matchedCount !== 1) throw new MediaError("media_usage_reconciliation_required", 503);
+    const result = await assets.updateOne(
+      { _id: asset._id, tenantId: tenant, status: "deleting" },
+      { $set: { status: "deleted", deletedAt: now(), updatedAt: now() } }
+    );
+    if (result.matchedCount !== 1) throw new MediaError("media_delete_finalize_required", 503);
     return { deleted: true, id: assetId };
   }
 
