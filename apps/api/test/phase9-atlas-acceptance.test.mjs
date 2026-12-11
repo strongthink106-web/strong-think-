@@ -496,6 +496,13 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       schemaVersion: 1
     });
     assert.ok(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: /^tenant\.retention\./ }));
+    assert.deepEqual(
+      new Set(tombstones.get(String(tenantA)).retainedMediaObjectKeys),
+      new Set(["media/primary/original.jpg", "media/primary/thumb.jpg"])
+    );
+    assert.ok(await db.collection("media_assets").findOne({
+      tenantId: tenantB, objectKey: "media/primary/original.jpg"
+    }), "the other tenant must still reference the retained media object");
     await assert.rejects(
       retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) }),
       /retained_media_shared_reference_conflict/
