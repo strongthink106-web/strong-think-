@@ -227,6 +227,8 @@ const definitions = {
       provider: string,
       backupRef: string,
       databaseName: string,
+      partitionKind: { enum: ["tenant", "platform"] },
+      backupBatchId: string,
       tenantIdsIncluded: { bsonType: "array", minItems: 0, maxItems: 50000, items: objectId },
       collectionCounts: { bsonType: "object" },
       indexNames: { bsonType: "object" },
