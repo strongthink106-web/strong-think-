@@ -111,6 +111,15 @@ export function createLogicalArchiveProvider({
   }
 
   async function createBackup() {
+    // Do not pause application writes for a backup format that is deliberately disabled.
+    // This preflight is read-only and fails before acquiring the global write gate.
+    const tenantRows = await db.collection("tenants").find(
+      { status: { $ne: "deleted" } },
+      { projection: { _id: 1 } }
+    ).toArray();
+    if (!Array.isArray(tenantRows)) throw new Error("backup_tenant_inventory_invalid");
+    throw new Error("tenant_partitioned_backup_not_implemented");
+
     const releaseWrites = await quiesceWrites({ reason: "phase9_consistent_backup", databaseName });
     if (typeof releaseWrites !== "function") throw new Error("backup_write_quiescence_not_confirmed");
     const assertWritesPaused = async () => {
@@ -126,12 +135,6 @@ export function createLogicalArchiveProvider({
       await chmod(mongoConfigPath, 0o600);
       const createdAt = now();
       if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
-      const tenantRows = await db.collection("tenants").find({ status: { $ne: "deleted" } }, { projection: { _id: 1 } }).toArray();
-      const tenantIdsIncluded = tenantRows.map((row) => String(row._id));
-      // A database-wide mongodump cannot enforce per-tenant legal-hold and expiry boundaries.
-      // Never create an archive that can retain unrelated tenants. Keep backup readiness fail-closed
-      // until a tenant-partitioned archive format (including a separate platform archive) is implemented.
-      throw new Error("tenant_partitioned_backup_not_implemented");
       // Runtime locks are coordination state, not business data. The backup scheduler
       // renews its lease while dumping, so this ephemeral collection must be excluded.
       const collectionRows = (await db.listCollections({ type: "collection" }).toArray())
