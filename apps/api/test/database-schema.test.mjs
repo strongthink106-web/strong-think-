@@ -42,7 +42,9 @@ after(async () => {
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5_000 });
   try {
     await client.connect();
-    await client.db(testDatabaseName).dropDatabase();
+    const testDb = client.db(testDatabaseName);
+    const collections = await testDb.listCollections({}, { nameOnly: true }).toArray();
+    for (const { name } of collections) await testDb.collection(name).drop();
   } finally {
     await client.close().catch(() => {});
   }
