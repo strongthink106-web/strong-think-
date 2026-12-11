@@ -272,8 +272,9 @@ test("retention sweep schedules the next daily sweep", async () => {
   const db = { collection: () => ({ find: () => ({ toArray: async () => [] }) }) };
   const handlers = createRetentionJobHandlers({ db, queue, retention: { purgeBatch: async () => ({ completed: true }) }, now: () => now });
   assert.deepEqual(await handlers["tenant.retention.sweep"](), {
-    due: 0, enqueued: 0, reconciliation: { pending: [] },
-    tombstoneCleanup: { examined: 0, removed: 0, skipped: true }
+    due: 0, enqueued: 0,
+    reconciliation: { examined: 0, reconciled: 0, alreadyConsistent: 0, pending: [], blocked: false },
+    tombstoneCleanup: { examined: 0, removed: 0, skipped: true, blocked: false }
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].jobType, "tenant.retention.sweep");
