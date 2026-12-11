@@ -377,6 +377,37 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   assert.equal(evidence.checksum, tenantBackup.checksum);
 });
 
+test("logical archive provider fails closed when a collection has no declared tenant ownership", async () => {
+  let gateCalls = 0;
+  let uploads = 0;
+  const tenantId = new ObjectId();
+  const provider = createLogicalArchiveProvider({
+    mongoUri: "mongodb://test.invalid",
+    databaseName: "mastermind_test",
+    db: {
+      listCollections: () => ({ toArray: async () => [
+        "tenants", "memberships", "stores", "store_settings", "theme_configs", "products",
+        "categories", "inventory", "stock_movements", "customers", "orders", "subscriptions",
+        "payment_records", "integrations", "sync_jobs", "media_assets", "audit_logs",
+        "outbox_events", "background_jobs", "retention_cases", "unknown_customer_data"
+      ].map((name) => ({ name, type: "collection" })) }),
+      collection: () => ({ findOne: async () => ({ _id: tenantId, status: "active" }) })
+    },
+    storage: {
+      putObject: async () => { uploads += 1; },
+      getObject: async () => ({ found: false }),
+      deleteObject: async () => ({ alreadyAbsent: true })
+    },
+    quiesceWrites: async () => { gateCalls += 1; return async () => {}; }
+  });
+  await assert.rejects(
+    provider.createBackup({ tenantId: String(tenantId), backupBatchId: "batch-0123456789abcdef0123" }),
+    /backup_collection_ownership_unclassified:unknown_customer_data/
+  );
+  assert.equal(gateCalls, 0, "unknown collections must fail before pausing application writes");
+  assert.equal(uploads, 0, "unknown collections must never be omitted from a successful backup");
+});
+
 test("logical archive provider releases the write gate after object upload failure", async () => {
   const tenantId = new ObjectId();
   let released = false;
