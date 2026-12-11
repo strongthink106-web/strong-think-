@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { createHash } from "node:crypto";
 import { createAuditService } from "../audit/service.js";
 
 const PURGE_COLLECTIONS = Object.freeze([
@@ -8,6 +9,10 @@ const PURGE_COLLECTIONS = Object.freeze([
   "audit_logs", "payment_records"
 ]);
 const DAY_MS = 24 * 60 * 60 * 1000;
+function retentionEventDedupeKey(kind, lifecycleKey, generation) {
+  const digest = createHash("sha256").update(lifecycleKey).digest("hex");
+  return "retention-" + kind + ":" + digest + (generation === undefined ? "" : ":" + generation);
+}
 const PRESERVED_AUDIT_ACTIONS = Object.freeze([
   "tenant.retention.started",
   "tenant.retention.batch_deleted",
@@ -114,7 +119,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
         const metadata = { retentionDays: 30, backupRetentionDays: 30 };
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.started", metadata, session });
-        await audit.recordEvent({ eventType: "tenant.retention.started", tenantId: tenant, payload: metadata, dedupeKey: "retention-start:" + lifecycleKey, session });
+        await audit.recordEvent({ eventType: "tenant.retention.started", tenantId: tenant, payload: metadata, dedupeKey: retentionEventDedupeKey("start", lifecycleKey), session });
         result = { id: String(inserted.insertedId), duplicate: false, state: "retaining", retentionEndsAt, backupRetentionEndsAt };
       });
     } finally { await session.endSession(); }
@@ -235,7 +240,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         await cases.updateOne({ _id: record._id, state: "retaining" }, { $set: { state: "cancelled", cancelledAt: at, cancellationReasonCode: reasonCode, updatedAt: at } }, { session });
         const metadata = { reasonCode };
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.cancelled", metadata, session });
-        await audit.recordEvent({ eventType: "tenant.retention.cancelled", tenantId: tenant, payload: metadata, dedupeKey: "retention-cancel:" + lifecycleKey, session });
+        await audit.recordEvent({ eventType: "tenant.retention.cancelled", tenantId: tenant, payload: metadata, dedupeKey: retentionEventDedupeKey("cancel", lifecycleKey), session });
       });
     } finally { await session.endSession(); }
     return { state: "cancelled" };
@@ -533,7 +538,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             eventType: "tenant.retention.completed",
             tenantId: tenant,
             payload: metadata,
-            dedupeKey: "retention-complete:" + lifecycleKey + ":" + restoreGeneration,
+            dedupeKey: retentionEventDedupeKey("complete", lifecycleKey, restoreGeneration),
             session: finalizeSession
           });
           outcome = { state: "deleted", deletedCount: 0, completed: true, backupRetentionEndsAt };
