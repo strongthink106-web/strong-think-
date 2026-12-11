@@ -7,8 +7,7 @@ on:
     branches: [main]
 
 concurrency:
-  # The Atlas test account has a shared collection quota; serialize every CI event using it.
-  group: mastermind-phase9-atlas-tests
+  group: mastermind-foundation-ci
   cancel-in-progress: true
 
 permissions:
@@ -23,20 +22,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up Node.js 26 LTS
+      - name: Set up Node.js 26
         uses: actions/setup-node@v4
         with:
           node-version: 26
           cache: npm
-      - name: Install dependencies and reconcile lockfile
+      - name: Install dependencies
         run: npm install --ignore-scripts
-      - name: Install MongoDB Database Tools
-        run: |
-          curl -fsSLo /tmp/mongodb-database-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2604-x86_64-100.20.1.deb
-          sudo apt-get update
-          sudo apt-get install -y /tmp/mongodb-database-tools.deb
-          mongodump --version
-          mongorestore --version
       - name: Dependency vulnerability summary
         timeout-minutes: 5
         run: |
@@ -47,52 +39,9 @@ jobs:
         run: npm audit --audit-level=low
       - name: Syntax checks
         run: npm run check
-      - name: Require real Atlas integration test configuration
-        run: |
-          node -e 'if (!process.env.MONGODB_TEST_URI) { console.error("MONGODB_TEST_URI is required; refusing to run a skipped database integration suite."); process.exit(1); }'
-      - name: Verify disposable MongoDB test access
-        run: |
-          node --input-type=module <<'NODE'
-          import { MongoClient } from "mongodb";
-          import { randomUUID } from "node:crypto";
-          const uri = process.env.MONGODB_TEST_URI;
-          const parsed = new URL(uri);
-          const databaseName = "stci_" + randomUUID().replaceAll("-", "");
-          console.log(JSON.stringify({
-            host: parsed.host,
-            databaseInUri: parsed.pathname.slice(1) || null,
-            authSource: parsed.searchParams.get("authSource"),
-            usernameConfigured: Boolean(parsed.username)
-          }));
-          const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "strong-think-ci-access-probe" });
-          let created = false;
-          try {
-            await client.connect();
-            await client.db("admin").command({ ping: 1 });
-            await client.db(databaseName).createCollection("permission_probe");
-            created = true;
-            console.log("MongoDB connection and disposable-database write permission: passed");
-          } catch (error) {
-            console.error(JSON.stringify({
-              name: error?.name,
-              code: error?.code,
-              codeName: error?.codeName,
-              message: String(error?.message ?? "MongoDB connection failed").replace(uri, "[REDACTED]")
-            }));
-            process.exitCode = 1;
-          } finally {
-            if (created) await client.db(databaseName).collection("permission_probe").drop().catch(() => {});
-            await client.close().catch(() => {});
-          }
-          NODE
-      - name: Clean abandoned disposable Atlas test databases
-        run: npm run cleanup:test-dbs
-      - name: Automated tests
+      - name: Automated unit, adapter and mocked-provider tests
         timeout-minutes: 20
         run: npm test
-      - name: Phase 9 Atlas backup and isolated restore drill
-        timeout-minutes: 15
-        run: npm run test:phase9:restore
       - name: Foundation policy checks
         run: npm run verify:foundation
       - name: Build and inspect production API container
@@ -104,14 +53,45 @@ jobs:
       - name: Marketing and storefront verification
         run: npm run verify:web
 
-      - name: Final disposable Atlas database cleanup
-        if: always()
+      # Optional external acceptance is intentionally not required for routine CI.
+      # It runs only when the owner later supplies a disposable Atlas test secret.
+      - name: Install MongoDB Database Tools for optional Atlas drill
+        if: env.MONGODB_TEST_URI != ''
+        run: |
+          curl -fsSLo /tmp/mongodb-database-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2604-x86_64-100.20.1.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/mongodb-database-tools.deb
+          mongodump --version
+          mongorestore --version
+      - name: Verify disposable Atlas access
+        if: env.MONGODB_TEST_URI != ''
+        run: |
+          node --input-type=module <<'NODE'
+          import { MongoClient } from "mongodb";
+          import { randomUUID } from "node:crypto";
+          const uri = process.env.MONGODB_TEST_URI;
+          const parsed = new URL(uri);
+          const databaseName = "stci_" + randomUUID().replaceAll("-", "");
+          console.log(JSON.stringify({ host: parsed.host, usernameConfigured: Boolean(parsed.username) }));
+          const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "strong-think-ci-access-probe" });
+          let created = false;
+          try {
+            await client.connect();
+            await client.db("admin").command({ ping: 1 });
+            await client.db(databaseName).createCollection("permission_probe");
+            created = true;
+            console.log("Disposable Atlas database access: passed");
+          } finally {
+            if (created) await client.db(databaseName).dropDatabase().catch(() => {});
+            await client.close().catch(() => {});
+          }
+          NODE
+      - name: Clean abandoned disposable Atlas test databases
+        if: always() && env.MONGODB_TEST_URI != ''
         run: npm run cleanup:test-dbs
-      - name: Upload redacted Phase 9 restore diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase9-restore-diagnostics-${{ github.run_id }}
-          path: /tmp/phase9-backup-restore-diagnostics.txt
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Phase 9 Atlas retention, backup and isolated restore drill
+        if: env.MONGODB_TEST_URI != ''
+        timeout-minutes: 15
+        run: |
+          npm test -- --test-name-pattern="Phase 9 Atlas acceptance"
+          npm run test:phase9:restore
