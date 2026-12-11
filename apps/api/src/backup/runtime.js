@@ -287,7 +287,7 @@ export function createBackupRuntime({
     try { await runMaintenance(); }
     catch (error) {
       ready = false;
-      log.error("Backup runtime did not reach verified readiness", { errorCode: String(error?.message ?? "backup_initialization_failed").slice(0, 80) });
+      log.error("Backup runtime did not reach verified readiness", { errorCode: String(error?.message ?? "backup_initialization_failed").slice(0, 280) });
     }
     scheduleNext();
     return status();
