@@ -89,6 +89,10 @@ export function createLogicalArchiveProvider({
     let directory;
     let released = false;
     try {
+      if (!platformOnly) {
+        const tenantRecord = await db.collection("tenants").findOne({ _id: tenantObjectId, status: { $ne: "deleted" } });
+        if (!tenantRecord) throw new Error("backup_tenant_not_active");
+      }
       directory = await mkdtemp(path.join(tmpdir(), "strong-think-partition-backup-"));
       const archivePath = path.join(directory, "partition.jsonl.gz");
       const mongoConfigPath = path.join(directory, "archive-metadata.json");
