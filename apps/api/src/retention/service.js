@@ -922,6 +922,18 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         summary.retainedForBackup += 1;
         continue;
       }
+      const retainedMediaObjectKeys = tombstone.retainedMediaObjectKeys ?? [];
+      if (!Array.isArray(retainedMediaObjectKeys) || retainedMediaObjectKeys.length > 5000) throw new Error("deletion_tombstone_media_manifest_invalid");
+      if (retainedMediaObjectKeys.length) {
+        const sharedMediaReference = await db.collection("media_assets").findOne({
+          tenantId: { $ne: tenant },
+          $or: [
+            { objectKey: { $in: retainedMediaObjectKeys } },
+            { derivedObjectKeys: { $in: retainedMediaObjectKeys } }
+          ]
+        }, { projection: { _id: 1, tenantId: 1 } });
+        if (sharedMediaReference) throw new Error("retained_media_shared_reference_conflict");
+      }
       const activeRetentionJob = await db.collection("background_jobs").findOne({
         tenantId: tenant,
         jobType: { $regex: /^tenant\.retention\./ },
@@ -942,8 +954,6 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       });
       summary.retentionJobsRemoved += jobCleanup.deletedCount ?? 0;
       summary.retentionOutboxEventsRemoved += outboxCleanup.deletedCount ?? 0;
-      const retainedMediaObjectKeys = tombstone.retainedMediaObjectKeys ?? [];
-      if (!Array.isArray(retainedMediaObjectKeys) || retainedMediaObjectKeys.length > 5000) throw new Error("deletion_tombstone_media_manifest_invalid");
       if (retainedMediaObjectKeys.length) {
         if (typeof deleteMediaObjects !== "function") throw new Error("media_deletion_adapter_required");
         const mediaCleanup = await deleteMediaObjects({

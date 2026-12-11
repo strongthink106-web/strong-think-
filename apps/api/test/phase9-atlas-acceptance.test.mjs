@@ -163,6 +163,10 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     const tenantB = await seedTenant("other", expiry);
     await seedTenantOwnedData(tenantA, "primary");
     await seedTenantOwnedData(tenantB, "other");
+    await db.collection("media_assets").updateOne(
+      { tenantId: tenantB },
+      { $set: { objectKey: "media/primary/original.jpg" } }
+    );
 
     const lifecycleKey = "phase9-retention-" + suffix.slice(0, 20);
     const graceEndsAt = new Date(expiry.getTime() + 7 * DAY);
@@ -487,6 +491,16 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
       schemaVersion: 1
     });
     assert.ok(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: /^tenant\.retention\./ }));
+    await assert.rejects(
+      retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) }),
+      /retained_media_shared_reference_conflict/
+    );
+    assert.equal(permanentlyDeletedMediaKeys.length, 0, "shared media must not be deleted for another tenant");
+    assert.equal(tombstones.has(String(tenantA)), true, "tombstone must remain while another tenant references media");
+    await db.collection("media_assets").updateOne(
+      { tenantId: tenantB },
+      { $set: { objectKey: "media/other/original.jpg" } }
+    );
     const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: new Date(purgeAt.getTime() + 31 * DAY) });
     assert.equal(tombstoneCleanup.removed, 1, "only the fully deleted tenant tombstone may expire");
     assert.equal(tombstoneCleanup.retentionJobsRemoved, 1);
