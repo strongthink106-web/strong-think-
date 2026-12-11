@@ -316,6 +316,7 @@ test("logical archive provider requires write quiescence and creates a checksumm
       calls.push(command);
       assert.equal(writesPaused, true);
       assert.equal(command, "mongodump");
+      assert.ok(args.includes("--excludeCollection=runtime_locks"), "ephemeral coordination locks must not enter the logical backup");
       assert.ok(args.includes("--config"));
       assert.equal(args.some((argument) => argument.includes("mongodb://")), false, "MongoDB URI must not appear in process arguments");
       const configPath = args[args.indexOf("--config") + 1];

@@ -167,7 +167,7 @@ export function createBackupRuntime({
         const latestRows = await manifests.find({ state: { $in: ["provider_confirmed", "restore_verified"] } })
           .sort({ createdAt: -1 }).limit(1).toArray();
         const latest = latestRows[0];
-        const due = !latest || !(latest.createdAt instanceof Date) || latest.createdAt.getTime() + BACKUP_INTERVAL_MS <= at.getTime();
+        let due = !latest || !(latest.createdAt instanceof Date) || latest.createdAt.getTime() + BACKUP_INTERVAL_MS <= at.getTime();
         if (!ready) {
           const verified = await verifyLatestBackup(at).catch(() => false);
           await setReady(verified);
