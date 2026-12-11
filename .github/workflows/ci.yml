@@ -2,13 +2,13 @@ name: Foundation CI
 
 on:
   push:
-    branches: [main, production-foundation-audit]
+    branches: [main]
   pull_request:
     branches: [main]
 
 concurrency:
-  # Keep push and PR validations independent; only superseded runs for the same event/ref are cancelled.
-  group: mastermind-phase9-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # The Atlas test account has a shared collection quota; serialize every CI event using it.
+  group: mastermind-phase9-atlas-tests
   cancel-in-progress: true
 
 permissions:
@@ -82,6 +82,8 @@ jobs:
             await client.close().catch(() => {});
           }
           NODE
+      - name: Clean abandoned disposable Atlas test databases
+        run: npm run cleanup:test-dbs
       - name: Automated tests
         run: npm test
       - name: Phase 9 Atlas backup and isolated restore drill
@@ -90,3 +92,7 @@ jobs:
         run: npm run verify:foundation
       - name: Marketing and storefront verification
         run: npm run verify:web
+
+      - name: Final disposable Atlas database cleanup
+        if: always()
+        run: npm run cleanup:test-dbs

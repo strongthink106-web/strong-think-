@@ -19,6 +19,7 @@
     "verify:foundation": "node scripts/verify-foundation.mjs",
     "verify:web": "node scripts/verify-web.mjs",
     "test:phase9:restore": "node scripts/verify-phase9-backup-restore.mjs",
-    "verify": "npm run check && npm test && npm run verify:foundation && npm run verify:web"
+    "verify": "npm run check && npm test && npm run verify:foundation && npm run verify:web",
+    "cleanup:test-dbs": "node scripts/cleanup-disposable-test-databases.mjs"
   }
 }

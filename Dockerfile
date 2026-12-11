@@ -14,10 +14,7 @@ RUN apt-get update \
     && apt-get purge -y --auto-remove curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY package.json package-lock.json ./
-COPY apps/api/package.json ./apps/api/package.json
-RUN npm ci --omit=dev
-
 COPY . .
+RUN npm ci --omit=dev
 EXPOSE 3000
 CMD ["npm", "run", "start:api"]
