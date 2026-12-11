@@ -304,7 +304,7 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   for (const name of [
     "memberships", "stores", "store_settings", "theme_configs", "categories", "inventory",
     "stock_movements", "customers", "orders", "subscriptions", "payment_records", "integrations",
-    "sync_jobs", "media_assets", "outbox_events", "background_jobs", "retention_cases",
+    "sync_jobs", "media_assets", "media_usage", "outbox_events", "background_jobs", "retention_cases",
     "backup_manifests"
   ]) rows[name] ??= [];
   const names = Object.keys(rows);
@@ -382,7 +382,7 @@ test("logical archive provider performs a tenant-scoped isolated restore with vi
   const names = [
     "tenants", "memberships", "stores", "store_settings", "theme_configs", "products",
     "categories", "inventory", "stock_movements", "customers", "orders", "subscriptions",
-    "payment_records", "integrations", "sync_jobs", "media_assets", "audit_logs",
+    "payment_records", "integrations", "sync_jobs", "media_assets", "media_usage", "audit_logs",
     "outbox_events", "background_jobs", "retention_cases"
   ];
   const sourceRows = Object.fromEntries(names.map((name) => [name, []]));
@@ -496,7 +496,7 @@ test("logical archive provider fails closed when a collection has no declared te
       listCollections: () => ({ toArray: async () => [
         "tenants", "memberships", "stores", "store_settings", "theme_configs", "products",
         "categories", "inventory", "stock_movements", "customers", "orders", "subscriptions",
-        "payment_records", "integrations", "sync_jobs", "media_assets", "audit_logs",
+        "payment_records", "integrations", "sync_jobs", "media_assets", "media_usage", "audit_logs",
         "outbox_events", "background_jobs", "retention_cases", "unknown_customer_data"
       ].map((name) => ({ name, type: "collection" })) }),
       collection: () => ({ findOne: async () => ({ _id: tenantId, status: "active" }) })
@@ -526,7 +526,7 @@ test("logical archive provider releases the write gate after object upload failu
       listCollections: () => ({ toArray: async () => [
         "tenants", "memberships", "stores", "store_settings", "theme_configs", "products",
         "categories", "inventory", "stock_movements", "customers", "orders", "subscriptions",
-        "payment_records", "integrations", "sync_jobs", "media_assets", "audit_logs",
+        "payment_records", "integrations", "sync_jobs", "media_assets", "media_usage", "audit_logs",
         "outbox_events", "background_jobs", "retention_cases"
       ].map((name) => ({ name, type: "collection" })) }),
       collection: () => ({
