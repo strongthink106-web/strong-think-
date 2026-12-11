@@ -99,7 +99,10 @@ export function createLogicalArchiveProvider({
       if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime())) throw new TypeError("Backup clock returned an invalid Date");
       const tenantRows = await db.collection("tenants").find({ status: { $ne: "deleted" } }, { projection: { _id: 1 } }).toArray();
       const tenantIdsIncluded = tenantRows.map((row) => String(row._id));
-      const collectionRows = await db.listCollections({ type: "collection" }).toArray();
+      // Runtime locks are coordination state, not business data. The backup scheduler
+      // renews its lease while dumping, so this ephemeral collection must be excluded.
+      const collectionRows = (await db.listCollections({ type: "collection" }).toArray())
+        .filter((row) => row.name !== "runtime_locks");
       const collectionCounts = {};
       const indexNames = {};
       const collectionDigests = {};
@@ -110,7 +113,7 @@ export function createLogicalArchiveProvider({
         collectionDigests[row.name] = await hashCollection(collection);
       }
 
-      await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, "--archive", archivePath, "--gzip"]);
+      await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, "--excludeCollection=runtime_locks", "--archive", archivePath, "--gzip"]);
       const archiveInfo = await stat(archivePath);
       if (!archiveInfo.size) throw new Error("backup_archive_empty");
       const checksum = await hashFile(archivePath);

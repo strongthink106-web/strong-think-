@@ -171,6 +171,7 @@ export function createBackupRuntime({
         if (!ready) {
           const verified = await verifyLatestBackup(at).catch(() => false);
           await setReady(verified);
+          if (!verified) due = true;
         }
         if (due) {
           await setReady(false);
