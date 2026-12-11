@@ -27,7 +27,7 @@ function fixture({ usage = {}, processor } = {}) {
           if (byteCheck) {
             const args = byteCheck.$lte[0];
             const maximum = byteCheck.$lte[1];
-            if (state.usedBytes + state.reservedBytes + args[2] > maximum) return null;
+            if (state.usedBytes + state.reservedBytes + args.$add[2] > maximum) return null;
           }
           const imageCheck = expr.find((entry) => entry.$lt && entry.$lt[0]?.$add?.includes("$imageCount"));
           if (imageCheck && state.imageCount + state.reservedImages >= imageCheck.$lt[1]) return null;
