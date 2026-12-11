@@ -80,7 +80,6 @@ function stableDigest(value) {
 function withoutDefaultDatabase(uri) {
   const parsed = new URL(uri);
   parsed.pathname = "/";
-  parsed.searchParams.delete("directConnection");
   return parsed.toString();
 }
 
