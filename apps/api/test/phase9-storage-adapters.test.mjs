@@ -420,7 +420,9 @@ test("logical archive provider performs a tenant-scoped isolated restore with vi
   };
   const restored = new Map();
   let dropped = false;
+  let restoredProductSku = null;
   const targetDb = {
+    dropDatabase: async () => { dropped = true; restored.clear(); },
     listCollections: () => ({ toArray: async () => [...restored.keys()].map((name) => ({ name })) }),
     createCollection: async (name) => {
       if (restored.has(name)) throw new Error("namespace_exists");
@@ -431,7 +433,7 @@ test("logical archive provider performs a tenant-scoped isolated restore with vi
       const state = restored.get(name);
       if (!state) throw new Error("namespace_missing:" + name);
       return {
-        insertMany: async (documents) => { state.documents.push(...documents); return { insertedCount: documents.length }; },
+        insertMany: async (documents) => { state.documents.push(...documents); if (name === "products") restoredProductSku = documents[0]?.sku ?? restoredProductSku; return { insertedCount: documents.length }; },
         createIndex: async (key, options = {}) => {
           state.indexes.push({ name: options.name ?? Object.keys(key).join("_"), key });
           return options.name;
@@ -477,8 +479,8 @@ test("logical archive provider performs a tenant-scoped isolated restore with vi
   });
   assert.equal(result.passed, true);
   assert.equal(result.collectionCount, names.length);
-  assert.equal(dropped, false);
-  assert.equal(restored.get("products").documents[0].sku, "VIRTUAL-RESTORE-1");
+  assert.equal(dropped, true, "isolated restore database must be dropped after verification");
+  assert.equal(restoredProductSku, "VIRTUAL-RESTORE-1");
 });
 
 test("logical archive provider fails closed when a collection has no declared tenant ownership", async () => {
