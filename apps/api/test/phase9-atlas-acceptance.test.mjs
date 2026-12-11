@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { MongoClient, ObjectId } from "mongodb";
 import { ensureDatabaseSchema } from "../src/database/schema.js";
 import { createRetentionService } from "../src/retention/service.js";
@@ -307,7 +307,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(firstCompletedCase.restoreGeneration, 0);
     assert.equal((await db.collection("outbox_events").findOne({
       tenantId: tenantA, eventType: "tenant.retention.completed"
-    })).dedupeKey, "retention-complete:" + lifecycleKey + ":0");
+    })).dedupeKey, "retention-complete:" + createHash("sha256").update(lifecycleKey).digest("hex") + ":0");
     const duplicatePurge = await retention.purgeBatch({ tenantId: tenantA, lifecycleKey, at: purgeAt });
     assert.equal(duplicatePurge.completed, true);
     assert.equal(duplicatePurge.duplicate, true, "duplicate worker delivery after completion must be idempotent");
@@ -330,7 +330,7 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(reconciledCase.restoreGeneration, 1);
     assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA, eventType: "tenant.retention.completed" }), 2);
     const restoreCompletionEvent = await db.collection("outbox_events").findOne({
-      tenantId: tenantA, eventType: "tenant.retention.completed", dedupeKey: "retention-complete:" + lifecycleKey + ":1"
+      tenantId: tenantA, eventType: "tenant.retention.completed", dedupeKey: "retention-complete:" + createHash("sha256").update(lifecycleKey).digest("hex") + ":1"
     });
     assert.ok(restoreCompletionEvent);
     const repeatReconciliation = await retention.reconcileRestoredTenants({ at: new Date(purgeAt.getTime() + 2), maxBatchesPerTenant: 200 });
