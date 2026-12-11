@@ -58,12 +58,19 @@ try {
   const started = await runtime.start();
   assert.equal(started.ready, true, "runtime readiness requires a real Atlas archive and isolated restore");
   assert.ok(started.lastBackupRef);
-  const firstManifest = await db.collection("backup_manifests").findOne({ backupRef: started.lastBackupRef });
+  const firstManifest = await db.collection("backup_manifests").findOne({
+    backupBatchId: started.lastBackupBatchId, partitionKind: "tenant", tenantIdsIncluded: tenantId
+  });
+  const platformManifest = await db.collection("backup_manifests").findOne({
+    backupBatchId: started.lastBackupBatchId, partitionKind: "platform"
+  });
   assert.equal(firstManifest.state, "restore_verified");
   assert.equal(firstManifest.tenantIdsIncluded.length, 1);
+  assert.equal(platformManifest.state, "restore_verified");
+  assert.equal(platformManifest.tenantIdsIncluded.length, 0);
   assert.equal(firstManifest.restoreEvidence.collectionCount > 0, true);
   assert.equal((await writeGate.status()).ready, true);
-  const firstObjectKey = [...objects.keys()].find((key) => key.endsWith(firstManifest.backupRef + ".archive.gz"));
+  const firstObjectKey = [...objects.keys()].find((key) => key.endsWith(firstManifest.backupRef + ".jsonl.gz"));
   assert.ok(firstObjectKey);
 
   clock = new Date(clock.getTime() + 31 * 24 * 60 * 60 * 1000);
