@@ -118,12 +118,13 @@ Path: apps/api/src/backup/logical-archive-provider.js
 - Replaced the database-wide dump with an Extended JSON Lines + gzip logical archive format.
 - Creates one archive object per non-deleted tenant. Tenant partitions include only the tenant row and the explicit tenant-owned collection allowlist, filtered by that tenant's ObjectId.
 - Creates a separate platform-only archive for global users, themes, owner MFA records, and platform-scoped audit/outbox/job records with no tenantId.
-- Excludes sessions, email OTPs, owner sessions, rate limits, runtime locks and backup manifests from archives.
-- Each archive carries its partition identity, batch ID, collection inventory, index definitions, document counts and canonical Extended JSON SHA-256 digests. The compressed object also has a SHA-256 checksum.
+- Includes backup manifests in the platform-only archive; excludes sessions, email OTPs, owner sessions, rate limits and runtime locks.
+- Each archive carries its partition identity, batch ID, collection inventory, collection validators/options, index definitions, document counts and canonical Extended JSON SHA-256 digests. The compressed object also has a SHA-256 checksum.
+- The provider fails closed if any database collection is unclassified or any required schema collection is missing; a new collection cannot silently be omitted from backups.
 - The provider verifies each object checksum and restores each partition into a unique isolated database, recreates indexes, compares counts/indexes/content digests, checks tenant scope, and drops the temporary database after verification.
 - The scheduler registers and verifies every partition separately. A backup batch is considered ready only when every current non-deleted tenant has exactly one verified tenant partition and exactly one verified platform partition. Incomplete batches remain unavailable.
 - Per-tenant manifests mean a legal hold on tenant A does not block expiry of tenant B's archive or the platform archive. Backup expiry remains subject to that tenant's 30-day retention deadline and legal-hold fence.
-- The write gate is acquired for each partition and released before object upload. HTTP mutations and background job handlers use the shared MongoDB write gate.
+- The write gate is acquired for each partition and released before object upload. HTTP mutations, background job handlers and the outbox worker adapter support the shared MongoDB write gate.
 - This implements the partitioning and integrity-verification code path. It does not itself provision an R2 bucket or credentials; production readiness remains unavailable until the configured R2 object store is reachable and a real isolated restore drill passes.
 
 ## Current infrastructure facts and blockers
@@ -143,6 +144,8 @@ A database-scoped mongodump without --oplog is not a point-in-time consistent ba
 The R2 adapter and tenant-partitioned logical archive provider are implemented in code. The connected Atlas cluster has no R2 credentials or bucket configured for the API runtime. The provider uses the database-backed write gate; HTTP mutations and background job handlers acquire write leases, and backup partitions pause new writes and wait for active leases to drain. The gate is process-independent because its pause and write leases are stored in MongoDB. Outbox-worker paths must remain gated if they are enabled in a future deployment.
 
 The former shared archive problem is addressed in the provider design: each tenant gets its own object and manifest, while platform-owned records are stored in a separate platform object. Legal-hold and retention checks operate on the manifest's exact tenant scope. The production backup readiness check correctly remains unavailable until R2 is configured, the application is deployed with that configuration, and an actual backup/restore round trip succeeds.
+
+The latest Foundation CI attempts are failing before any job steps are exposed: GitHub reports a failed job with no step summaries and no downloadable job log. This is not evidence of test success or a code-test failure; the automated test suite has not been verifiably executed on the latest branch commits. Do not mark CI as passed until a complete run reports its step results.
 
 Atlas offers an optional M0 backup subscription in private preview: one daily snapshot retaining the last four snapshots, billed at $0.10/day up to $3/month per Free cluster, with a payment method required. Availability is gradual and the option may not appear. It has no custom backup schedule. This is a possible temporary fallback, not an approved or enabled service.
 
@@ -176,15 +179,15 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Requirement | Status | Evidence / blocker |
 |---|---|---|
 | Retention timer and state transitions | Code implemented; latest Atlas CI result pending | Exact subscription-expiry + 7-day grace gate; actual deletion deadline and retry-stable backup expiry |
-| Legal hold and renewal safety | Code hardening implemented; latest Atlas CI result pending | Durable R2 active/released markers survive database restore; transactional hold fence and in-flight media/backup deletion conflicts fail closed; renewal requires payment-approved renewedAt |
+| Legal hold and renewal safety | Code implemented; CI runner startup failure prevents verification | Durable R2 active/released markers survive database restore; transactional hold fence and in-flight media/backup deletion conflicts fail closed; renewal requires payment-approved renewedAt |
 | Resumable bounded tenant purge | Code hardening implemented; latest Atlas CI result pending | Sequential transaction operations, persisted cursor, idempotent completion and two-phase media deletion intent |
 | Business record deletion | Code implemented; latest Atlas CI result pending | Tenant-scoped collection allowlist; outbox/background retention evidence excluded from remaining-data checks |
 | Minimal accounting retention | Code implemented; latest Atlas CI result pending | Explicit legal-retention flag, unsanitized-record detection and minimal allowlisted replacement |
 | Media binary deletion contract | Code hardening implemented; real R2 verification pending | Durable deletion intent and retry-safe external deletion; production bucket credentials and object test unavailable |
-| Backup manifest and 30-day expiry | Partition-aware code implemented; automated CI pending | One manifest/object per tenant plus a platform-only manifest; tenant-scoped expiry, deletion lease and legal-hold fence |
+| Backup manifest and 30-day expiry | Partition-aware code implemented; CI runner startup failure prevents verification | One manifest/object per tenant plus a platform-only manifest; tenant-scoped expiry, deletion lease and legal-hold fence |
 | Restore verifier | Partition-aware code implemented; automated CI pending | Isolated partition restore, index recreation, exact collection counts and per-collection SHA-256 content digests; production R2 restore remains pending |
 | Provider backup deletion | Code hardening implemented; real provider verification pending | Transactional deletion claim, lease-based retry, external legal-hold marker checks before and after claim, and provider-confirmed completion |
-| Tombstone expiry cleanup | Code implemented; Atlas test pending | Removes only after post-deletion deadline, tenant/case deletion and all covered backups confirmed deleted |
+| Tombstone expiry cleanup | Code implemented; CI runner startup failure prevents verification | Removes only after post-deletion deadline, tenant/case deletion and all covered backups confirmed deleted |
 | Atlas-managed backup policy | Blocked | Current cluster is FREE; no backup policy is enabled/available |
 | Production backup/restore drill | NOT VERIFIED | Requires an R2 bucket/credentials in the API runtime and a live provider round-trip; no R2 secrets are currently configured |
 | Legal-hold backup isolation | Code implemented; automated CI pending | Separate per-tenant objects and manifests isolate legal holds; live R2 expiry verification remains pending |
