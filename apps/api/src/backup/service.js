@@ -109,7 +109,7 @@ export function createBackupService({ db, now = () => new Date(), verifyBackup, 
     if (!(createdAt instanceof Date) || !Number.isFinite(createdAt.getTime()) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime())) throw new TypeError("Backup timestamps must be valid Dates");
     if (expiresAt <= createdAt || expiresAt.getTime() > createdAt.getTime() + MAX_BACKUP_RETENTION_MS) throw new TypeError("Backup retention must not exceed 30 days");
     const tenantIds = normalizeTenantIds(tenantIdsIncluded);
-    if (!["tenant", "platform"].includes(partitionKind) || (partitionKind === "tenant" && tenantIds.length !== 1) || (partitionKind === "platform" && tenantIds.length !== 0)) throw new Error("backup_partition_manifest_scope_invalid");
+    if (!["tenant", "platform"].includes(partitionKind) || (partitionKind === "tenant" && tenantIds.length < 1) || (partitionKind === "platform" && tenantIds.length !== 0)) throw new Error("backup_partition_manifest_scope_invalid");
     if (typeof backupBatchId !== "string" || !/^batch-[A-Za-z0-9-]{20,80}$/.test(backupBatchId)) throw new Error("backup_batch_id_invalid");
     const collectionManifest = validateCollectionManifest(collectionCounts, indexNames, collectionDigests);
     const document = { provider, backupRef, databaseName, tenantIdsIncluded: tenantIds, partitionKind, backupBatchId, legalHoldFence: 0, ...collectionManifest, state: "registered", createdAt, expiresAt, schemaVersion: 1 };
