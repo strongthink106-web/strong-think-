@@ -147,20 +147,20 @@ export function createBackupRuntime({
       { projection: { _id: 1 }, sort: { _id: 1 } }
     ).toArray();
     const snapshots = [];
-    for (const tenant of tenantRows) {
-      const snapshot = await provider.createBackup({ tenantId: String(tenant._id), backupBatchId });
-      snapshots.push(snapshot);
-    }
-    snapshots.push(await provider.createBackup({ platformOnly: true, backupBatchId }));
 
-    for (const snapshot of snapshots) {
-      await backup.register({
-        provider: snapshot.provider, backupRef: snapshot.backupRef, databaseName: snapshot.databaseName,
-        tenantIdsIncluded: snapshot.tenantIdsIncluded, partitionKind: snapshot.partitionKind,
-        backupBatchId: snapshot.backupBatchId, collectionCounts: snapshot.collectionCounts,
-        indexNames: snapshot.indexNames, collectionDigests: snapshot.collectionDigests,
-        createdAt: snapshot.createdAt, expiresAt: snapshot.expiresAt
-      });
+    async function registerAndVerify(snapshot) {
+      try {
+        await backup.register({
+          provider: snapshot.provider, backupRef: snapshot.backupRef, databaseName: snapshot.databaseName,
+          tenantIdsIncluded: snapshot.tenantIdsIncluded, partitionKind: snapshot.partitionKind,
+          backupBatchId: snapshot.backupBatchId, collectionCounts: snapshot.collectionCounts,
+          indexNames: snapshot.indexNames, collectionDigests: snapshot.collectionDigests,
+          createdAt: snapshot.createdAt, expiresAt: snapshot.expiresAt
+        });
+      } catch (error) {
+        await provider.deleteProviderBackup({ backupRef: snapshot.backupRef, databaseName: snapshot.databaseName }).catch(() => {});
+        throw error;
+      }
       await backup.confirmProviderBackup({ backupRef: snapshot.backupRef, checksum: snapshot.checksum, at: currentTime() });
       await backup.recordRestoreVerification({
         backupRef: snapshot.backupRef,
@@ -168,10 +168,17 @@ export function createBackupRuntime({
         isolatedDatabaseName: "phase9_restore_" + randomUUID().replaceAll("-", "").slice(0, 20),
         at: currentTime()
       });
+      snapshots.push(snapshot);
     }
 
+    for (const tenant of tenantRows) {
+      const snapshot = await provider.createBackup({ tenantId: String(tenant._id), backupBatchId });
+      await registerAndVerify(snapshot);
+    }
+    const platformSnapshot = await provider.createBackup({ platformOnly: true, backupBatchId });
+    await registerAndVerify(platformSnapshot);
+
     const verifiedAt = currentTime();
-    const platformSnapshot = snapshots[snapshots.length - 1];
     lastSuccessfulAt = new Date(Math.min(...snapshots.map((snapshot) => snapshot.createdAt.getTime())));
     lastVerifiedAt = verifiedAt;
     lastBackupRef = platformSnapshot.backupRef;
