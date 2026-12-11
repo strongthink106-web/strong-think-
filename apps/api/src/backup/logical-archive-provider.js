@@ -94,6 +94,9 @@ export function createLogicalArchiveProvider({
   async function createBackup() {
     const releaseWrites = await quiesceWrites({ reason: "phase9_consistent_backup", databaseName });
     if (typeof releaseWrites !== "function") throw new Error("backup_write_quiescence_not_confirmed");
+    const assertWritesPaused = async () => {
+      if (typeof releaseWrites.assertOwned === "function") await releaseWrites.assertOwned();
+    };
     let directory;
     try {
       directory = await mkdtemp(path.join(tmpdir(), "strong-think-backup-"));
@@ -119,12 +122,15 @@ export function createLogicalArchiveProvider({
         collectionDigests[row.name] = await hashCollection(collection);
       }
 
+      await assertWritesPaused();
       await runCommand("mongodump", ["--config", mongoConfigPath, "--db", databaseName, "--excludeCollection=runtime_locks", "--archive", archivePath, "--gzip"]);
+      await assertWritesPaused();
       const archiveInfo = await stat(archivePath);
       if (!archiveInfo.size) throw new Error("backup_archive_empty");
       const checksum = await hashFile(archivePath);
       const backupRef = "logical-archive-" + createdAt.getTime() + "-" + randomUUID();
       const key = objectKey(prefix, databaseName, backupRef);
+      await assertWritesPaused();
       await storage.putObject({
         key,
         body: createReadStream(archivePath),

@@ -399,3 +399,48 @@ test("retention runtime reconciles tombstones but does not start destructive pur
   assert.equal(jobWrites, 0, "no retention sweep job may be enqueued while purge is disabled");
   assert.equal(await runtime.stop(), true);
 });
+
+
+
+test("retention restore reconciliation and purge are blocked until a verified backup is ready", async () => {
+  const tenantId = new ObjectId();
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const calls = [];
+  const queue = { enqueue: async (job) => { calls.push(job); return { duplicate: false }; } };
+  const dueCase = {
+    tenantId,
+    lifecycleKey: "phase9-backup-gated-retention",
+    batchSequence: 1,
+    legalHoldUpdatedAt: now,
+    retentionEndsAt: new Date(now.getTime() - 1)
+  };
+  const db = {
+    collection: () => ({
+      find: () => ({ toArray: async () => [dueCase] }),
+      findOne: async () => dueCase
+    })
+  };
+  let reconciled = 0;
+  let cleaned = 0;
+  let purged = 0;
+  const retention = {
+    reconcileRestoredTenants: async () => { reconciled += 1; return { pending: [] }; },
+    cleanupExpiredTombstones: async () => { cleaned += 1; return { examined: 0, removed: 0 }; },
+    purgeBatch: async () => { purged += 1; return { completed: true }; }
+  };
+  const handlers = createRetentionJobHandlers({
+    db, queue, retention, now: () => now, backupReady: () => ({ ready: false })
+  });
+  assert.deepEqual(await handlers.scheduleDueRetentionCases(now), { due: 0, enqueued: 0, blocked: true });
+  assert.deepEqual(
+    await handlers["tenant.retention.purge"]({ lifecycleKey: dueCase.lifecycleKey }, { tenantId: String(tenantId) }),
+    { state: "blocked", reason: "backup_readiness_required" }
+  );
+  const sweep = await handlers["tenant.retention.sweep"]();
+  assert.equal(sweep.reconciliation.blocked, true);
+  assert.equal(sweep.tombstoneCleanup.blocked, true);
+  assert.equal(reconciled, 0);
+  assert.equal(cleaned, 0);
+  assert.equal(purged, 0);
+  assert.equal(calls.length, 1, "only the next non-destructive sweep may be scheduled");
+});

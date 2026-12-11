@@ -84,15 +84,17 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
 
   async function sweepRetention() {
     const at = now();
-    const reconciliation = typeof retention.reconcileRestoredTenants === "function"
+    const backupState = backupReady();
+    const backupVerified = backupState === true || backupState?.ready === true;
+    const reconciliation = backupVerified && typeof retention.reconcileRestoredTenants === "function"
       ? await retention.reconcileRestoredTenants({ at })
-      : { pending: [] };
+      : { examined: 0, reconciled: 0, alreadyConsistent: 0, pending: [], blocked: !backupVerified };
     const unsafePending = (reconciliation.pending ?? []).filter((item) => item.reason !== "legal_hold");
     if (unsafePending.length) throw new Error("restore_reconciliation_incomplete");
     const scheduled = await scheduleDueRetentionCases(at);
-    const tombstoneCleanup = typeof retention.cleanupExpiredTombstones === "function"
+    const tombstoneCleanup = backupVerified && typeof retention.cleanupExpiredTombstones === "function"
       ? await retention.cleanupExpiredTombstones({ at })
-      : { examined: 0, removed: 0, skipped: true };
+      : { examined: 0, removed: 0, skipped: true, blocked: !backupVerified };
     const nextRun = new Date(at.getTime() + DAY_MS);
     await queue.enqueue({
       jobType: "tenant.retention.sweep",
@@ -132,10 +134,16 @@ export function createRetentionRuntime({ db, r2Config, log, workerId, now = () =
   async function start({ enablePurge: shouldEnablePurge = false } = {}) {
     if (started) return { started: false, purgeEnabled: workerStarted };
     if (typeof shouldEnablePurge !== "boolean") throw new TypeError("enablePurge must be boolean");
-    const restoreReconciliation = await retention.reconcileRestoredTenants({ at: now() });
+    const backupState = backupReady();
+    const backupVerified = backupState === true || backupState?.ready === true;
+    const restoreReconciliation = backupVerified
+      ? await retention.reconcileRestoredTenants({ at: now() })
+      : { examined: 0, reconciled: 0, alreadyConsistent: 0, pending: [], blocked: true };
     const unsafePending = restoreReconciliation.pending.filter((item) => item.reason !== "legal_hold");
     if (unsafePending.length) throw new Error("restore_reconciliation_incomplete");
-    const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: now() });
+    const tombstoneCleanup = backupVerified
+      ? await retention.cleanupExpiredTombstones({ at: now() })
+      : { examined: 0, removed: 0, skipped: true, blocked: true };
     started = true;
     if (shouldEnablePurge) await enablePurge();
     return { started: true, purgeEnabled: workerStarted, restoreReconciliation, tombstoneCleanup };

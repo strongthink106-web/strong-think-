@@ -13,7 +13,7 @@ const validDate = (value) => value instanceof Date && Number.isFinite(value.getT
 export function createBackupRuntime({
   db, mongoUri, databaseName, r2Config, storage: suppliedStorage, writeGate, log, workerId,
   now = () => new Date(), backupIntervalHours = 24, expirySweepIntervalHours = 24,
-  pollIntervalMs = 60_000, runCommand, prefix = "strong-think-mastermind/backups"
+  pollIntervalMs = 60_000, runCommand, onReady, prefix = "strong-think-mastermind/backups"
 }) {
   if (!db || typeof db.collection !== "function" || !db.client?.startSession) throw new TypeError("Backup runtime requires transactional MongoDB");
   if (typeof mongoUri !== "string" || !mongoUri.startsWith("mongodb")) throw new TypeError("Backup runtime requires MongoDB URI");
@@ -52,6 +52,7 @@ export function createBackupRuntime({
   let lastSuccessfulAt = null;
   let lastBackupRef = null;
   let nextBackupAt = null;
+  let notifiedBackupRef = null;
 
   function currentTime() {
     const at = now();
@@ -118,6 +119,18 @@ export function createBackupRuntime({
     const result = await locks.updateOne({ _id: SCHEDULER_LOCK_ID, ownerToken: token }, { $set: { ...values, updatedAt: at } });
     if (result.matchedCount !== 1) { leader = false; ready = false; throw new Error("backup_scheduler_lease_lost"); }
   }
+  async function notifyBackupReady() {
+    if (typeof onReady !== "function" || !ready || !lastBackupRef || notifiedBackupRef === lastBackupRef) return;
+    try {
+      await onReady(status());
+      notifiedBackupRef = lastBackupRef;
+    } catch (error) {
+      log.warn("Backup-ready notification failed; it will be retried", {
+        errorCode: String(error?.message ?? "backup_ready_notification_failed").slice(0, 80)
+      });
+    }
+  }
+
   async function performBackup() {
     if (!leader) throw new Error("backup_scheduler_lease_required");
     await renewLease();
@@ -141,6 +154,7 @@ export function createBackupRuntime({
     ready = true;
     nextBackupAt = new Date(snapshot.createdAt.getTime() + backupIntervalMs);
     await persistSchedulerState({ lastBackupAt: snapshot.createdAt, lastBackupVerifiedAt: verifiedAt, lastBackupRef: snapshot.backupRef, nextBackupAt });
+    await notifyBackupReady();
     log.info("Logical database backup and isolated restore verification passed", {
       backupRef: snapshot.backupRef, collectionCount: Object.keys(snapshot.collectionCounts).length,
       tenantCount: snapshot.tenantIdsIncluded.length, archiveBytes: snapshot.archiveBytes
@@ -164,6 +178,7 @@ export function createBackupRuntime({
     }
     ready = true; lastSuccessfulAt = manifest.createdAt; lastBackupRef = manifest.backupRef;
     nextBackupAt = new Date(manifest.createdAt.getTime() + backupIntervalMs);
+    await notifyBackupReady();
     return true;
   }
   async function recoverRegisteredBackups(at) {
@@ -224,6 +239,7 @@ export function createBackupRuntime({
       const latestState = await locks.findOne({ _id: SCHEDULER_LOCK_ID, ownerToken: token });
       const expiryDue = !validDate(latestState?.lastExpirySweepAt) || at.getTime() - latestState.lastExpirySweepAt.getTime() >= expirySweepIntervalMs;
       if (expiryDue) await sweepExpiredBackups();
+      await notifyBackupReady();
       const persisted = await locks.findOne({ _id: SCHEDULER_LOCK_ID, ownerToken: token });
       nextBackupAt = validDate(persisted?.nextBackupAt) ? persisted.nextBackupAt : nextBackupAt;
       return status();
