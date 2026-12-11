@@ -35,8 +35,8 @@ const readiness = async () => {
   }
   if (config.appEnv === "production") {
     checks.retention = retentionReady ? "ok" : "unavailable";
-    // Production backup readiness is intentionally fail-closed until the approved
-    // Atlas-managed backup provider and isolated restore control plane are configured.
+    // Backup readiness is granted only by a fresh R2 archive whose isolated restore
+    // and checksum verification have completed successfully.
     checks.backup = backupRuntime?.status().ready ? "ok" : "unavailable";
   }
   return checks;
