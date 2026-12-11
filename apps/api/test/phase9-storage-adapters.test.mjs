@@ -283,7 +283,7 @@ test("retention sweep schedules the next 12-hour sweep", async () => {
 
 
 test("logical archive provider fails closed instead of retaining unrelated tenants in a shared archive", async () => {
-  let writesReleased = false;
+  let writeGateAcquisitions = 0;
   let archiveUploads = 0;
   let dumpCalls = 0;
   const provider = createLogicalArchiveProvider({
@@ -300,13 +300,13 @@ test("logical archive provider fails closed instead of retaining unrelated tenan
       getObject: async () => ({ found: false }),
       deleteObject: async () => ({ alreadyAbsent: true })
     },
-    quiesceWrites: async () => async () => { writesReleased = true; },
+    quiesceWrites: async () => { writeGateAcquisitions += 1; return async () => {}; },
     runCommand: async () => { dumpCalls += 1; }
   });
   await assert.rejects(provider.createBackup(), /tenant_partitioned_backup_not_implemented/);
+  assert.equal(writeGateAcquisitions, 0, "disabled backup must fail before pausing application writes");
   assert.equal(dumpCalls, 0, "database-wide dump must not run before tenant partitioning exists");
   assert.equal(archiveUploads, 0, "unsafe shared archive must never be uploaded");
-  assert.equal(writesReleased, true, "write gate must always be released after fail-closed rejection");
 });
 
 test("logical archive provider always releases the write gate after dump failure", async () => {
