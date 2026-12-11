@@ -223,7 +223,7 @@ test("logical archive provider requires write quiescence and creates a checksumm
     collection: (name) => ({
       find: () => ({ toArray: async () => name === "tenants" ? [{ _id: new ObjectId() }] : [] }),
       countDocuments: async () => name === "products" ? 2 : 1,
-      listIndexes: async () => ({ toArray: async () => [{ name: "_id_" }, { name: "tenantId_1" }] })
+      listIndexes: () => ({ toArray: async () => [{ name: "_id_" }, { name: "tenantId_1" }] })
     }),
     listCollections: () => ({ toArray: async () => [{ name: "products", type: "collection" }, { name: "tenants", type: "collection" }] })
   };
