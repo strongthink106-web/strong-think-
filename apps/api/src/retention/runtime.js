@@ -5,9 +5,6 @@ import { createJobWorker } from "../jobs/worker.js";
 import { createRetentionService } from "./service.js";
 import { createR2ObjectStorage } from "../storage/r2-object-storage.js";
 import { createR2DeletionTombstoneStore, createR2MediaDeletionAdapter } from "./r2-deletion-adapters.js";
-import { createBackupService } from "../backup/service.js";
-import { createLogicalArchiveProvider } from "../backup/logical-archive-provider.js";
-import { createBackupRuntime } from "../backup/runtime.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -112,7 +109,7 @@ export function createRetentionJobHandlers({ db, queue, retention, now = () => n
   return Object.freeze(registry);
 }
 
-export function createRetentionRuntime({ db, r2Config, mongoUri, databaseName, log, workerId, now = () => new Date(), pollIntervalMs = 1_000, writeGate, onBackupReadinessChange }) {
+export function createRetentionRuntime({ db, r2Config, log, workerId, now = () => new Date(), pollIntervalMs = 1_000, writeGate }) {
   if (!r2Config) throw new Error("r2_storage_configuration_required");
   if (!log) throw new TypeError("Retention runtime requires a logger");
   const storage = createR2ObjectStorage(r2Config);
@@ -122,26 +119,6 @@ export function createRetentionRuntime({ db, r2Config, mongoUri, databaseName, l
   const queue = createJobQueue({ db, now });
   const handlers = createRetentionJobHandlers({ db, queue, retention, now });
   const worker = createJobWorker({ queue, handlers, workerId, log, pollIntervalMs, writeGate });
-  let backupRuntime = null;
-  if (mongoUri && databaseName && writeGate && typeof writeGate.quiesceWrites === "function") {
-    const provider = createLogicalArchiveProvider({
-      mongoUri, databaseName, db, storage,
-      quiesceWrites: () => writeGate.quiesceWrites(),
-      now
-    });
-    const backupService = createBackupService({
-      db,
-      now,
-      verifyBackup: ({ backupRef, databaseName: requestedDatabaseName }) => provider.verifyBackup({ backupRef, databaseName: requestedDatabaseName }),
-      verifyRestore: (args) => provider.verifyRestore(args),
-      deleteProviderBackup: (args) => provider.deleteProviderBackup(args),
-      listLegalHolds: () => tombstoneStore.listLegalHolds()
-    });
-    backupRuntime = createBackupRuntime({
-      db, provider, backupService, log, now,
-      onReadinessChange: onBackupReadinessChange
-    });
-  }
   let started = false;
   let workerStarted = false;
 
@@ -154,8 +131,7 @@ export function createRetentionRuntime({ db, r2Config, mongoUri, databaseName, l
     const tombstoneCleanup = await retention.cleanupExpiredTombstones({ at: now() });
     started = true;
     if (enablePurge) await enablePurge();
-    backupRuntime?.start();
-    return { started: true, purgeEnabled: workerStarted, backupSchedulerStarted: Boolean(backupRuntime), restoreReconciliation, tombstoneCleanup };
+    return { started: true, purgeEnabled: workerStarted, restoreReconciliation, tombstoneCleanup };
   }
 
   async function enablePurge() {
@@ -179,12 +155,11 @@ export function createRetentionRuntime({ db, r2Config, mongoUri, databaseName, l
 
   async function stop() {
     if (!started) return false;
-    await backupRuntime?.stop();
     if (workerStarted) await worker.stop();
     workerStarted = false;
     started = false;
     return true;
   }
 
-  return Object.freeze({ start, stop, enablePurge, disablePurge, retention, queue, storage, backupRuntime });
+  return Object.freeze({ start, stop, enablePurge, disablePurge, retention, queue, storage });
 }

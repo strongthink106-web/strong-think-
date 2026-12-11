@@ -1,6 +1,6 @@
 # Phase 9 — Backup, Data Retention & Deletion System
 
-Status: IN PROGRESS — design baseline; implementation and acceptance tests pending.
+Status: IN PROGRESS — retention and backup-manifest services implemented; automated Atlas-managed backup scheduling and production restore verification remain gated on Atlas service-account credentials and an isolated restore target.
 
 ## Safety invariants
 1. MongoDB remains the primary source of truth. Backups are recovery copies, never an alternate write authority.
@@ -13,12 +13,13 @@ Status: IN PROGRESS — design baseline; implementation and acceptance tests pen
 8. Backups and manifests must not contain secrets in logs or audit metadata. Backup references are opaque identifiers, not credentials or signed URLs.
 
 ## Backup architecture
-- Use MongoDB Atlas managed backup/snapshot capabilities for database backups; do not implement a home-grown MongoDB dump pipeline inside the API process.
+- Use MongoDB Atlas managed backup/snapshot capabilities for production database backups; do not run a home-grown MongoDB dump pipeline inside the API process.
 - Keep backup scheduling, retention, encryption, access control and restore-point selection in the managed backup control plane.
+- The CI restore drill may use mongodump/mongorestore only against synthetic, uniquely named disposable databases. This is test evidence, not the production backup provider.
 - Store only a minimal application-side backup manifest: opaque provider reference, database identity, creation time, retention deadline, checksum/verification metadata where the provider supports it, and lifecycle state.
 - A manifest state of registered or provider-confirmed is not equivalent to restore-verified.
 - Restore drills must target an isolated non-production database. Never restore over the protected production database during routine tests.
-- Production backup frequency, point-in-time recovery window, region, encryption/key ownership, cost and provider permissions remain explicit owner/operations decisions before production launch.
+- Production backup frequency, point-in-time recovery window, region, encryption/key ownership, cost, Atlas service-account roles and isolated restore target remain explicit owner/operations decisions before production launch. The API must remain not-ready for destructive purge until Atlas snapshots and an isolated restore are verified.
 
 ## Tenant retention lifecycle
 - The authoritative subscription engine (Phase 13) must calculate the 7-day grace period and provide trusted expiry/eligibility facts.
@@ -61,8 +62,8 @@ Status: IN PROGRESS — design baseline; implementation and acceptance tests pen
 2. Add server-only services for lifecycle registration, backup manifest tracking, legal holds, deletion eligibility and bounded purge orchestration.
 3. Connect lifecycle transitions to the existing audit, outbox and background-job foundation; no arbitrary public deletion endpoint.
 4. Add unit and real Atlas tests for tenant isolation, active-tenant protection, grace/retention deadlines, renewal cancellation, legal holds, financial-record exclusion, batch limits, retry/resume and audit/outbox atomicity.
-5. Document provider-side Atlas backup setup and isolated restore drill; verify only what can actually be exercised in CI.
-6. Update CI and workboard with exact results. Production backup configuration, restore drill, legal schedule approval and live retention operations remain manual gates.
+5. Configure MongoDB Atlas managed backups through a least-privilege Atlas service account; create an isolated restore target and verify restore integrity without touching the source cluster.
+6. Update CI and workboard with exact results. Production Atlas credentials, backup schedule, isolated restore target, legal schedule approval and live retention operations remain manual gates.
 
 ## Explicit non-goals in Phase 9
 - Media object deletion and R2 lifecycle automation (Phase 10).

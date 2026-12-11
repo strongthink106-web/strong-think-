@@ -122,15 +122,7 @@ server.listen(config.port, config.host, () => {
           retentionRuntime = createRetentionRuntime({
             db,
             r2Config: config.r2,
-            mongoUri: config.mongodbUri,
-            databaseName: config.databaseName,
             log: logger,
-            onBackupReadinessChange: async (ready) => {
-              backupReady = ready;
-              if (!retentionRuntime || !config.retentionPurgeEnabled) return;
-              if (ready) await retentionRuntime.enablePurge();
-              else await retentionRuntime.disablePurge();
-            },
             workerId: "stm-retention-" + process.pid,
             writeGate
           });
@@ -141,7 +133,7 @@ server.listen(config.port, config.host, () => {
             restoredTenantsPending: retentionStart.restoreReconciliation.pending.length,
             purgeWorkerEnabled: retentionStart.purgeEnabled
           });
-          if (!retentionStart.backupSchedulerStarted) logger.error("Phase 9 backup scheduler is unavailable; destructive tenant purge remains disabled");
+          logger.warn("Phase 9 destructive tenant purge remains disabled until MongoDB Atlas managed backups and an isolated restore drill are configured and verified");
           if (!config.retentionPurgeEnabled) logger.info("Phase 9 automatic tenant purge remains disabled by the explicit safety setting");
         } else {
           logger.warn("Phase 9 retention worker is disabled; configure the approved R2 bucket and credentials before enabling tenant deletion");
