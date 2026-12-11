@@ -524,7 +524,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           if (remaining !== 0) throw new Error("tenant_purge_incomplete");
           const backupRetentionEndsAt = new Date(Math.max(
             currentCase.backupRetentionEndsAt instanceof Date ? currentCase.backupRetentionEndsAt.getTime() : 0,
-            at.getTime() + 29 * DAY_MS
+            at.getTime() + 30 * DAY_MS
           ));
           const changed = await tenants.updateOne(
             { _id: tenant, status: "suspended" },
