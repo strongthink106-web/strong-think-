@@ -112,7 +112,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           { session }
         );
         if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
-        const metadata = { lifecycleKey, retentionDays: 30, backupRetentionDays: 30 };
+        const metadata = { retentionDays: 30, backupRetentionDays: 30 };
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.started", metadata, session });
         await audit.recordEvent({ eventType: "tenant.retention.started", tenantId: tenant, payload: metadata, dedupeKey: "retention-start:" + lifecycleKey, session });
         result = { id: String(inserted.insertedId), duplicate: false, state: "retaining", retentionEndsAt, backupRetentionEndsAt };
