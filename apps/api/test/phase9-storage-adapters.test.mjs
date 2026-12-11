@@ -377,6 +377,110 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   assert.equal(evidence.checksum, tenantBackup.checksum);
 });
 
+test("logical archive provider performs a tenant-scoped isolated restore with virtual MongoDB", async () => {
+  const tenantId = new ObjectId();
+  const names = [
+    "tenants", "memberships", "stores", "store_settings", "theme_configs", "products",
+    "categories", "inventory", "stock_movements", "customers", "orders", "subscriptions",
+    "payment_records", "integrations", "sync_jobs", "media_assets", "audit_logs",
+    "outbox_events", "background_jobs", "retention_cases"
+  ];
+  const sourceRows = Object.fromEntries(names.map((name) => [name, []]));
+  sourceRows.tenants.push({ _id: tenantId, status: "active" });
+  sourceRows.products.push({ _id: new ObjectId(), tenantId, sku: "VIRTUAL-RESTORE-1", title: "Test product" });
+  const objects = new Map();
+  const sourceDb = {
+    listCollections: () => ({ toArray: async () => names.map((name) => ({ name, type: "collection" })) }),
+    collection: (name) => ({
+      findOne: async (filter) => sourceRows[name].find((row) => String(row._id) === String(filter._id)) ?? null,
+      listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
+      find: (filter = {}) => ({
+        sort() { return this; },
+        async *[Symbol.asyncIterator]() {
+          const docs = sourceRows[name].filter((row) => name === "tenants"
+            ? String(row._id) === String(filter._id)
+            : String(row.tenantId) === String(filter.tenantId));
+          docs.sort((a, b) => String(a._id).localeCompare(String(b._id)));
+          for (const doc of docs) yield doc;
+        }
+      })
+    })
+  };
+  const storage = {
+    putObject: async ({ key, body }) => {
+      const chunks = [];
+      for await (const chunk of body) chunks.push(Buffer.from(chunk));
+      objects.set(key, Buffer.concat(chunks));
+      return { uploaded: true };
+    },
+    getObject: async ({ key }) => objects.has(key)
+      ? { found: true, body: Readable.from([objects.get(key)]) }
+      : { found: false },
+    deleteObject: async ({ key }) => ({ deleted: objects.delete(key) })
+  };
+  const restored = new Map();
+  let dropped = false;
+  const targetDb = {
+    listCollections: () => ({ toArray: async () => [...restored.keys()].map((name) => ({ name })) }),
+    createCollection: async (name) => {
+      if (restored.has(name)) throw new Error("namespace_exists");
+      restored.set(name, { documents: [], indexes: [{ name: "_id_", key: { _id: 1 } }] });
+      return {};
+    },
+    collection: (name) => {
+      const state = restored.get(name);
+      if (!state) throw new Error("namespace_missing:" + name);
+      return {
+        insertMany: async (documents) => { state.documents.push(...documents); return { insertedCount: documents.length }; },
+        createIndex: async (key, options = {}) => {
+          state.indexes.push({ name: options.name ?? Object.keys(key).join("_"), key });
+          return options.name;
+        },
+        countDocuments: async () => state.documents.length,
+        listIndexes: () => ({ toArray: async () => state.indexes }),
+        find: () => ({
+          sort() { return this; },
+          async *[Symbol.asyncIterator]() {
+            const docs = [...state.documents].sort((a, b) => String(a._id).localeCompare(String(b._id)));
+            for (const doc of docs) yield doc;
+          }
+        })
+      };
+    }
+  };
+  const mongoClientFactory = () => ({
+    connect: async () => {},
+    db: () => targetDb,
+    close: async () => {}
+  });
+  const provider = createLogicalArchiveProvider({
+    mongoUri: "mongodb://virtual.invalid/mastermind_test",
+    databaseName: "mastermind_test",
+    db: sourceDb,
+    storage,
+    mongoClientFactory,
+    quiesceWrites: async () => async () => {}
+  });
+  const backup = await provider.createBackup({
+    tenantId: String(tenantId),
+    backupBatchId: "batch-0123456789abcdef0123"
+  });
+  const result = await provider.verifyRestore({
+    backupRef: backup.backupRef,
+    sourceDatabaseName: "mastermind_test",
+    targetDatabaseName: "phase9_restore_virtual",
+    tenantIdsIncluded: [String(tenantId)],
+    expectedChecksum: backup.checksum,
+    expectedCollectionCounts: backup.collectionCounts,
+    expectedIndexes: backup.indexNames,
+    expectedCollectionDigests: backup.collectionDigests
+  });
+  assert.equal(result.passed, true);
+  assert.equal(result.collectionCount, names.length);
+  assert.equal(dropped, false);
+  assert.equal(restored.get("products").documents[0].sku, "VIRTUAL-RESTORE-1");
+});
+
 test("logical archive provider fails closed when a collection has no declared tenant ownership", async () => {
   let gateCalls = 0;
   let uploads = 0;
