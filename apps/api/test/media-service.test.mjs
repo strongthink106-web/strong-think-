@@ -165,3 +165,22 @@ test("partial object deletion can be retried without double-releasing quota", as
   assert.equal(state.usedBytes, 0);
   assert.equal(state.imageCount, 0);
 });
+
+test("failed multi-object upload cleans prior objects and releases reserved quota", async () => {
+  const { service, tenantId, state, objects, storage } = fixture({ processor: {
+    processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [{ body, mimeType, suffix: "thumbnail" }] }),
+    inspectVideo: async () => ({ durationSeconds: 10 })
+  } });
+  const originalPut = storage.putObject;
+  let calls = 0;
+  storage.putObject = async (args) => {
+    calls += 1;
+    if (calls === 2) throw new Error("simulated second-object upload failure");
+    return originalPut(args);
+  };
+  await assert.rejects(service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png }));
+  assert.equal(objects.size, 0);
+  assert.equal(state.usedBytes, 0);
+  assert.equal(state.reservedBytes, 0);
+  assert.equal(state.reservedImages, 0);
+});
