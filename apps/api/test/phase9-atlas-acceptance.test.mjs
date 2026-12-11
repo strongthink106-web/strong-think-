@@ -10,7 +10,7 @@ const uri = process.env.MONGODB_TEST_URI;
 const DAY = 24 * 60 * 60 * 1000;
 
 test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolation, tombstone reconciliation and backup lifecycle", {
-  skip: !uri
+  skip: uri ? false : "Deferred: requires a disposable MongoDB Atlas test secret; local and CI mock-provider coverage remains enabled."
 }, async () => {
   const suffix = randomUUID().replaceAll("-", "");
   const databaseName = "p9_" + suffix.slice(0, 32);
