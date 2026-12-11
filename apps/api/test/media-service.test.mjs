@@ -64,7 +64,7 @@ function fixture({ usage = {}, processor } = {}) {
     processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [] }),
     inspectVideo: async () => ({ durationSeconds: 10 })
   };
-  return { tenantId, rows, state, objects, service: createMediaService({ db, storage, processor: imageProcessor }) };
+  return { tenantId, rows, state, objects, storage, service: createMediaService({ db, storage, processor: imageProcessor }) };
 }
 
 const png = Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), Buffer.alloc(32)]);
@@ -142,4 +142,26 @@ test("media deletion removes object, marks metadata deleted and releases quota a
   assert.equal(state.usedBytes, 0);
   assert.equal(state.imageCount, 0);
   assert.equal(objects.size, 0);
+});
+
+test("partial object deletion can be retried without double-releasing quota", async () => {
+  const { service, tenantId, state, rows, storage } = fixture();
+  const uploaded = await service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
+  const originalDelete = storage.deleteObject;
+  let failOnce = true;
+  storage.deleteObject = async ({ key }) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error("simulated object storage outage");
+    }
+    return originalDelete({ key });
+  };
+  await assert.rejects(service.remove({ tenantId, assetId: uploaded.id }));
+  assert.equal(rows[0].status, "deleting");
+  assert.equal(state.usedBytes, png.length);
+  assert.equal(state.imageCount, 1);
+  await service.remove({ tenantId, assetId: uploaded.id });
+  assert.equal(rows[0].status, "deleted");
+  assert.equal(state.usedBytes, 0);
+  assert.equal(state.imageCount, 0);
 });
