@@ -58,7 +58,7 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
   const storage = {
     putObject: async ({ key, body, ifMatch, ifNoneMatch }) => {
       const current = objects.get(key);
-      const currentEtag = current ? createHash("sha256").update(current).digest("hex") : null;
+      const currentEtag = current ? '"' + createHash("sha256").update(current).digest("hex") + '"' : null;
       if ((ifNoneMatch === "*" && current) || (ifMatch !== undefined && ifMatch !== currentEtag)) {
         throw new Error("r2_conditional_write_conflict");
       }
@@ -68,7 +68,7 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
     },
     getObject: async ({ key }) => {
       const body = objects.get(key);
-      return body ? { found: true, body: Readable.from([body]), etag: createHash("sha256").update(body).digest("hex") } : { found: false, body: null };
+      return body ? { found: true, body: Readable.from([body]), etag: '"' + createHash("sha256").update(body).digest("hex") + '"' } : { found: false, body: null };
     },
     listObjects: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)), nextContinuationToken: null }),
     deleteObject: async ({ key }) => {
@@ -114,6 +114,62 @@ test("R2 deletion tombstone store writes and reads validated durable records", a
   assert.equal((await tombstones.listLegalHolds()).length, 0);
   assert.equal((await tombstones.listLegalHoldMarkers())[0].state, "released");
   assert.equal((await tombstones.listLegalHoldMarkers()).length, 1, "release markers remain as restore-ordering records");
+});
+
+test("R2 legal-hold marker transitions remain ordered under concurrent release and placement", async () => {
+  const objects = new Map();
+  const storage = {
+    putObject: async ({ key, body, ifMatch, ifNoneMatch }) => {
+      const current = objects.get(key);
+      const etag = current ? '"' + createHash("sha256").update(current).digest("hex") + '"' : null;
+      if ((ifNoneMatch === "*" && current) || (ifMatch !== undefined && ifMatch !== etag)) {
+        throw new Error("r2_conditional_write_conflict");
+      }
+      const bytes = Buffer.from(body);
+      objects.set(key, bytes);
+      return { etag: '"' + createHash("sha256").update(bytes).digest("hex") + '"' };
+    },
+    getObject: async ({ key }) => {
+      const body = objects.get(key);
+      return body ? {
+        found: true,
+        body: Readable.from([body]),
+        etag: '"' + createHash("sha256").update(body).digest("hex") + '"'
+      } : { found: false, body: null };
+    },
+    listObjects: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)), nextContinuationToken: null }),
+    deleteObject: async ({ key }) => ({ deleted: objects.delete(key) })
+  };
+  const store = createR2DeletionTombstoneStore({ storage });
+  const tenantId = "6b1ac850fdd4b6775b1454f9";
+  const base = {
+    tenantId,
+    tenantSlug: "phase9-legal-hold-race",
+    lifecycleKey: "phase9-race-lifecycle",
+    reasonCode: "court_order",
+    suspendedAt: new Date("2026-12-10T00:00:00.000Z"),
+    retentionEndsAt: new Date("2027-01-09T00:00:00.000Z"),
+    backupRetentionEndsAt: new Date("2027-02-08T00:00:00.000Z")
+  };
+  const firstPlacedAt = new Date("2026-12-10T01:00:00.000Z");
+  const releasedAt = new Date("2026-12-10T02:00:00.000Z");
+  const laterPlacedAt = new Date("2026-12-10T03:00:00.000Z");
+  await store.writeLegalHold({ ...base, placedAt: firstPlacedAt });
+  const results = await Promise.allSettled([
+    store.removeLegalHold({ tenantId, lifecycleKey: base.lifecycleKey, releasedAt }),
+    store.writeLegalHold({ ...base, reasonCode: "new_court_order", placedAt: laterPlacedAt })
+  ]);
+  assert.equal(results.every((result) => result.status === "fulfilled"), true);
+  const markers = await store.listLegalHoldMarkers();
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].state, "active");
+  assert.equal(markers[0].placedAt.toISOString(), laterPlacedAt.toISOString());
+  assert.equal(markers[0].reasonCode, "new_court_order");
+  assert.equal((await store.listLegalHolds()).length, 1);
+  await assert.rejects(
+    store.writeLegalHold({ ...base, placedAt: firstPlacedAt }),
+    /stale_legal_hold_marker_write/
+  );
 });
 
 test("R2 media deletion adapter is bounded and treats already-absent objects as deleted", async () => {
