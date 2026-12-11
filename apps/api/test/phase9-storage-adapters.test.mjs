@@ -357,7 +357,7 @@ test("logical archive provider excludes ephemeral auth state from a checksummed 
   assert.deepEqual(backup.indexNames.products, ["_id_", "tenantId_1"]);
   assert.deepEqual(Object.keys(backup.collectionDigests), ["products", "tenants"]);
   assert.ok(Object.values(backup.collectionDigests).every((digest) => /^[a-f0-9]{64}$/.test(digest)));
-  assert.equal(backup.expiresAt.getTime(), now.getTime() + 29 * 24 * 60 * 60 * 1000);
+  assert.equal(backup.expiresAt.getTime(), now.getTime() + 30 * 24 * 60 * 60 * 1000);
   assert.deepEqual(await provider.verifyBackup({ backupRef: backup.backupRef, databaseName: backup.databaseName }), {
     exists: true, checksum: backup.checksum
   });
