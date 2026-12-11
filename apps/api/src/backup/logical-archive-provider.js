@@ -134,7 +134,6 @@ export function createLogicalArchiveProvider({
       writesReleased = true;
       const backupRef = "logical-archive-" + createdAt.getTime() + "-" + randomUUID();
       const key = objectKey(prefix, databaseName, backupRef);
-      await assertWritesPaused();
       await storage.putObject({
         key,
         body: createReadStream(archivePath),

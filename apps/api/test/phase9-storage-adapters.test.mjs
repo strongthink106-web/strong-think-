@@ -278,6 +278,7 @@ test("logical archive provider requires write quiescence and creates a checksumm
   let writesReleased = false;
   const storage = {
     putObject: async ({ key, body, sha256 }) => {
+      assert.equal(writesPaused, false, "writes should resume once the archive file is sealed, before the slower object upload");
       const chunks = [];
       for await (const chunk of body) chunks.push(Buffer.from(chunk));
       const bytes = Buffer.concat(chunks);
