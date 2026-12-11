@@ -36,6 +36,15 @@ test("R2 object storage signs requests and rejects unsafe object paths", async (
   assert.match(calls[0].url, /mastermind-backups\/backups\/test\.archive\.gz$/);
   assert.match(calls[0].init.headers.authorization, /^AWS4-HMAC-SHA256 Credential=TESTACCESSKEY123\//);
   assert.ok(calls[0].init.headers.authorization.includes("SignedHeaders="));
+  assert.ok(calls[0].init.headers.authorization.includes("if-none-match"), "conditional headers must be included in the SigV4 signed header set");
+  const conflictStorage = createR2ObjectStorage({
+    ...r2Config,
+    fetchImpl: async () => new Response(null, { status: 412 })
+  });
+  await assert.rejects(
+    conflictStorage.putObject({ key: "backups/conditional-conflict.json", body, contentLength: body.length, sha256: createHash("sha256").update(body).digest("hex"), ifNoneMatch: "*" }),
+    /r2_conditional_write_conflict/
+  );
   await assert.rejects(storage.deleteObject({ key: "../escape" }), /Invalid R2 object key/);
 });
 
