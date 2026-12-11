@@ -301,6 +301,12 @@ test("logical archive provider writes tenant-isolated and platform-only archives
       { _id: new ObjectId(), action: "platform-event" }
     ]
   };
+  for (const name of [
+    "memberships", "stores", "store_settings", "theme_configs", "categories", "inventory",
+    "stock_movements", "customers", "orders", "subscriptions", "payment_records", "integrations",
+    "sync_jobs", "media_assets", "outbox_events", "background_jobs", "retention_cases",
+    "backup_manifests"
+  ]) rows[name] ??= [];
   const names = Object.keys(rows);
   const objectStore = new Map();
   let released = 0;
@@ -378,7 +384,12 @@ test("logical archive provider releases the write gate after object upload failu
     mongoUri: "mongodb://test.invalid",
     databaseName: "mastermind_test",
     db: {
-      listCollections: () => ({ toArray: async () => [{ name: "tenants", type: "collection" }] }),
+      listCollections: () => ({ toArray: async () => [
+        "tenants", "memberships", "stores", "store_settings", "theme_configs", "products",
+        "categories", "inventory", "stock_movements", "customers", "orders", "subscriptions",
+        "payment_records", "integrations", "sync_jobs", "media_assets", "audit_logs",
+        "outbox_events", "background_jobs", "retention_cases"
+      ].map((name) => ({ name, type: "collection" })) }),
       collection: () => ({
         findOne: async () => ({ _id: tenantId, status: "active" }),
         listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
