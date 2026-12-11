@@ -1196,7 +1196,9 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
         deletionTombstones.set(entry.tenantId + ":" + entry.lifecycleKey, entry);
         return { recorded: true };
       },
-      list: async () => [...deletionTombstones.values()]
+      list: async () => [...deletionTombstones.values()],
+      listLegalHolds: async () => [],
+      listLegalHoldMarkers: async () => []
     };
     const retention = createRetentionService({
       db, now, batchSize: 1,
