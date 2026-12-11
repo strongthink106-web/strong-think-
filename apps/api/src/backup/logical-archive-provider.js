@@ -154,7 +154,7 @@ export function createLogicalArchiveProvider({
         databaseName,
         tenantIdsIncluded,
         createdAt,
-        expiresAt: new Date(createdAt.getTime() + 29 * DAY_MS),
+        expiresAt: new Date(createdAt.getTime() + 30 * DAY_MS),
         checksum,
         collectionCounts,
         indexNames,
