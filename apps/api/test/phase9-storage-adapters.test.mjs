@@ -370,17 +370,27 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   assert.equal(evidence.checksum, tenantBackup.checksum);
 });
 
-test("logical archive provider always releases the write gate after dump failure", async () => {
+test("logical archive provider releases the write gate after object upload failure", async () => {
+  const tenantId = new ObjectId();
   let released = false;
   const provider = createLogicalArchiveProvider({
     mongoUri: "mongodb://test.invalid",
     databaseName: "mastermind_test",
-    db: { collection: () => ({ find: () => ({ toArray: async () => [] }) }), listCollections: () => ({ toArray: async () => [] }) },
-    storage: { putObject: async () => ({}), getObject: async () => ({ found: false }), deleteObject: async () => ({ alreadyAbsent: true }) },
-    quiesceWrites: async () => async () => { released = true; },
-    runCommand: async () => { throw new Error("simulated_dump_failure"); }
+    db: {
+      listCollections: () => ({ toArray: async () => [{ name: "tenants", type: "collection" }] }),
+      collection: () => ({
+        listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
+        find: () => ({ async *[Symbol.asyncIterator]() { yield { _id: tenantId, status: "active" }; } })
+      })
+    },
+    storage: {
+      putObject: async () => { throw new Error("simulated_upload_failure"); },
+      getObject: async () => ({ found: false }),
+      deleteObject: async () => ({ alreadyAbsent: true })
+    },
+    quiesceWrites: async () => async () => { released = true; }
   });
-  await assert.rejects(provider.createBackup(), /simulated_dump_failure/);
+  await assert.rejects(provider.createBackup({ tenantId: String(tenantId), backupBatchId: "batch-0123456789abcdef0123" }), /simulated_upload_failure/);
   assert.equal(released, true);
   assert.throws(() => createLogicalArchiveProvider({
     mongoUri: "mongodb://test.invalid", databaseName: "mastermind_test",
@@ -389,7 +399,6 @@ test("logical archive provider always releases the write gate after dump failure
     quiesceWrites: undefined
   }), /backup_write_quiescence_adapter_required/);
 });
-
 
 test("retention runtime reconciles tombstones but does not start destructive purge worker by default", async () => {
   let jobWrites = 0;
