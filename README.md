@@ -4,7 +4,7 @@
 
 A planned multi-tenant commerce platform: each business operates its own branded online store while the Strong Think Mastermind Core centrally governs tenant boundaries, platform rules, automation and operational controls.
 
-> Current status: Phase 1 foundation is complete. Phase 2 marketing website and interactive sample storefront previews are implemented; browser/device visual QA and owner acceptance are still pending. This is not a production store builder and does not accept customer accounts or real orders.
+> Current status: production rebaseline is active. The repository now contains a static marketing website, sample-data storefront previews, MongoDB readiness, separate signup/login OTP flows, 30-day sessions, initial tenant/store provisioning and owner-membership RBAC. It is not yet a sellable production store builder: live email delivery, hostname routing, customer dashboard, storefront publishing, commerce, subscriptions and owner operations still require completion and verification. See PRODUCTION-READINESS-PLAN.md. Do not accept real customers or orders until the remaining gates pass.
 
 ## Product principles
 
@@ -17,7 +17,7 @@ A planned multi-tenant commerce platform: each business operates its own branded
 
 ## Repository structure
 
-    apps/api/                 Phase 1 API liveness bootstrap and tests
+    apps/api/                 Node API, MongoDB foundation, OTP auth, tenant registry and tests
     apps/web/                 Phase 2 marketing site and sample storefront previews
     scripts/                  Repository, foundation and website verification
     .github/workflows/        Continuous integration
@@ -26,6 +26,10 @@ A planned multi-tenant commerce platform: each business operates its own branded
     SECURITY.md               Security baseline and launch requirements
     DATABASE-SCHEMA.md        Proposed data model
     package.json              npm workspace and project scripts
+
+## Delivery gates
+
+The owner requires the first two gates to produce a real, sellable SaaS platform—not a static demo. Gate 1 covers the secure production foundation, real database, identity, sessions and tenant authorization. Gate 2 covers real storefronts, catalog, inventory, COD orders and owner operations. Gate 3 covers integrations and growth. Gate 4 covers production operations and launch. See PRODUCTION-READINESS-PLAN.md and WORKBOARD.md for acceptance criteria and evidence.
 
 ## Requirements
 
@@ -44,7 +48,7 @@ Then open http://localhost:8080 in your browser. The site includes ten category 
 
 Supported theme keys: fashion, cosmetics, electronics, restaurant, grocery, jewellery, footwear, home, perfume and general.
 
-The preview supports category filters, product search/sorting, product details, an in-memory demo cart and a non-persistent checkout simulation. It does not call the API, persist customer data, accept payments or create real orders. Do not enter real customer information into the demo. Client registration and live commerce are not enabled.
+The preview supports category filters, product search/sorting, product details, an in-memory demo cart and a non-persistent checkout simulation. It does not call the API, persist customer data, accept payments or create real orders. Do not enter real customer information into the demo. Client registration and live commerce are not enabled. Live OTP delivery still requires deployment email secrets and an independent recipient-inbox test.
 
 ## Run the current API bootstrap
 
@@ -53,7 +57,7 @@ The preview supports category filters, product search/sorting, product details, 
 The service binds to HOST and PORT (defaults to 0.0.0.0:3000).
 
 - GET /healthz — process liveness; returns HTTP 200.
-- GET /readyz — deliberately returns HTTP 503 until a real database connection check exists.
+- GET /readyz — returns ready only after MongoDB ping and schema initialization.\n- POST /auth/register and POST /auth/verify — email OTP signup.\n- POST /auth/login and POST /auth/login/verify — email OTP login for existing active accounts.\n- GET /auth/me and POST /auth/logout — persistent 30-day browser session.
 
 ## Verify
 

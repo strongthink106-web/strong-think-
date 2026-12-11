@@ -51,6 +51,20 @@ The project targets Node.js 26 LTS. Earlier local checks also ran on Node.js 22.
 
 The automated suite currently contains 15 tests. GitHub Actions run #51 passed syntax checks, all automated tests, foundation policy checks and the dedicated website verification step on the latest storefront safety changes. Run #45 also confirmed the complete CI workflow after the security documentation update.
 
+## Phase 5 tenant-registry security checks executed
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Canonical hostname lookup | Only exact registered hostname with active store and active tenant resolves | PASS — real MongoDB Atlas integration |
+| Hostname spoofing/shape | Port-suffixed, unknown and foreign-suffix hostnames do not resolve | PASS — real MongoDB Atlas integration |
+| Concurrent slug claims | Eight concurrent claims create exactly one tenant; seven receive safe conflict errors | PASS — real MongoDB Atlas integration |
+| Settings-write failure | Tenant, membership, store, settings and audit writes all roll back | PASS — real MongoDB Atlas transaction failure injection |
+| Audit-write failure | All earlier tenant provisioning writes roll back | PASS — real MongoDB Atlas transaction failure injection |
+| Tenant POST Origin | Missing and untrusted Origin rejected before authentication/provisioning | PASS — HTTP route integration test |
+| Owner identity | Browser-supplied owner ID ignored; session identity used | PASS — HTTP route integration test |
+
+Latest CI Run #394 passed 76 tests, 0 failed and 0 skipped. The MongoDB Atlas integration test ran against the dedicated `strong_think_mastermind_test` database. These tests do not verify live DNS, TLS, edge proxy trust or public storefront routing.
+
 ## QA not yet completed
 
 - Actual browser interaction testing on Chromium/Chrome.
@@ -77,10 +91,58 @@ Static checks cannot substitute for these manual/browser checks.
 11. Concurrent checkout cannot oversell stock.
 12. Sheets copy is created in the authorized client's Drive.
 13. Sync is idempotent; failures retry without duplicate rows.
-14. Trial, introductory fee and monthly ৳500 periods calculate correctly.
+14. Trial is days 1–7 free, days 8–37 one-time ৳80, then Standard ৳499/month or Premium ৳800/month.
 15. Expiry and grace-period policies behave as configured.
 16. Owner can independently control admin access, checkout and public storefront.
 17. Mobile and desktop journeys work accessibly.
 18. Backup restore is demonstrated in a test environment.
 
 Never mark a test passed until its command, environment and result are recorded.
+
+
+## Phase 8 audit, outbox and background-job tests executed
+
+| Test | Expected behavior | Result |
+|---|---|---|
+| Audit metadata validation | Reject sensitive field names, email/phone/URL/token-like values, free-form strings, nested objects and oversized metadata | PASS — unit and real Atlas integration |
+| Audit persistence | Persist validated actor/action/tenant metadata in MongoDB | PASS — real MongoDB Atlas |
+| Outbox deduplication | Same tenant + dedupe key returns the existing event; another tenant can use the same key independently | PASS — real MongoDB Atlas |
+| Outbox delivery | Only registered handler runs; successful delivery is acknowledged | PASS — real MongoDB Atlas |
+| Outbox retry | Retryable handler failure schedules bounded retry and emits audit event | PASS — real MongoDB Atlas |
+| Outbox expired final lease | Expired processing event at its attempt ceiling moves to dead-letter and writes audit | PASS — real MongoDB Atlas |
+| Job idempotency | Duplicate tenant/type/key does not create another job; different tenant remains isolated | PASS — real MongoDB Atlas |
+| Concurrent job claim | Two workers cannot claim the same job simultaneously | PASS — real MongoDB Atlas |
+| Lease ownership | Old/forged lease token cannot heartbeat or complete a reclaimed job | PASS — real MongoDB Atlas |
+| Job retry/dead-letter | Retry uses bounded backoff; terminal failure is audited and emits outbox event | PASS — real MongoDB Atlas |
+| Successful job completion | Success state, audit record and outbox event commit transactionally | PASS — real MongoDB Atlas |
+| Expired final job lease | Worker crash on final attempt is reaped into dead-letter with audit and outbox in the same transaction | PASS — real MongoDB Atlas |
+| Test cleanup | Phase 8 test jobs, outbox records and test-only audit markers are cleaned from the dedicated test DB | PASS — post-run Atlas inspection |
+| Index verification | Job claim/lease/idempotency, outbox claim/lease/dedupe and audit query indexes exist | PASS — post-run Atlas index inspection |
+
+Final Phase 8 GitHub Actions Run #663: https://github.com/strongthink106-web/strong-think-/actions/runs/48553435087
+
+- **105 passed, 0 failed, 0 skipped.**
+- Real MongoDB Atlas integration test configuration was required by CI; integration tests were not allowed to silently skip.
+- Dependency audit gate reported **0 vulnerabilities**.
+- Syntax checks, foundation policy checks and marketing/storefront verification passed.
+- This verifies the backend code against the dedicated test database. It does not claim production worker deployment, external notification delivery, live hosting/browser verification, database-admin tamper-proof audit immutability or production readiness.
+
+
+## Phase 9 — Backup, retention and deletion tests
+
+| Test | Expected behavior | Status |
+|---|---|---|
+| Grace-period guard | Suspension case rejected before grace deadline | Implemented; Atlas CI pending |
+| Suspension and deadlines | Tenant becomes suspended; 30-day retention and 60-day backup-retention deadlines recorded | Implemented; Atlas CI pending |
+| Lifecycle idempotency | Same tenant/lifecycle key returns existing case | Implemented; Atlas CI pending |
+| Legal hold | Purge blocked while legal hold is active | Implemented; Atlas CI pending |
+| Renewal cancellation | Retaining case can be cancelled before deadline and tenant reactivated by internal authority | Implemented; Atlas CI pending |
+| Bounded resumable purge | Each invocation deletes at most configured batch size from one allowlisted collection | Implemented; Atlas CI pending |
+| Financial/audit exclusion | Orders, payment records and audit evidence remain | Implemented; Atlas CI pending |
+| Backup manifest | Duplicate registration is idempotent; provider confirmation requires SHA-256 metadata | Implemented; Atlas CI pending |
+| Restore verification | Requires provider-confirmed backup, isolated database name and passing integrity assertion | Implemented; Atlas CI pending |
+| Backup expiry/legal hold | Expiry eligibility is blocked when an active legal hold exists | Implemented; Atlas CI pending |
+| Real provider restore | Restore an Atlas backup into an isolated database and validate real data | NOT VERIFIED — manual production-readiness gate |
+| Provider snapshot expiry | Confirm actual Atlas snapshot retention/deletion in provider control plane | NOT VERIFIED — manual operational gate |
+
+A passing manifest-state test is not a real Atlas backup or restore drill. Never report those operational gates as passed based only on application tests.

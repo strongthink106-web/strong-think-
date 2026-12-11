@@ -35,7 +35,9 @@ This is a target topology, not a statement that the external services are provis
 - Authenticate the user, then verify active membership and role for the resolved tenant.
 - Add tenantId to request context only after server-side resolution.
 - Scope every tenant-owned database query, aggregation, cache key, job payload, media lookup and Google resource mapping to that tenantId.
-- Owner access uses explicit platform permissions and is audited; it is not an ordinary client role.
+- Owner access uses explicit platform permissions and is audited; it is not an ordinary client role. Customer Admin and Owner Super Admin remain separate security boundaries.
+- Mastermind Core is the sole authority for tenant identity and permissions. Customers own their business content and records; Strong Think owns platform code and infrastructure. Customers never receive raw MongoDB access or platform-owner permissions.
+- Resolve an active public store only from its exact canonical hostname in the server-owned registry; provisioning, suspended or deleted stores/tenants must not be publicly resolved.
 - Test cross-tenant reads and writes as negative authorization cases.
 
 ## Data and integration boundaries
@@ -74,7 +76,7 @@ apps/api contains the Phase 1 liveness bootstrap. apps/web now contains the Phas
 
 - First themes: Fashion, Cosmetics, Electronics, Restaurant, Grocery, Jewellery, Footwear, Home & Decor, Perfume and General Store.
 - Initial checkout: Cash on Delivery.
-- Subscription: days 1–7 free; days 8–30 one-time introductory fee (amount still to confirm); thereafter ৳500 monthly, not three months upfront.
+- Subscription: days 1–7 free; days 8–37 one-time ৳80 fee; from day 38 onward Standard ৳499/month or Premium ৳800/month. Billing is monthly, not three months upfront.
 - Google Sheets: copy a master template into each client's own Google Drive after OAuth authorization.
 - AI does not override platform rules, permissions, payment status or tenant boundaries.
 
