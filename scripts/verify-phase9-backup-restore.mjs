@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { Readable } from "node:stream";
+import { writeFile } from "node:fs/promises";
 import { MongoClient, ObjectId } from "mongodb";
 import { ensureDatabaseSchema } from "../apps/api/src/database/schema.js";
 import { createDatabaseWriteGate } from "../apps/api/src/backup/write-gate.js";
@@ -81,6 +82,14 @@ try {
     objectDeleted: !objects.has(firstObjectKey),
     writeGateRecovered: (await writeGate.status()).ready
   }));
+} catch (error) {
+  const diagnostic = String(error?.stack ?? error?.message ?? "phase9_restore_drill_failed")
+    .replace(uri, "[REDACTED_MONGODB_URI]")
+    .replace(/mongodb(?:\+srv)?:\/\/[^\s"'<>]+/gi, "[REDACTED_MONGODB_URI]")
+    .replace(/(password|passwd|pwd|username|user)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,]+)/gi, "$1=[REDACTED]")
+    .slice(0, 4_000);
+  await writeFile("/tmp/phase9-backup-restore-diagnostics.txt", diagnostic + "\n", { mode: 0o600 }).catch(() => {});
+  throw error;
 } finally {
   await runtime?.stop().catch(() => {});
   const sourceDb = client.db(databaseName);
