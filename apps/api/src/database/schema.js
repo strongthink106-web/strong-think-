@@ -172,6 +172,7 @@ const definitions = {
       legalHoldReasonCode: string,
       legalHoldMarkerPlacedAt: date,
       legalHoldMarkerReleasedAt: date,
+      retainedMediaObjectKeys: { bsonType: "array", maxItems: 5000, uniqueItems: true, items: { bsonType: "string", minLength: 1, maxLength: 1024 } },
       collectionIndex: { bsonType: "int", minimum: 0 },
       restoreGeneration: { bsonType: "int", minimum: 0 },
       mediaDeletionPending: {

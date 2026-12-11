@@ -28,9 +28,12 @@ function validateTombstone(entry) {
   for (const field of ["deletedAt", "backupRetentionEndsAt"]) {
     if (!(entry[field] instanceof Date) || !Number.isFinite(entry[field].getTime())) throw new TypeError("Invalid tombstone " + field);
   }
+  if (entry.backupRetentionEndsAt < entry.deletedAt) throw new TypeError("Invalid tombstone retention window");
+  const mediaKeys = entry.retainedMediaObjectKeys ?? [];
+  if (!Array.isArray(mediaKeys) || mediaKeys.length > 5000 || mediaKeys.some((key) => typeof key !== "string" || key.length < 1 || key.length > 1024) || new Set(mediaKeys).size !== mediaKeys.length) throw new TypeError("Invalid tombstone retained media keys");
 }
 
-async function readText(stream, maxBytes = 32_768) {
+async function readText(stream, maxBytes = 1_048_576) {
   const chunks = [];
   let size = 0;
   for await (const chunk of stream) {
@@ -51,24 +54,68 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
 
   async function write(entry) {
     validateTombstone(entry);
-    const normalized = {
-      tenantId: entry.tenantId.toLowerCase(),
-      tenantSlug: entry.tenantSlug,
-      lifecycleKey: entry.lifecycleKey,
-      deletedAt: entry.deletedAt.toISOString(),
-      backupRetentionEndsAt: entry.backupRetentionEndsAt.toISOString()
-    };
-    const body = Buffer.from(JSON.stringify(normalized));
-    const key = prefix + "/" + normalized.tenantId + "/" + encodeURIComponent(normalized.lifecycleKey) + ".json";
-    await storage.putObject({
-      key,
-      body,
-      contentLength: body.length,
-      contentType: "application/json",
-      sha256: createHash("sha256").update(body).digest("hex"),
-      metadata: { "record-type": "tenant-deletion-tombstone", "tenant-id": normalized.tenantId }
-    });
-    return { recorded: true, key };
+    const key = prefix + "/" + entry.tenantId.toLowerCase() + "/" + encodeURIComponent(entry.lifecycleKey) + ".json";
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existingObject = await storage.getObject({ key });
+      let normalized = {
+        tenantId: entry.tenantId.toLowerCase(),
+        tenantSlug: entry.tenantSlug,
+        lifecycleKey: entry.lifecycleKey,
+        deletedAt: entry.deletedAt,
+        backupRetentionEndsAt: entry.backupRetentionEndsAt,
+        retainedMediaObjectKeys: [...(entry.retainedMediaObjectKeys ?? [])]
+      };
+      let condition;
+      if (existingObject?.found && existingObject.body) {
+        let parsed;
+        try { parsed = JSON.parse(await readText(existingObject.body)); }
+        catch { throw new Error("deletion_tombstone_invalid_json"); }
+        const existing = {
+          tenantId: parsed.tenantId,
+          tenantSlug: parsed.tenantSlug,
+          lifecycleKey: parsed.lifecycleKey,
+          deletedAt: new Date(parsed.deletedAt),
+          backupRetentionEndsAt: new Date(parsed.backupRetentionEndsAt),
+          retainedMediaObjectKeys: parsed.retainedMediaObjectKeys ?? []
+        };
+        validateTombstone(existing);
+        if (existing.tenantId.toLowerCase() !== normalized.tenantId || existing.lifecycleKey !== normalized.lifecycleKey) throw new Error("deletion_tombstone_identity_conflict");
+        if (typeof existingObject.etag !== "string" || !existingObject.etag) throw new Error("deletion_tombstone_etag_unavailable");
+        normalized = {
+          ...normalized,
+          deletedAt: existing.deletedAt > normalized.deletedAt ? existing.deletedAt : normalized.deletedAt,
+          backupRetentionEndsAt: existing.backupRetentionEndsAt > normalized.backupRetentionEndsAt ? existing.backupRetentionEndsAt : normalized.backupRetentionEndsAt,
+          retainedMediaObjectKeys: [...new Set([...existing.retainedMediaObjectKeys, ...normalized.retainedMediaObjectKeys])]
+        };
+        condition = { ifMatch: existingObject.etag };
+      } else {
+        condition = { ifNoneMatch: "*" };
+      }
+      validateTombstone(normalized);
+      const body = Buffer.from(JSON.stringify({
+        ...normalized,
+        deletedAt: normalized.deletedAt.toISOString(),
+        backupRetentionEndsAt: normalized.backupRetentionEndsAt.toISOString()
+      }));
+      try {
+        await storage.putObject({
+          key,
+          body,
+          contentLength: body.length,
+          contentType: "application/json",
+          sha256: createHash("sha256").update(body).digest("hex"),
+          metadata: { "record-type": "tenant-deletion-tombstone", "tenant-id": normalized.tenantId },
+          ...condition
+        });
+        return { recorded: true, key, retainedMediaObjectCount: normalized.retainedMediaObjectKeys.length };
+      } catch (error) {
+        if (error?.message !== "r2_conditional_write_conflict" || attempt === 7) {
+          if (error?.message === "r2_conditional_write_conflict") throw new Error("deletion_tombstone_concurrent_update");
+          throw error;
+        }
+      }
+    }
+    throw new Error("deletion_tombstone_concurrent_update");
   }
 
   async function list() {
@@ -90,7 +137,8 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
           tenantSlug: parsed.tenantSlug,
           lifecycleKey: parsed.lifecycleKey,
           deletedAt: new Date(parsed.deletedAt),
-          backupRetentionEndsAt: new Date(parsed.backupRetentionEndsAt)
+          backupRetentionEndsAt: new Date(parsed.backupRetentionEndsAt),
+          retainedMediaObjectKeys: parsed.retainedMediaObjectKeys ?? []
         };
         validateTombstone(tombstone);
         const expectedKey = prefix + "/" + tombstone.tenantId.toLowerCase() + "/" + encodeURIComponent(tombstone.lifecycleKey) + ".json";
@@ -283,22 +331,39 @@ export function createR2DeletionTombstoneStore({ storage, prefix = "strong-think
 }
 
 export function createR2MediaDeletionAdapter({ storage, concurrency = 5 }) {
-  if (!storage || typeof storage.deleteObject !== "function") throw new TypeError("R2 media deletion storage is incomplete");
+  if (!storage || typeof storage.deleteObject !== "function" ||
+      (typeof storage.headObject !== "function" && typeof storage.getObject !== "function")) {
+    throw new TypeError("R2 media retention storage is incomplete");
+  }
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 20) throw new TypeError("Invalid deletion concurrency");
-  return async function deleteMediaObjects({ objectKeys }) {
-    if (!Array.isArray(objectKeys) || objectKeys.some((key) => typeof key !== "string" || key.length < 1 || key.length > 1024)) {
-      throw new TypeError("Invalid media object keys");
-    }
+  return async function deleteMediaObjects({ objectKeys, permanently = false }) {
+    if (!Array.isArray(objectKeys) || objectKeys.length > 5000 ||
+        objectKeys.some((key) => typeof key !== "string" || key.length < 1 || key.length > 1024) ||
+        new Set(objectKeys).size !== objectKeys.length) throw new TypeError("Invalid media object keys");
     const deletedObjectKeys = [];
+    const retainedObjectKeys = [];
     let next = 0;
     const workers = Array.from({ length: Math.min(concurrency, objectKeys.length) }, async () => {
       while (next < objectKeys.length) {
-        const index = next++;
-        const result = await storage.deleteObject({ key: objectKeys[index] });
-        if (result?.deleted === true || result?.alreadyAbsent === true) deletedObjectKeys.push(objectKeys[index]);
+        const key = objectKeys[next++];
+        if (permanently) {
+          const result = await storage.deleteObject({ key });
+          if (result?.deleted === true || result?.alreadyAbsent === true) deletedObjectKeys.push(key);
+          continue;
+        }
+        let exists = false;
+        if (typeof storage.headObject === "function") {
+          exists = (await storage.headObject({ key }))?.found === true;
+        } else {
+          const result = await storage.getObject({ key });
+          exists = result?.found === true;
+          result?.body?.destroy?.();
+        }
+        deletedObjectKeys.push(key);
+        if (exists) retainedObjectKeys.push(key);
       }
     });
     await Promise.all(workers);
-    return { deletedObjectKeys };
+    return permanently ? { deletedObjectKeys } : { deletedObjectKeys, retainedObjectKeys };
   };
 }

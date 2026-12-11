@@ -327,7 +327,8 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
               tenantSlug: current.slug,
               lifecycleKey,
               deletedAt: at,
-              backupRetentionEndsAt
+              backupRetentionEndsAt,
+              retainedMediaObjectKeys: record.retainedMediaObjectKeys ?? []
             }
           };
           return;
@@ -434,7 +435,8 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         objectKeys: pending.objectKeys,
         idempotencyKey: pending.idempotencyKey
       });
-      if (!deletion || !Array.isArray(deletion.deletedObjectKeys) || pending.objectKeys.some((key) => !deletion.deletedObjectKeys.includes(key))) {
+      const retainedObjectKeys = Array.isArray(deletion?.retainedObjectKeys) ? [...new Set(deletion.retainedObjectKeys)] : [];
+      if (!deletion || !Array.isArray(deletion.deletedObjectKeys) || pending.objectKeys.some((key) => !deletion.deletedObjectKeys.includes(key)) || retainedObjectKeys.some((key) => !pending.objectKeys.includes(key))) {
         throw new Error("media_deletion_incomplete");
       }
       const mediaSession = db.client.startSession();
@@ -469,6 +471,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           );
           if (stillPresent !== 0) throw new Error("media_metadata_deletion_incomplete");
           const update = { $unset: { mediaDeletionPending: "" }, $set: { updatedAt: at } };
+          if (retainedObjectKeys.length) update.$addToSet = { retainedMediaObjectKeys: { $each: retainedObjectKeys } };
           if (!pending.hasMore) update.$inc = { collectionIndex: 1 };
           const changed = await cases.updateOne(
             { _id: currentCase._id, state: "deleting", legalHold: false, "mediaDeletionPending.idempotencyKey": pending.idempotencyKey },
@@ -870,7 +873,8 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       retainedForBackup: 0,
       retainedForLegalHold: 0,
       retainedForIncompleteDeletion: 0,
-      retainedForActiveRetentionJobs: 0
+      retainedForActiveRetentionJobs: 0,
+      mediaObjectsRemoved: 0
     };
     for (const tombstone of tombstones) {
       validDate(tombstone.backupRetentionEndsAt, "tombstone.backupRetentionEndsAt");
@@ -926,6 +930,22 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       });
       summary.retentionJobsRemoved += jobCleanup.deletedCount ?? 0;
       summary.retentionOutboxEventsRemoved += outboxCleanup.deletedCount ?? 0;
+      const retainedMediaObjectKeys = tombstone.retainedMediaObjectKeys ?? [];
+      if (!Array.isArray(retainedMediaObjectKeys) || retainedMediaObjectKeys.length > 5000) throw new Error("deletion_tombstone_media_manifest_invalid");
+      if (retainedMediaObjectKeys.length) {
+        if (typeof deleteMediaObjects !== "function") throw new Error("media_deletion_adapter_required");
+        const mediaCleanup = await deleteMediaObjects({
+          tenantId: String(tenant),
+          objectKeys: retainedMediaObjectKeys,
+          idempotencyKey: "retained-media-expiry:" + tombstone.lifecycleKey,
+          permanently: true
+        });
+        if (!mediaCleanup || !Array.isArray(mediaCleanup.deletedObjectKeys) ||
+            retainedMediaObjectKeys.some((key) => !mediaCleanup.deletedObjectKeys.includes(key))) {
+          throw new Error("retained_media_expiry_incomplete");
+        }
+        summary.mediaObjectsRemoved += retainedMediaObjectKeys.length;
+      }
       const result = await tombstoneStore.remove({ tenantId: String(tenant), lifecycleKey: tombstone.lifecycleKey });
       if (!result || (result.deleted !== true && result.alreadyAbsent !== true)) {
         throw new Error("deletion_tombstone_removal_unconfirmed");
