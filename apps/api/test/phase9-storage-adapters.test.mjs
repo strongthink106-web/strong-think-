@@ -654,3 +654,36 @@ test("R2 HEAD verifies archive metadata without downloading the object", async (
   assert.equal(result.contentLength, 4096);
   assert.equal(result.metadata.sha256, "a".repeat(64));
 });
+
+test("R2 media object adapter streams downloads and treats repeated deletion as idempotent", async () => {
+  const calls = [];
+  const payload = Buffer.from("virtual-media-payload");
+  const storage = createR2ObjectStorage({
+    ...r2Config,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init.method });
+      if (init.method === "GET") return new Response(Readable.toWeb(Readable.from([payload])), {
+        status: 200,
+        headers: { "content-length": String(payload.length), etag: '"media-etag"' }
+      });
+      if (init.method === "DELETE" && calls.filter((item) => item.method === "DELETE").length === 1) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    }
+  });
+  const downloaded = await storage.getObject({ key: "tenants/0123456789abcdef01234567/media/abcdef0123456789abcdef01/original" });
+  assert.equal(downloaded.found, true);
+  const chunks = [];
+  for await (const chunk of downloaded.body) chunks.push(Buffer.from(chunk));
+  assert.deepEqual(Buffer.concat(chunks), payload);
+  assert.deepEqual(
+    await storage.deleteObject({ key: "tenants/0123456789abcdef01234567/media/abcdef0123456789abcdef01/original" }),
+    { deleted: true, alreadyAbsent: false }
+  );
+  assert.deepEqual(
+    await storage.deleteObject({ key: "tenants/0123456789abcdef01234567/media/abcdef0123456789abcdef01/original" }),
+    { deleted: false, alreadyAbsent: true }
+  );
+  assert.deepEqual(calls.map((item) => item.method), ["GET", "DELETE", "DELETE"]);
+});
