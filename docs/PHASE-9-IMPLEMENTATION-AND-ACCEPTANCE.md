@@ -115,11 +115,11 @@ Paths: apps/api/src/storage/r2-object-storage.js, apps/api/src/retention/r2-dele
 
 Path: apps/api/src/backup/logical-archive-provider.js
 
-- Creates gzip mongodump archives for only the configured Mastermind database.
-- Requires a write-quiescence callback before dumping; it fails closed if no callback is supplied.
-- Uploads archives through the R2 object-storage adapter, computes SHA-256, records tenant coverage, collection counts and index names, and sets a 30-day maximum expiry.
-- Re-downloads and hashes the archive before confirmation; restore verification downloads the archive, restores into a strictly isolated phase9_restore_* database, checks collection counts and index names, and removes only that temporary database.
-- This provider is a tested code component, not yet activated by the production server. No write-quiescence implementation or production R2 credentials have been configured.
+- The former database-wide mongodump implementation has been disabled. It could not enforce per-tenant legal-hold and expiry boundaries, so one tenant could retain unrelated tenants’ data.
+- `createBackup()` now fails closed with `tenant_partitioned_backup_not_implemented` before invoking mongodump or uploading an object. The write gate is released on this rejection.
+- No unsafe shared archive can be registered or reported as backup-ready through this provider.
+- Remaining implementation: tenant-partitioned archives for each tenant plus a separate platform-only archive, with explicit collection ownership/filter rules, per-partition manifests/checksums, isolated restore and tombstone reconciliation.
+- This is a security containment change, not a completed backup feature. Production backup readiness remains unavailable.
 
 ## Current infrastructure facts and blockers
 
