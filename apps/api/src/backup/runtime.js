@@ -35,7 +35,9 @@ export function createBackupRuntime({
   });
   const backup = createBackupService({
     db, now, verifyBackup: provider.verifyBackup, verifyRestore: provider.verifyRestore,
-    deleteProviderBackup: provider.deleteProviderBackup, listLegalHolds: tombstoneStore.listLegalHolds
+    deleteProviderBackup: provider.deleteProviderBackup,
+    listLegalHolds: tombstoneStore.listLegalHolds,
+    listDeletionTombstones: tombstoneStore.list
   });
   const locks = db.collection("runtime_locks");
   const manifests = db.collection("backup_manifests");
