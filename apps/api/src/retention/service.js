@@ -5,7 +5,7 @@ import { createAuditService } from "../audit/service.js";
 const PURGE_COLLECTIONS = Object.freeze([
   "products", "categories", "inventory", "stock_movements", "orders", "customers",
   "subscriptions", "integrations", "sync_jobs", "theme_configs", "store_settings",
-  "stores", "memberships", "media_assets", "outbox_events", "background_jobs",
+  "stores", "memberships", "media_assets", "media_usage", "outbox_events", "background_jobs",
   "audit_logs", "payment_records"
 ]);
 const DAY_MS = 24 * 60 * 60 * 1000;
