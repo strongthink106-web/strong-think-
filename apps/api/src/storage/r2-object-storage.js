@@ -60,7 +60,7 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
   }
 
   async function request(method, key, options = {}) {
-    const { body, contentLength, contentType, sha256, metadata = {}, queryParams = {} } = options;
+    const { body, contentLength, contentType, sha256, metadata = {}, queryParams = {}, ifMatch, ifNoneMatch } = options;
     const query = Object.entries(queryParams)
       .filter(([, value]) => value !== undefined && value !== null)
       .map(([name, value]) => [encodeSegment(name), encodeSegment(String(value))])
@@ -73,6 +73,15 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
       extraHeaders["x-amz-meta-" + name.toLowerCase()] = value;
     }
     if (contentType) extraHeaders["content-type"] = contentType;
+    if (ifMatch !== undefined) {
+      if (typeof ifMatch !== "string" || ifMatch.length < 1 || ifMatch.length > 512) throw new TypeError("Invalid R2 If-Match condition");
+      extraHeaders["if-match"] = ifMatch;
+    }
+    if (ifNoneMatch !== undefined) {
+      if (typeof ifNoneMatch !== "string" || ifNoneMatch.length < 1 || ifNoneMatch.length > 512) throw new TypeError("Invalid R2 If-None-Match condition");
+      extraHeaders["if-none-match"] = ifNoneMatch;
+    }
+    if (ifMatch !== undefined && ifNoneMatch !== undefined) throw new TypeError("R2 conditional writes must use only one condition");
     if (contentLength !== undefined && (!Number.isSafeInteger(contentLength) || contentLength < 0)) throw new TypeError("Invalid R2 content length");
     const payloadHash = sha256 ?? (body === undefined ? EMPTY_SHA256 : Buffer.isBuffer(body) || typeof body === "string" ? digest(body) : null);
     if (!payloadHash || !/^[a-f0-9]{64}$/i.test(payloadHash)) throw new TypeError("A SHA-256 payload digest is required");
@@ -86,8 +95,9 @@ export function createR2ObjectStorage({ accountId, bucket, accessKeyId, secretAc
     catch { throw new Error("r2_network_request_failed"); }
   }
 
-  async function putObject({ key, body, contentLength, contentType = "application/octet-stream", sha256, metadata = {} }) {
-    const response = await request("PUT", key, { body, contentLength, contentType, sha256, metadata });
+  async function putObject({ key, body, contentLength, contentType = "application/octet-stream", sha256, metadata = {}, ifMatch, ifNoneMatch }) {
+    const response = await request("PUT", key, { body, contentLength, contentType, sha256, metadata, ifMatch, ifNoneMatch });
+    if (response.status === 412) throw new Error("r2_conditional_write_conflict");
     if (!response.ok) throw new Error("r2_put_object_failed");
     return { etag: response.headers.get("etag") ?? null, versionId: response.headers.get("x-amz-version-id") ?? null };
   }
