@@ -104,7 +104,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
         const expectedGraceEndsAt = new Date(subscription.expiresAt.getTime() + 7 * DAY_MS);
         if (expectedGraceEndsAt.getTime() !== graceEndsAt.getTime()) throw new Error("tenant_grace_boundary_mismatch");
         const retentionEndsAt = new Date(at.getTime() + 30 * DAY_MS);
-        const backupRetentionEndsAt = new Date(retentionEndsAt.getTime() + 29 * DAY_MS);
+        const backupRetentionEndsAt = new Date(retentionEndsAt.getTime() + 30 * DAY_MS);
         const document = {
           tenantId: tenant, lifecycleKey, state: "retaining", suspendedAt: at,
           retentionEndsAt, backupRetentionEndsAt, legalHold: false, collectionIndex: 0, restoreGeneration: 0,
@@ -117,7 +117,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
           { session }
         );
         if (changed.modifiedCount !== 1) throw new Error("tenant_state_changed");
-        const metadata = { retentionDays: 30, backupRetentionDays: 29 };
+        const metadata = { retentionDays: 30, backupRetentionDays: 30 };
         await audit.append({ actorType: "system", tenantId: tenant, action: "tenant.retention.started", metadata, session });
         await audit.recordEvent({ eventType: "tenant.retention.started", tenantId: tenant, payload: metadata, dedupeKey: retentionEventDedupeKey("start", lifecycleKey), session });
         result = { id: String(inserted.insertedId), duplicate: false, state: "retaining", retentionEndsAt, backupRetentionEndsAt };
