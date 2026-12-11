@@ -53,6 +53,7 @@ export function createBackupRuntime({
   let heartbeatTimer = null;
   let lastSuccessfulAt = null;
   let lastBackupRef = null;
+  let lastBackupBatchId = null;
   let lastVerifiedAt = null;
   let lastChecksum = null;
   let lastObjectCheckAt = null;
@@ -67,7 +68,7 @@ export function createBackupRuntime({
   function status() {
     const at = currentTime();
     const fresh = validDate(lastSuccessfulAt) && at.getTime() - lastSuccessfulAt.getTime() <= backupIntervalMs + 60 * 60 * 1000;
-    return Object.freeze({ started, leader, ready: ready && fresh, lastSuccessfulAt: validDate(lastSuccessfulAt) ? lastSuccessfulAt : null, lastVerifiedAt: validDate(lastVerifiedAt) ? lastVerifiedAt : null, lastBackupRef, nextBackupAt: validDate(nextBackupAt) ? nextBackupAt : null });
+    return Object.freeze({ started, leader, ready: ready && fresh, lastSuccessfulAt: validDate(lastSuccessfulAt) ? lastSuccessfulAt : null, lastVerifiedAt: validDate(lastVerifiedAt) ? lastVerifiedAt : null, lastBackupRef, lastBackupBatchId, nextBackupAt: validDate(nextBackupAt) ? nextBackupAt : null });
   }
   function startHeartbeat() {
     if (heartbeatTimer) return;
@@ -174,6 +175,7 @@ export function createBackupRuntime({
     lastSuccessfulAt = new Date(Math.min(...snapshots.map((snapshot) => snapshot.createdAt.getTime())));
     lastVerifiedAt = verifiedAt;
     lastBackupRef = platformSnapshot.backupRef;
+    lastBackupBatchId = backupBatchId;
     lastChecksum = platformSnapshot.checksum;
     lastObjectCheckAt = verifiedAt;
     ready = true;
@@ -231,7 +233,7 @@ export function createBackupRuntime({
       ready = false; lastSuccessfulAt = oldestCreatedAt; lastVerifiedAt = null; lastBackupRef = platformManifest.backupRef; lastChecksum = platformManifest.checksum; return false;
     }
     ready = true; lastSuccessfulAt = oldestCreatedAt; lastVerifiedAt = at;
-    lastBackupRef = platformManifest.backupRef; lastChecksum = platformManifest.checksum;
+    lastBackupRef = platformManifest.backupRef; lastBackupBatchId = platformManifest.backupBatchId; lastChecksum = platformManifest.checksum;
     lastObjectCheckAt = at; nextBackupAt = new Date(oldestCreatedAt.getTime() + backupIntervalMs);
     await notifyBackupReady();
     return true;
