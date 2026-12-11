@@ -11,7 +11,7 @@ import { BSON, MongoClient } from "mongodb";
 const { EJSON } = BSON;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const SAFE_DB = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_DB = /^[A-Za-z0-9_-]{1,38}$/;
 
 function runTool(command, args) {
   return new Promise((resolve, reject) => {
@@ -159,7 +159,7 @@ export function createLogicalArchiveProvider({
 
   async function verifyRestore({ backupRef, sourceDatabaseName, targetDatabaseName, expectedChecksum, expectedCollectionCounts, expectedIndexes, expectedCollectionDigests }) {
     if (sourceDatabaseName !== databaseName || typeof targetDatabaseName !== "string" ||
-        !/^phase9_restore_[a-z0-9_-]{1,48}$/i.test(targetDatabaseName) || targetDatabaseName === sourceDatabaseName) {
+        !/^phase9_restore_[a-z0-9_-]{1,23}$/i.test(targetDatabaseName) || targetDatabaseName === sourceDatabaseName) {
       throw new Error("restore_target_must_be_isolated");
     }
     if (typeof backupRef !== "string" || !/^logical-archive-[A-Za-z0-9._:-]{8,180}$/.test(backupRef) ||
