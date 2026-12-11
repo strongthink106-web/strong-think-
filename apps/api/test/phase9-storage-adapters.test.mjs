@@ -265,7 +265,7 @@ test("retention purge worker derives tenant scope from the claimed job and queue
   assert.match(calls[0].idempotencyKey, /^retention-purge:[a-f0-9]{64}$/);
 });
 
-test("retention sweep schedules the next daily sweep", async () => {
+test("retention sweep schedules the next 12-hour sweep", async () => {
   const now = new Date("2026-12-10T12:00:00.000Z");
   const calls = [];
   const queue = { enqueue: async (job) => { calls.push(job); return { duplicate: false }; } };
@@ -278,7 +278,7 @@ test("retention sweep schedules the next daily sweep", async () => {
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].jobType, "tenant.retention.sweep");
-  assert.equal(calls[0].runAt.toISOString(), "2026-12-11T12:00:00.000Z");
+  assert.equal(calls[0].runAt.toISOString(), "2026-12-11T00:00:00.000Z");
 });
 
 
