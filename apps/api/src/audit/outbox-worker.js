@@ -16,7 +16,7 @@ export class OutboxLeaseError extends Error {
   }
 }
 
-export function createOutboxWorker({ db, handlers, workerId, log, now = () => new Date(), leaseMs = 30_000, pollIntervalMs = 1_000, heartbeatIntervalMs }) {
+export function createOutboxWorker({ db, handlers, workerId, log, now = () => new Date(), leaseMs = 30_000, pollIntervalMs = 1_000, heartbeatIntervalMs, writeGate }) {
   if (!db || typeof db.collection !== "function") throw new TypeError("Outbox worker requires MongoDB");
   if (!handlers || typeof handlers !== "object" || Array.isArray(handlers)) throw new TypeError("Outbox worker requires handlers");
   if (typeof workerId !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(workerId)) throw new TypeError("Invalid workerId");
@@ -145,6 +145,16 @@ export function createOutboxWorker({ db, handlers, workerId, log, now = () => ne
   }
 
   async function runOne() {
+    const releaseWrite = writeGate ? await writeGate.enterWrite() : null;
+    if (writeGate && typeof releaseWrite !== "function") return false;
+    try {
+      return await runOneWithWriteLease();
+    } finally {
+      await releaseWrite?.();
+    }
+  }
+
+  async function runOneWithWriteLease() {
     const event = await claimNext();
     if (!event) return false;
     const handler = registry.get(event.eventType);
