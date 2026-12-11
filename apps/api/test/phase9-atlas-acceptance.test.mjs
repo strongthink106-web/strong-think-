@@ -539,7 +539,8 @@ test("Phase 9 Atlas acceptance: retention, legal hold, resumable purge, isolatio
     assert.equal(tombstoneCleanup.mediaObjectsRemoved, 2, "retained media must be physically removed at the 30-day backup expiry");
     const expiredMediaCase = await db.collection("retention_cases").findOne({ tenantId: tenantA, lifecycleKey });
     assert.ok(expiredMediaCase.retainedMediaObjectsPurgedAt instanceof Date);
-    assert.equal(await db.collection("backup_manifests").countDocuments({}), 0);
+    assert.equal(await db.collection("backup_manifests").countDocuments({}), 1, "platform-only backup must remain after customer tenant cleanup");
+    assert.ok(await db.collection("backup_manifests").findOne({ backupRef: "phase9-platform-only-" + suffix }), "customer retention cleanup must not delete platform backups");
     assert.ok(tombstoneCleanup.retentionOutboxEventsRemoved > 0);
     assert.equal(await db.collection("background_jobs").countDocuments({ tenantId: tenantA }), 0);
     assert.equal(await db.collection("outbox_events").countDocuments({ tenantId: tenantA }), 0);
