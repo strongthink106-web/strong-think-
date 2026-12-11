@@ -24,7 +24,7 @@ This work starts Phase 10 on `production-foundation-audit`. It does not merge to
 - HTTP upload/download endpoints and authenticated media delivery are not yet connected to the service.
 - R2 credentials and a real bucket are not configured; no live R2 upload/download roundtrip has been performed.
 - Upload/download size limits, storage thresholds and email/dashboard notices still need end-to-end integration.
-- Automated tests cannot currently be verified through GitHub Actions because runner provisioning fails before jobs start. A test that has not executed is not marked passed.
+- Automated tests cannot currently be verified through GitHub Actions because runner provisioning fails before jobs start. Latest observed run: 48829642877 (startup_failure, zero jobs). A test that has not executed is not marked passed.
 
 ## Current status
 
