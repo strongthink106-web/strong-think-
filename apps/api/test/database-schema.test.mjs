@@ -746,7 +746,7 @@ test("real MongoDB owner MFA, isolated sessions, replay protection and audit eve
     await db.collection("users").insertOne(user);
     const encryptionKey = Buffer.alloc(32, 31);
     const sessionSecret = "phase-seven-owner-session-secret-is-independent-and-long";
-    let clock = new Date("2026-12-10T12:00:00.000Z");
+    let clock = new Date(Date.now() + 60_000);
     const owner = createOwnerSecurityService({
       db,
       ownerEmails: [ownerEmail],
@@ -1191,14 +1191,25 @@ test("real MongoDB retention lifecycle, legal holds, resumable purge and backup 
       { _id: renewalTenantId, slug: "phase9-renewal-" + renewalTenantId.toHexString(), status: "active", createdAt: at, updatedAt: at, schemaVersion: 1 }
     ]);
     const deletionTombstones = new Map();
+    const legalHoldMarkers = new Map();
     const tombstoneStore = {
       write: async (entry) => {
         deletionTombstones.set(entry.tenantId + ":" + entry.lifecycleKey, entry);
         return { recorded: true };
       },
       list: async () => [...deletionTombstones.values()],
-      listLegalHolds: async () => [],
-      listLegalHoldMarkers: async () => []
+      listLegalHolds: async () => [...legalHoldMarkers.values()].filter((entry) => entry.state === "active"),
+      listLegalHoldMarkers: async () => [...legalHoldMarkers.values()],
+      writeLegalHold: async (entry) => {
+        legalHoldMarkers.set(entry.tenantId, { ...entry, state: "active" });
+        return { recorded: true };
+      },
+      removeLegalHold: async ({ tenantId, lifecycleKey, releasedAt = new Date() }) => {
+        const existing = legalHoldMarkers.get(tenantId);
+        if (!existing || existing.lifecycleKey !== lifecycleKey) return { alreadyAbsent: true };
+        legalHoldMarkers.set(tenantId, { ...existing, state: "released", releasedAt });
+        return { released: true };
+      }
     };
     const retention = createRetentionService({
       db, now, batchSize: 1,
