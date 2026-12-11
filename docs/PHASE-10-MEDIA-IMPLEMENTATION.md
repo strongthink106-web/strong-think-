@@ -19,7 +19,7 @@ This work starts Phase 10 on `production-foundation-audit`. It does not merge to
 
 ## Virtual test coverage added (execution status is separate)
 
-The test suite now includes deterministic in-memory MongoDB/Object Storage doubles for the media service. These are virtual tests only: they do not contact Atlas, R2, email, or production infrastructure. The test source has been added to the repository's normal Node test discovery and syntax-check script. Because GitHub Actions runner provisioning is currently failing before jobs are allocated, these tests have not yet been executed by CI and are not marked passed.
+The test suite now includes 10 media-service tests using deterministic in-memory MongoDB/Object Storage doubles, plus a virtual R2 adapter test for streamed downloads and idempotent deletes. These are virtual tests only: they do not contact Atlas, R2, email, or production infrastructure. The test source has been added to the repository's normal Node test discovery and syntax-check script. Because GitHub Actions runner provisioning is currently failing before jobs are allocated, these tests have not yet been executed by CI and are not marked passed.
 
 ## Not yet implemented / blocked
 
@@ -41,7 +41,7 @@ The test suite now includes deterministic in-memory MongoDB/Object Storage doubl
 | Backup/retention classification for quota records | Implemented in code; restore/purge acceptance pending |
 | Actual image/video processing | Not implemented |
 | Authenticated HTTP media APIs | Not implemented |
-| Real R2 roundtrip | Blocked — credentials/bucket not configured |
+| Real R2 roundtrip | Deferred — credentials/bucket not configured; virtual adapter test source added |
 | Phase 10 acceptance | Not passed |
 
 ## Safety guarantees
