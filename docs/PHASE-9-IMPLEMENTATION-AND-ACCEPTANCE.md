@@ -1,6 +1,14 @@
 # Phase 9 — Backup, Data Retention & Deletion
 
-Status: IN PROGRESS — Phase 9 Atlas acceptance coverage added; CI execution and external backup-provider gates remain unverified. This document is the Phase 9 execution record, not a production-readiness declaration.
+Status: IN PROGRESS — automated local/unit/adapter verification is the active acceptance path. Disposable Atlas and live R2 credentials/round-trip checks are explicitly deferred by owner instruction and must be reported as NOT RUN, never as passed. This document is the Phase 9 execution record, not a production-readiness declaration.
+
+## Owner-approved verification mode
+
+- Do not request or create MongoDB Atlas, Cloudflare R2, email-provider or other external credentials for this phase's current automated pass.
+- Routine CI must run syntax, unit, in-memory/mock-provider adapter, policy, dependency-audit and container checks without requiring GitHub Secrets.
+- The Atlas acceptance test is explicitly skipped with a visible reason when `MONGODB_TEST_URI` is absent. The real Atlas restore drill runs only when that secret is intentionally configured later.
+- A skipped external test is NOT a pass. Live Atlas/R2 backup and restore, provider deletion, and production restore remain deferred operational checks.
+- Phase 9 must still fail its code-level acceptance if repository review finds a data-isolation, deletion-safety, legal-hold, restore-reconciliation or destructive-operation defect. Skipping external credentials does not waive those code-level requirements.
 
 ## Scope lock
 
