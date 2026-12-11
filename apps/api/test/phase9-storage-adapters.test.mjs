@@ -307,6 +307,7 @@ test("logical archive provider writes tenant-isolated and platform-only archives
   const db = {
     listCollections: () => ({ toArray: async () => names.map((name) => ({ name, type: "collection" })) }),
     collection: (name) => ({
+      findOne: async (filter = {}) => (rows[name] ?? []).find((doc) => String(doc._id) === String(filter._id) && doc.status !== "deleted") ?? null,
       listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
       find: (filter = {}) => {
         let selected = (rows[name] ?? []).filter((doc) => {
@@ -379,6 +380,7 @@ test("logical archive provider releases the write gate after object upload failu
     db: {
       listCollections: () => ({ toArray: async () => [{ name: "tenants", type: "collection" }] }),
       collection: () => ({
+        findOne: async () => ({ _id: tenantId, status: "active" }),
         listIndexes: () => ({ toArray: async () => [{ name: "_id_", key: { _id: 1 } }] }),
         find: () => ({ async *[Symbol.asyncIterator]() { yield { _id: tenantId, status: "active" }; } })
       })
