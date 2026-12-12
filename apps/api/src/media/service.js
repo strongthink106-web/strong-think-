@@ -164,8 +164,9 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
         uploadedKeys.push(key);
       }
       const createdAt = now();
+      const storedFileName = descriptor.kind === "image" ? name.replace(/\\.[^.]+$/, "") + ".webp" : name;
       const document = {
-        _id: id, tenantId: reservation.tenant, fileName: name, kind: descriptor.kind,
+        _id: id, tenantId: reservation.tenant, fileName: storedFileName, kind: descriptor.kind,
         mimeType: variants[0].mimeType, bytes: totalBytes, originalBytes: variants[0].body.length, objectKey: uploadedKeys[0],
         derivedObjectKeys: uploadedKeys.slice(1), sha256: createHash("sha256").update(processed.body).digest("hex"),
         ...(processed.durationSeconds ? { durationSeconds: processed.durationSeconds } : {}),
@@ -178,12 +179,12 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
           await assets.insertOne(document, { session });
           await release(reservation, true, session);
         });
+        assetInserted = true;
       } finally {
         await session.endSession();
       }
-      assetInserted = true;
       await publishUsageThreshold({ tenantId: reservation.tenant, plan });
-      return { id: id.toHexString(), fileName: name, kind: descriptor.kind, mimeType: document.mimeType, bytes: totalBytes, durationSeconds: document.durationSeconds ?? null, createdAt };
+      return { id: id.toHexString(), fileName: storedFileName, kind: descriptor.kind, mimeType: document.mimeType, bytes: totalBytes, durationSeconds: document.durationSeconds ?? null, createdAt };
     } catch (error) {
       if (!assetInserted) {
         for (const key of uploadedKeys.reverse()) {
