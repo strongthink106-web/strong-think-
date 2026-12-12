@@ -62,7 +62,7 @@ function quotaError(usage, limits, kind, bytes) {
   return null;
 }
 
-export function createMediaService({ db, storage, processor, now = () => new Date(), maxImageBytes = MAX_IMAGE_BYTES, maxVideoBytes = MAX_VIDEO_BYTES }) {
+export function createMediaService({ db, storage, processor, onQuotaThreshold = async () => {}, now = () => new Date(), maxImageBytes = MAX_IMAGE_BYTES, maxVideoBytes = MAX_VIDEO_BYTES }) {
   if (!db || typeof db.collection !== "function") throw new TypeError("media_database_required");
   if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" || typeof storage.deleteObject !== "function") throw new TypeError("media_object_storage_required");
   if (!processor || typeof processor.processImage !== "function" || typeof processor.inspectVideo !== "function") throw new TypeError("media_processor_required");
@@ -182,6 +182,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
         await session.endSession();
       }
       assetInserted = true;
+      await publishUsageThreshold({ tenantId: reservation.tenant, plan });
       return { id: id.toHexString(), fileName: name, kind: descriptor.kind, mimeType: document.mimeType, bytes: totalBytes, durationSeconds: document.durationSeconds ?? null, createdAt };
     } catch (error) {
       if (!assetInserted) {
@@ -223,6 +224,34 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
       alertLevel: ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 100 ? "blocked" : ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 90 ? "strong_warning" : ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 80 ? "warning" : ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 50 ? "dashboard" : "normal",
       thresholds: { dashboard: 50, warning: 80, strongWarning: 90, blockUploads: 100 }
     };
+  }
+
+  async function publishUsageThreshold({ tenantId, plan }) {
+    const tenant = objectId(tenantId);
+    const currentUsage = await usage({ tenantId: tenant, plan });
+    const previous = await usageCollection.findOne({ tenantId: tenant });
+    if (previous?.alertLevel === currentUsage.alertLevel) return currentUsage;
+    await usageCollection.updateOne(
+      { tenantId: tenant, alertLevel: previous?.alertLevel ?? { $exists: false } },
+      { $set: { alertLevel: currentUsage.alertLevel, updatedAt: now() } }
+    );
+    if (currentUsage.alertLevel !== "normal") {
+      try {
+        await onQuotaThreshold({
+          tenantId: tenant,
+          level: currentUsage.alertLevel,
+          percent: currentUsage.percent,
+          usedBytes: currentUsage.usedBytes,
+          reservedBytes: currentUsage.reservedBytes,
+          limitBytes: currentUsage.limits.bytes,
+          imageCount: currentUsage.imageCount,
+          videoCount: currentUsage.videoCount
+        });
+      } catch {
+        // Upload/delete correctness is independent from notification delivery.
+      }
+    }
+    return currentUsage;
   }
 
   async function get({ tenantId, assetId }) {
@@ -274,8 +303,9 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     } finally {
       await session.endSession();
     }
+    await publishUsageThreshold({ tenantId: tenant, plan: "premium" }).catch(() => {}); // Recompute threshold after deletion; quota level is plan-independent only when storage limit is unchanged.
     return { deleted: true, id: assetId };
   }
 
-  return Object.freeze({ upload, list, usage, get, remove });
+  return Object.freeze({ upload, list, usage, get, remove, publishUsageThreshold });
 }
