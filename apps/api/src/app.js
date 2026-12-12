@@ -106,31 +106,23 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
 
   return createServer(async (request, response) => {
     const requestId = randomUUID();
+    let requestWriteRelease = null;
+    try {
     applySecurityHeaders(response, requestId);
     response.setHeader("connection", "close");
 
     if (writeGate && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method ?? "")) {
-      let releaseWrite;
       try {
-        releaseWrite = await writeGate.enterWrite();
+        requestWriteRelease = await writeGate.enterWrite();
       } catch {
         sendJson(response, 503, { error: "platform_write_gate_unavailable", requestId }, { "retry-after": "30" });
         return;
       }
-      if (typeof releaseWrite !== "function") {
+      if (typeof requestWriteRelease !== "function") {
+        requestWriteRelease = null;
         sendJson(response, 503, { error: "platform_maintenance", requestId }, { "retry-after": "30" });
         return;
       }
-      let released = false;
-      const releaseOnce = () => {
-        if (released) return;
-        released = true;
-        Promise.resolve(releaseWrite()).catch(() => {
-          log.error("Platform write-gate lease release failed", { requestId });
-        });
-      };
-      response.once("finish", releaseOnce);
-      response.once("close", releaseOnce);
     }
 
     const origin = request.headers.origin;
@@ -476,6 +468,12 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     }
 
     sendJson(response, 404, { error: "not_found", requestId });
+    } finally {
+      if (requestWriteRelease) {
+        try { await requestWriteRelease(); }
+        catch { log.error("Platform write-gate lease release failed", { requestId }); }
+      }
+    }
   }).on("clientError", (error, socket) => {
     log.warn("Malformed client request", { code: error.code ?? "UNKNOWN" });
     if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
