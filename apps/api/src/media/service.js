@@ -126,10 +126,19 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
 
     let processed;
     if (descriptor.kind === "image") {
-      processed = await processor.processImage({ body, mimeType, maxBytes });
+      try {
+        processed = await processor.processImage({ body, mimeType, maxBytes });
+      } catch {
+        throw new MediaError("image_processing_failed", 422);
+      }
       if (!processed || !Buffer.isBuffer(processed.body) || !Array.isArray(processed.derived ?? [])) throw new MediaError("image_processing_failed", 422);
     } else {
-      const inspected = await processor.inspectVideo({ body, mimeType, maxDurationSeconds: MAX_VIDEO_SECONDS });
+      let inspected;
+      try {
+        inspected = await processor.inspectVideo({ body, mimeType, maxDurationSeconds: MAX_VIDEO_SECONDS });
+      } catch {
+        throw new MediaError("video_duration_invalid", 422);
+      }
       if (!inspected || !Number.isFinite(inspected.durationSeconds) || inspected.durationSeconds <= 0 || inspected.durationSeconds > MAX_VIDEO_SECONDS) {
         throw new MediaError("video_duration_invalid", 422);
       }
