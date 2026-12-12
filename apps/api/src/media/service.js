@@ -265,7 +265,7 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
     return { body: object.body, fileName: asset.fileName, contentType: asset.mimeType, contentLength: asset.originalBytes ?? asset.bytes, id: asset._id.toHexString() };
   }
 
-  async function remove({ tenantId, assetId }) {
+  async function remove({ tenantId, assetId, plan }) {
     const tenant = objectId(tenantId);
     if (typeof assetId !== "string" || !/^[a-f0-9]{24}$/i.test(assetId)) throw new MediaError("invalid_media_id");
     const asset = await assets.findOne({ _id: new ObjectId(assetId), tenantId: tenant, status: { $in: ["active", "deleting"] } });
@@ -303,7 +303,7 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
     } finally {
       await session.endSession();
     }
-    await publishUsageThreshold({ tenantId: tenant, plan: "premium" }).catch(() => {}); // Recompute threshold after deletion; quota level is plan-independent only when storage limit is unchanged.
+    if (plan) await publishUsageThreshold({ tenantId: tenant, plan }).catch(() => {});
     return { deleted: true, id: assetId };
   }
 
