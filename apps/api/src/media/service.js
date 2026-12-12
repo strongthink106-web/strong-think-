@@ -44,7 +44,7 @@ function inspectSignature(buffer, mimeType) {
 
 function safeName(value) {
   if (typeof value !== "string" || value.length > 180) throw new MediaError("invalid_file_name");
-  const name = value.normalize("NFKC").replace(/[\\/\\0-\\x1f\\x7f]/g, "").trim();
+  const name = value.normalize("NFKC").replaceAll("/", "").replaceAll("\\", "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!name || name === "." || name === "..") throw new MediaError("invalid_file_name");
   return name;
 }
