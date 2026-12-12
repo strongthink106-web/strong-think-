@@ -12,6 +12,29 @@ const box = (type, payload) => {
   return result;
 };
 const ebmlElement = (idHex, payload) => Buffer.concat([Buffer.from(idHex, "hex"), Buffer.from([0x80 | payload.length]), payload]);
+const mp4File = ({ movieDuration = 90_000, trackDuration = movieDuration, handler = "vide", includeMdat = true } = {}) => {
+  const durationHeader = (duration) => {
+    const payload = Buffer.alloc(20);
+    payload.writeUInt32BE(1000, 12);
+    payload.writeUInt32BE(duration, 16);
+    return payload;
+  };
+  const handlerPayload = Buffer.alloc(12);
+  handlerPayload.write(handler, 8, 4, "ascii");
+  const media = box("mdia", Buffer.concat([
+    box("mdhd", durationHeader(trackDuration)),
+    box("hdlr", handlerPayload)
+  ]));
+  const movie = box("moov", Buffer.concat([
+    box("mvhd", durationHeader(movieDuration)),
+    box("trak", media)
+  ]));
+  return Buffer.concat([
+    box("ftyp", Buffer.from("isom0000")),
+    movie,
+    ...(includeMdat ? [box("mdat", Buffer.from("video-payload"))] : [])
+  ]);
+};
 
 test("Sharp processor converts uploaded images to bounded WebP and creates a thumbnail", async () => {
   const processor = createMediaProcessor();
@@ -31,28 +54,28 @@ test("Sharp processor rejects corrupt images instead of storing original bytes",
   await assert.rejects(processor.processImage({ body: Buffer.from("not-an-image"), mimeType: "image/png" }));
 });
 
-test("MP4 duration parser reads the movie header and accepts durations within 120 seconds", async () => {
-  const payload = Buffer.alloc(20);
-  payload.writeUInt32BE(1000, 12);
-  payload.writeUInt32BE(90_000, 16);
-  const mp4 = Buffer.concat([
-    box("ftyp", Buffer.from("isom0000")),
-    box("moov", box("mvhd", payload))
-  ]);
-  const result = await createMediaProcessor().inspectVideo({ body: mp4, mimeType: "video/mp4" });
+test("MP4 duration parser checks the movie and actual video-track headers", async () => {
+  const result = await createMediaProcessor().inspectVideo({ body: mp4File(), mimeType: "video/mp4" });
   assert.equal(result.durationSeconds, 90);
 });
 
-test("MP4 duration parser rejects videos longer than two minutes", async () => {
-  const payload = Buffer.alloc(20);
-  payload.writeUInt32BE(1000, 12);
-  payload.writeUInt32BE(120_001, 16);
-  const mp4 = Buffer.concat([
-    box("ftyp", Buffer.from("isom0000")),
-    box("moov", box("mvhd", payload))
-  ]);
+test("MP4 duration parser rejects a long video track even when the movie header lies", async () => {
   await assert.rejects(
-    createMediaProcessor().inspectVideo({ body: mp4, mimeType: "video/mp4" }),
+    createMediaProcessor().inspectVideo({
+      body: mp4File({ movieDuration: 90_000, trackDuration: 180_001 }),
+      mimeType: "video/mp4"
+    }),
+    /video_duration_invalid/
+  );
+});
+
+test("MP4 duration parser rejects header-only and audio-only files", async () => {
+  await assert.rejects(
+    createMediaProcessor().inspectVideo({ body: mp4File({ includeMdat: false }), mimeType: "video/mp4" }),
+    /video_duration_invalid/
+  );
+  await assert.rejects(
+    createMediaProcessor().inspectVideo({ body: mp4File({ handler: "soun" }), mimeType: "video/mp4" }),
     /video_duration_invalid/
   );
 });
