@@ -15,6 +15,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . .
-RUN npm ci --omit=dev
+RUN npm install --omit=dev --no-audit --no-fund
 EXPOSE 3000
 CMD ["npm", "run", "start:api"]
