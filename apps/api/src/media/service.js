@@ -160,7 +160,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
       for (const item of variants) {
         const key = root + "/" + item.suffix;
         const sha256 = createHash("sha256").update(item.body).digest("hex");
-        await storage.putObject({ key, body: item.body, contentLength: item.body.length, contentType: item.mimeType, sha256, metadata: { "tenant-id": reservation.tenant.toHexString(), "asset-id": id.toHexString(), "sha256" }, ifNoneMatch: "*" });
+        await storage.putObject({ key, body: item.body, contentLength: item.body.length, contentType: item.mimeType, sha256, metadata: { "tenant-id": reservation.tenant.toHexString(), "asset-id": id.toHexString(), "sha256": sha256 }, ifNoneMatch: "*" });
         uploadedKeys.push(key);
       }
       const createdAt = now();
