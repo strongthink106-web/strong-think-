@@ -407,12 +407,18 @@ test("destructive tenant purge is disabled by default and requires explicit comp
     APP_ENV: "test",
     RETENTION_PURGE_ENABLED: "true",
     R2_ACCOUNT_ID: "a".repeat(32),
-    R2_BUCKET: "mastermind-backups",
-    R2_ACCESS_KEY_ID: "TESTACCESSKEY123",
-    R2_SECRET_ACCESS_KEY: "test-secret-key-that-is-long-enough"
+    R2_BUCKET: "mastermind-media",
+    R2_ACCESS_KEY_ID: "TESTMEDIAACCESS123",
+    R2_SECRET_ACCESS_KEY: "test-media-secret-key-that-is-long-enough",
+    BACKUP_R2_ACCOUNT_ID: "a".repeat(32),
+    BACKUP_R2_BUCKET: "mastermind-db-backups",
+    BACKUP_R2_ACCESS_KEY_ID: "TESTBACKUPACCESS123",
+    BACKUP_R2_SECRET_ACCESS_KEY: "test-backup-secret-key-that-is-long-enough"
   });
   assert.equal(enabled.retentionPurgeEnabled, true);
   assert.equal(enabled.r2Configured, true);
+  assert.equal(enabled.backupR2Configured, true);
+  assert.notEqual(enabled.r2.bucket, enabled.backupR2.bucket);
 });
 
 
