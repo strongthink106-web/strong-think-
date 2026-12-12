@@ -63,13 +63,13 @@ Only the exact defective implementation areas and their regression tests were ch
 | 5 — Tenant isolation | Foreign-user, revoked membership, suspended tenant, forged context, scoped CRUD and aggregation escape tests pass. | Public host routing, complete commerce APIs, cache/search/export isolation and browser IDOR E2E remain unverified/not implemented. |
 | 6 — Owner security | TOTP RFC vector, encrypted secret, replay prevention and separate Owner session route tests pass. | Owner recovery/lost-device process and live operational security review are not implemented/verified. |
 | 7–8 — Audit/jobs/outbox | Audit redaction, queue leases, worker claims, write-gate integration and bounded job behavior tests pass. | General production worker deployment/startup and independent email/Owner incident-alert delivery are not verified; the server currently starts the retention runtime, not a general outbox delivery runtime. |
-| 9 — Backup/retention/deletion | Virtual archive/isolated-restore, tombstone adapters, retention scheduling and legal-hold tests pass; finalization race fixed. | **Design conflict blocks full phase acceptance:** `PHASE9-DESIGN.md` requires Atlas-managed backups and explicitly prohibits a home-grown MongoDB dump pipeline, while the current runtime uses `logical-archive-provider.js` plus R2. Live Atlas/R2, production write-quiescence, RPO/RTO and recovery drills were not run. |
-| 10 — Media/quota | Signature, Sharp, tenant quota, concurrency, private media routes, virtual R2, image processing, MP4/WebM duration and alert retry tests pass. | No real R2 round trip, full video decode/ffprobe, browser media UI or customer notification delivery. |
+| 9 — Backup/retention/deletion | Owner-approved A+B design recorded: Atlas-managed backup layer plus separate dedicated R2 database-backup bucket; media and backup bucket configuration is isolated and fail-closed; virtual archive/isolated-restore, tombstone, retention and legal-hold tests pass. | **Not phase-accepted:** current logical archive runtime still runs inside API startup and is not yet a separately deployed backup worker; archive encryption/key lifecycle and actual independent R2 recovery worker remain to be implemented and tested. Atlas managed backups are not configured/verified. Live Atlas/R2, production write-quiescence, RPO/RTO and recovery drills were not run. |
+| 10 — Media/quota | Signature, Sharp, tenant quota, concurrency, private media routes, virtual R2, image processing, MP4/WebM duration and alert retry tests pass; all Phase 10 tests remained green in CI run #1389. | No real R2 round trip, full video decode/ffprobe, browser media UI or customer notification delivery. |
 
 ## Known specification conflicts deliberately not changed
 
 1. **Business categories:** the approved initial list has five top-level categories. Tenant service currently accepts ten theme/category keys. The specification addendum says to stop and obtain owner approval before reconciling this. No category values were changed.
-2. **Backup architecture:** Phase 9 design requires Atlas-managed backup capabilities; current implementation uses logical archives. This is recorded as a blocker, not silently rewritten.
+2. **Backup architecture:** owner approved both Atlas-managed backup (A) and an independent, dedicated R2 database-backup copy (B), with 30-day expiry and legal-hold override. The design and environment separation are recorded, but the independent worker/encryption/restore implementation and Atlas control-plane configuration remain outstanding.
 3. **Themes:** ten interactive sample storefront concepts do not establish ten finished production themes.
 4. **Retention arithmetic:** the addendum records a conflict between 44 days and 7-day grace + 30-day post-suspension retention (= 37 days). No policy change was made in this audit.
 
@@ -96,3 +96,20 @@ Only the exact defective implementation areas and their regression tests were ch
 - `apps/api/test/media-service.test.mjs`
 
 No unrelated business logic, categories, pricing, plans or production settings were changed.
+
+## Follow-up — dual backup decision and CI verification (2026-12-12)
+
+Owner approved two independent MongoDB recovery layers:
+- A: MongoDB Atlas managed backups/PITR.
+- B: a dedicated private Cloudflare R2 bucket for database backup archives, separate from the Phase 10 media bucket, with separate credentials and 30-day expiry (legal hold overrides expiry).
+
+Implemented in this follow-up:
+- BACKUP_R2_* configuration is separate from media R2_*.
+- Configuration rejects partial backup credentials and reuse of the same bucket for media and database backups.
+- Destructive retention requires both isolated storage roles.
+- Server backup runtime is wired to the dedicated backup R2 configuration; media and retention tombstone storage continue to use the media R2 configuration.
+- Added regression tests for bucket separation and destructive-retention fail-closed behavior.
+
+CI run #1389, commit df687e87952716f490cbda91d01cd14a3163160e: 174 tests, 168 passed, 0 failed, 6 skipped (Atlas-dependent tests intentionally skipped under Virtual-only policy). Dependency audit reported zero vulnerabilities; syntax, foundation policy, production API container build/inspection and storefront verification passed.
+
+This is not a Phase 9 acceptance declaration. The running backup scheduler is still initialized from API startup; it has not yet been separated into its own independently deployed worker process. Application-level encryption for backup archives and an actual R2 restore drill also remain outstanding. Atlas managed backup policy availability/configuration and real restore remain unverified. Phase 11 remains blocked until Phase 9 and all other phase gates are accepted.
