@@ -180,7 +180,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
 
     if (request.method === "OPTIONS") {
       response.setHeader("access-control-allow-methods", ALLOW_METHODS_HEADER);
-      response.setHeader("access-control-allow-headers", "content-type, x-csrf-token, idempotency-key");
+      response.setHeader("access-control-allow-headers", "content-type, x-csrf-token, idempotency-key, x-media-file-name");
       response.setHeader("access-control-max-age", "600");
       response.writeHead(204);
       response.end();
