@@ -209,3 +209,16 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 - Full Foundation CI run `48977398732` passed on commit `cf03cf47b2b16f08c61f95ca937db9e78d71cba2`: 172 tests, 166 passed, 0 failed, 6 skipped; dependency audit reported 0 vulnerabilities.
 - **Architecture decision still required:** `PHASE9-DESIGN.md` requires Atlas-managed backup/snapshot capabilities and expressly says not to run a home-grown MongoDB dump pipeline inside the API. The current runtime uses `logical-archive-provider.js` and R2. The virtual tests prove that implementation's code path, not compliance with the approved design. Do not call Phase 9 fully accepted until the owner resolves this conflict and the selected backup architecture is verified.
 - Real Atlas, R2, production write-quiescence and restore drills remain not run by instruction.
+
+
+## Owner decision update — dual backup layers A + B (2026-12-12)
+
+The owner explicitly approved both independent database-backup layers:
+- **A: MongoDB Atlas managed backups** for cluster snapshots/PITR, configured and restored through the Atlas control plane.
+- **B: a separate Cloudflare R2 bucket dedicated to MongoDB recovery archives**, independent from the media bucket, with separate bucket-scoped credentials and automatic 30-day expiry. Legal holds override expiry.
+
+The environment contract separates media storage (R2_*) from database-backup storage (BACKUP_R2_*). Configuration rejects using the same bucket for both roles, and destructive retention requires both storage roles. Media uploads continue to use only the media bucket. Backup archive objects must never be stored beside product images/videos.
+
+**Implementation boundary:** this architecture decision and configuration do not prove that the current backup runtime has been moved out of the API process, nor do they enable Atlas-managed backups on the current FREE cluster. The existing R2 logical-archive provider still needs an independent worker deployment and encrypted-at-rest application-level archive design review before production acceptance. Atlas tier/policy availability, real R2 round-trip, and restore drills remain blocked by the Virtual-only test instruction. Phase 9 is therefore not production-accepted.
+
+Virtual CI acceptance must prove bucket separation, fail-closed configuration, backup expiry/legal-hold logic, and preserve all Phase 10 media tests. Live Atlas/R2 and real restore tests remain skipped by instruction.

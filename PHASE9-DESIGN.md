@@ -12,9 +12,18 @@ Status: IN PROGRESS — retention and backup-manifest services implemented; auto
 7. Never claim a backup is restorable merely because a manifest exists. A restore is verified only after an isolated restore drill and data-integrity checks.
 8. Backups and manifests must not contain secrets in logs or audit metadata. Backup references are opaque identifiers, not credentials or signed URLs.
 
-## Backup architecture
-- Use MongoDB Atlas managed backup/snapshot capabilities for production database backups; do not run a home-grown MongoDB dump pipeline inside the API process.
-- Keep backup scheduling, retention, encryption, access control and restore-point selection in the managed backup control plane.
+## Backup architecture — owner-approved dual independent recovery layers (A + B)
+- **A — MongoDB Atlas managed backups:** Atlas-managed snapshots/PITR are the first recovery layer for cluster-level failure, accidental changes and point-in-time recovery. They are configured and retained in the Atlas control plane, not by application code. Production must not launch until the chosen Atlas tier supports the required backup policy, the policy is enabled, and an isolated restore drill passes.
+- **B — separate Cloudflare R2 database-backup bucket:** maintain an independent application-data recovery copy in a dedicated private R2 bucket. This bucket is distinct from the Phase 10 media bucket, uses separate bucket-scoped credentials, and contains only database backup objects, manifests and recovery metadata — never product photos/videos. Keep each completed backup for 30 days, then expire it automatically unless a legal hold applies. It must remain independently discoverable and restorable if the Atlas cluster or its instance becomes unavailable.
+- The two layers must not share a single storage failure domain: Atlas-managed snapshots remain under Atlas control; the R2 copy is stored in a separate Cloudflare bucket with separate credentials and retention policy. R2 must not be the only backup, and Atlas must not be the only backup.
+- The R2 copy must not reuse R2_BUCKET; it uses BACKUP_R2_BUCKET and BACKUP_R2_* secrets. Media continues to use R2_BUCKET and R2_*.
+- The R2 backup worker must ultimately run independently of the public API request lifecycle. It must use a database write-quiescence/snapshot-consistency mechanism, explicit collection scope, compression, encryption before upload, SHA-256 integrity metadata, isolated restore verification, and retry-safe 30-day expiry. Never expose backup objects publicly.
+- Atlas backup policy scheduling/retention and R2 backup scheduling/retention are separate controls. Neither may silently disable the other. Production readiness requires fresh success from both layers; destructive tenant purge remains disabled if either layer is unavailable.
+- The CI restore drill may use mongodump/mongorestore only against synthetic, uniquely named disposable databases. This is test evidence, not the production Atlas backup provider.
+- Store only a minimal application-side backup manifest: opaque provider reference, database identity, creation time, retention deadline, checksum/verification metadata where the provider supports it, and lifecycle state.
+- A manifest state of registered or provider-confirmed is not equivalent to restore-verified.
+- Restore drills must target an isolated non-production database. Never restore over the protected production database during routine tests.
+- Production backup frequency, point-in-time recovery window, region, encryption/key ownership, cost, Atlas service-account roles and isolated restore target remain explicit owner/operations decisions before production launch. The API must remain not-ready for destructive purge until both backup layers and isolated restore are verified.
 - The CI restore drill may use mongodump/mongorestore only against synthetic, uniquely named disposable databases. This is test evidence, not the production backup provider.
 - Store only a minimal application-side backup manifest: opaque provider reference, database identity, creation time, retention deadline, checksum/verification metadata where the provider supports it, and lifecycle state.
 - A manifest state of registered or provider-confirmed is not equivalent to restore-verified.
@@ -62,8 +71,9 @@ Status: IN PROGRESS — retention and backup-manifest services implemented; auto
 2. Add server-only services for lifecycle registration, backup manifest tracking, legal holds, deletion eligibility and bounded purge orchestration.
 3. Connect lifecycle transitions to the existing audit, outbox and background-job foundation; no arbitrary public deletion endpoint.
 4. Add unit and real Atlas tests for tenant isolation, active-tenant protection, grace/retention deadlines, renewal cancellation, legal holds, financial-record exclusion, batch limits, retry/resume and audit/outbox atomicity.
-5. Configure MongoDB Atlas managed backups through a least-privilege Atlas service account; create an isolated restore target and verify restore integrity without touching the source cluster.
-6. Update CI and workboard with exact results. Production Atlas credentials, backup schedule, isolated restore target, legal schedule approval and live retention operations remain manual gates.
+5. Configure Atlas managed backups in the Atlas control plane and verify an isolated restore.
+6. Configure the separate BACKUP_R2 bucket and credentials; run the independent backup worker, restore from R2 to an isolated database, verify integrity, and enforce 30-day expiry with legal-hold protection.
+7. Update CI and workboard with exact results. Production Atlas/R2 credentials, backup schedules, isolated restore targets, legal schedule approval and live retention operations remain manual gates.
 
 ## Explicit non-goals in Phase 9
 - Media object deletion and R2 lifecycle automation (Phase 10).

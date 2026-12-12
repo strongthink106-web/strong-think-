@@ -30,6 +30,12 @@ export function loadConfig(env = process.env) {
   const r2SecretAccessKey = String(env.R2_SECRET_ACCESS_KEY ?? "").trim();
   const r2Values = [r2AccountId, r2Bucket, r2AccessKeyId, r2SecretAccessKey];
   const r2Configured = r2Values.every(Boolean);
+  const backupR2AccountId = String(env.BACKUP_R2_ACCOUNT_ID ?? "").trim();
+  const backupR2Bucket = String(env.BACKUP_R2_BUCKET ?? "").trim();
+  const backupR2AccessKeyId = String(env.BACKUP_R2_ACCESS_KEY_ID ?? "").trim();
+  const backupR2SecretAccessKey = String(env.BACKUP_R2_SECRET_ACCESS_KEY ?? "").trim();
+  const backupR2Values = [backupR2AccountId, backupR2Bucket, backupR2AccessKeyId, backupR2SecretAccessKey];
+  const backupR2Configured = backupR2Values.every(Boolean);
   const retentionPurgeRaw = String(env.RETENTION_PURGE_ENABLED ?? "false").trim().toLowerCase();
   if (retentionPurgeRaw !== "true" && retentionPurgeRaw !== "false") {
     throw new Error("RETENTION_PURGE_ENABLED must be exactly true or false");
@@ -39,14 +45,26 @@ export function loadConfig(env = process.env) {
   if (!Number.isInteger(backupIntervalHours) || backupIntervalHours < 6 || backupIntervalHours > 168) throw new Error("BACKUP_INTERVAL_HOURS must be an integer between 6 and 168");
   const backupExpirySweepHours = Number(env.BACKUP_EXPIRY_SWEEP_HOURS ?? 12);
   if (!Number.isInteger(backupExpirySweepHours) || backupExpirySweepHours < 1 || backupExpirySweepHours > 168) throw new Error("BACKUP_EXPIRY_SWEEP_HOURS must be an integer between 1 and 168");
-  if (retentionPurgeEnabled && !r2Configured) {
-    throw new Error("RETENTION_PURGE_ENABLED requires complete R2 configuration");
+  if (retentionPurgeEnabled && (!r2Configured || !backupR2Configured)) {
+    throw new Error("RETENTION_PURGE_ENABLED requires separate complete media R2 and backup R2 configurations");
   }
   if (r2Values.some(Boolean) && !r2Configured) {
     throw new Error("R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be configured together");
   }
   if (r2Configured && (!/^[a-f0-9]{32}$/i.test(r2AccountId) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(r2Bucket) || r2AccessKeyId.length < 8 || r2AccessKeyId.length > 128 || r2SecretAccessKey.length < 16 || r2SecretAccessKey.length > 256)) {
-    throw new Error("R2 storage configuration is invalid");
+    throw new Error("R2 media storage configuration is invalid");
+  }
+  if (backupR2Values.some(Boolean) && !backupR2Configured) {
+    throw new Error("BACKUP_R2_ACCOUNT_ID, BACKUP_R2_BUCKET, BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY must be configured together");
+  }
+  if (backupR2Configured && (!/^[a-f0-9]{32}$/i.test(backupR2AccountId) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(backupR2Bucket) || backupR2AccessKeyId.length < 8 || backupR2AccessKeyId.length > 128 || backupR2SecretAccessKey.length < 16 || backupR2SecretAccessKey.length > 256)) {
+    throw new Error("R2 backup storage configuration is invalid");
+  }
+  if (r2Configured && backupR2Configured && r2AccountId.toLowerCase() === backupR2AccountId.toLowerCase() && r2Bucket.toLowerCase() === backupR2Bucket.toLowerCase()) {
+    throw new Error("Media and backup storage must use different R2 buckets");
+  }
+  if (backupR2Configured && !r2Configured) {
+    throw new Error("The separate backup bucket requires the media R2 configuration for the retention runtime");
   }
   const platformBaseDomain = String(env.PLATFORM_BASE_DOMAIN ?? "").trim().toLowerCase();
   if (platformBaseDomain) {
@@ -175,10 +193,12 @@ export function loadConfig(env = process.env) {
     mongodbUri,
     databaseName,
     r2Configured,
+    backupR2Configured,
     retentionPurgeEnabled,
     backupIntervalHours,
     backupExpirySweepHours,
     r2: r2Configured ? Object.freeze({ accountId: r2AccountId, bucket: r2Bucket, accessKeyId: r2AccessKeyId, secretAccessKey: r2SecretAccessKey }) : null,
+    backupR2: backupR2Configured ? Object.freeze({ accountId: backupR2AccountId, bucket: backupR2Bucket, accessKeyId: backupR2AccessKeyId, secretAccessKey: backupR2SecretAccessKey }) : null,
     platformBaseDomain,
     sessionSecret,
     otpPepper,

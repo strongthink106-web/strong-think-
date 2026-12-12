@@ -180,12 +180,12 @@ server.listen(config.port, config.host, () => {
         } else {
           logger.warn("Email OTP authentication is disabled; configure either Resend or secure SMTP email settings");
         }
-        if (config.r2Configured) {
+        if (config.backupR2Configured) {
           backupRuntime = createBackupRuntime({
             db,
             mongoUri: config.mongodbUri,
             databaseName: config.databaseName,
-            r2Config: config.r2,
+            r2Config: config.backupR2,
             writeGate,
             log: logger,
             workerId: "stm-backup-" + process.pid,
