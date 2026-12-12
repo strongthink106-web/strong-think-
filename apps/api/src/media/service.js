@@ -212,8 +212,20 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
       videoCount: current.videoCount,
       limits,
       percent: Math.min(100, Math.floor(((current.usedBytes + current.reservedBytes) / limits.bytes) * 100)),
+      alertLevel: ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 100 ? "blocked" : ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 90 ? "strong_warning" : ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 80 ? "warning" : ((current.usedBytes + current.reservedBytes) / limits.bytes) * 100 >= 50 ? "dashboard" : "normal",
       thresholds: { dashboard: 50, warning: 80, strongWarning: 90, blockUploads: 100 }
     };
+  }
+
+  async function get({ tenantId, assetId }) {
+    const tenant = objectId(tenantId);
+    if (typeof assetId !== "string" || !/^[a-f0-9]{24}$/i.test(assetId)) throw new MediaError("invalid_media_id");
+    const asset = await assets.findOne({ _id: new ObjectId(assetId), tenantId: tenant, status: "active" });
+    if (!asset) throw new MediaError("media_not_found", 404);
+    if (typeof asset.objectKey !== "string" || !asset.objectKey.startsWith("tenants/" + tenant.toHexString() + "/media/")) throw new MediaError("media_object_scope_invalid", 503);
+    const object = await storage.getObject({ key: asset.objectKey });
+    if (!object?.found || !object.body) throw new MediaError("media_object_unavailable", 503);
+    return { body: object.body, fileName: asset.fileName, contentType: asset.mimeType, contentLength: asset.bytes, id: asset._id.toHexString() };
   }
 
   async function remove({ tenantId, assetId }) {
@@ -257,5 +269,5 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     return { deleted: true, id: assetId };
   }
 
-  return Object.freeze({ upload, list, usage, remove });
+  return Object.freeze({ upload, list, usage, get, remove });
 }
