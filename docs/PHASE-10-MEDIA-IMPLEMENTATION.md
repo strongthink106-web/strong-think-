@@ -23,29 +23,36 @@ The test suite now includes 10 media-service tests using deterministic in-memory
 
 ## Not yet implemented / blocked
 
-- Image processing implementation (compression, resizing, thumbnails) is not yet wired to a concrete processor.
-- Video metadata inspection/transcoding/thumbnail generation is not yet wired to a concrete processor.
-- HTTP upload/download endpoints and authenticated media delivery are not yet connected to the service.
-- R2 credentials and a real bucket are not configured; no live R2 upload/download roundtrip has been performed.
-- Upload/download size limits, storage thresholds and email/dashboard notices still need end-to-end integration.
-- Automated tests cannot currently be verified through GitHub Actions because runner provisioning fails before jobs start. Latest observed run at the time of this update: CI execution remains unavailable because runner provisioning fails before jobs are allocated; check the branch's latest workflow run for current state. A test that has not executed is not marked passed.
+- Image compression, resizing and thumbnail generation are not wired to a concrete processor.
+- Video metadata inspection is still an injected processor contract; no concrete parser is wired.
+- Authenticated HTTP upload/download endpoints and server-side subscription entitlement resolution are not connected. The media service is not exposed to customers yet.
+- R2 media credentials/bucket are not configured, and live R2 roundtrip is prohibited until explicit owner authorization.
+- Quota usage now exposes 50/80/90/100% threshold state, but email/dashboard notification delivery is not integrated.
+- A tenant-scoped object retrieval method has been added to the service; API delivery remains pending.
 
 ## Current status
 
 | Area | Status |
 |---|---|
-| Tenant-scoped media service foundation | Implemented |
-| Plan quota model and atomic reservations | Implemented; virtual test source added, execution pending |
-| MIME/signature and video-duration gates | Implemented; processor adapter required |
-| MongoDB media usage schema/index | Implemented in code; live Atlas migration not run |
-| Backup/retention classification for quota records | Implemented in code; restore/purge acceptance pending |
-| Actual image/video processing | Not implemented |
-| Authenticated HTTP media APIs | Not implemented |
-| Real R2 roundtrip | Deferred — credentials/bucket not configured; virtual adapter test source added |
+| Tenant-scoped media service, atomic quota reservations | Implemented |
+| File signature validation and two-minute video gate | Implemented; concrete video inspector pending |
+| Tenant-scoped object retrieval and deletion | Implemented at service layer; API delivery pending |
+| Quota warning levels at 50/80/90/100% | Implemented as service status; notifications pending |
+| Media usage schema and indexes | Implemented in code; live Atlas migration not run |
+| Image compression/resizing/thumbnails | Not implemented |
+| Authenticated HTTP upload/download APIs | Not implemented |
+| Subscription-backed plan resolver | Blocked by Subscription Engine (Phase 13); must fail closed until connected |
+| R2 live upload/download | Deferred — credentials/bucket not configured and live tests not authorized |
 | Phase 10 acceptance | Not passed |
+
+## Virtual verification
+
+- The previous virtual-only CI run (48972321120) executed 146 tests: 138 passed, 2 failed, 6 skipped. The 10 media service tests all passed. The two failures were in Phase 9 virtual backup-restore fixtures; those fixtures and validation ordering have now been corrected.
+- Two additional media tests now cover tenant-scoped object retrieval and quota warning levels. Their execution is pending the next CI run.
+- The normal CI workflow no longer receives `MONGODB_TEST_URI`; Atlas acceptance is deferred until explicit owner authorization.
 
 ## Safety guarantees
 
-- No customer data or existing database was modified during this increment.
 - No production deployment or main-branch merge was performed.
-- No media upload is enabled until a real processor and authenticated API integration are wired.
+- No production/customer database or object storage was intentionally modified during this virtual-only work.
+- The earlier workflow run did attempt Atlas acceptance because a test secret was available to it. Its cleanup step reported zero disposable databases scanned/removed. The current routine workflow has that secret binding removed.
