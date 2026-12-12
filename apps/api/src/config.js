@@ -196,6 +196,7 @@ export function loadConfig(env = process.env) {
     allowedOrigins: Object.freeze(allowedOrigins),
     requestTimeoutMs: 15_000,
     headersTimeoutMs: 10_000,
-    maxRequestBytes: 1_048_576
+    maxRequestBytes: 1_048_576,
+    maxMediaUploadBytes: 268_435_456
   });
 }
