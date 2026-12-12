@@ -94,6 +94,45 @@ test("media upload rejects exhausted plan image count before object storage", as
   assert.equal(objects.size, 0);
 });
 
+test("100 percent storage usage blocks all new uploads without deleting existing media", async () => {
+  const { service, tenantId, objects } = fixture({ usage: { usedBytes: 1024 ** 3 } });
+  await assert.rejects(
+    service.upload({ tenantId, plan: "standard", fileName: "full.png", mimeType: "image/png", body: png }),
+    (error) => error.code === "storage_quota_exceeded"
+  );
+  assert.equal(objects.size, 0);
+});
+
+test("Premium image and video file-count limits are enforced independently", async () => {
+  const imageFixture = fixture({ usage: { imageCount: 300 } });
+  await assert.rejects(
+    imageFixture.service.upload({ tenantId: imageFixture.tenantId, plan: "premium", fileName: "extra.png", mimeType: "image/png", body: png }),
+    (error) => error.code === "image_count_quota_exceeded"
+  );
+  const videoFixture = fixture({ usage: { videoCount: 40 } });
+  const mp4 = Buffer.concat([Buffer.alloc(4), Buffer.from("ftyp"), Buffer.alloc(8)]);
+  await assert.rejects(
+    videoFixture.service.upload({ tenantId: videoFixture.tenantId, plan: "premium", fileName: "extra.mp4", mimeType: "video/mp4", body: mp4 }),
+    (error) => error.code === "video_count_quota_exceeded"
+  );
+});
+
+test("processor failures return bounded validation errors rather than internal errors", async () => {
+  const { service, tenantId } = fixture({ processor: {
+    processImage: async () => { throw new Error("private decoder stack"); },
+    inspectVideo: async () => { throw new Error("private parser stack"); }
+  } });
+  await assert.rejects(
+    service.upload({ tenantId, plan: "standard", fileName: "bad.png", mimeType: "image/png", body: png }),
+    (error) => error.code === "image_processing_failed" && error.statusCode === 422
+  );
+  const mp4 = Buffer.concat([Buffer.alloc(4), Buffer.from("ftyp"), Buffer.alloc(8)]);
+  await assert.rejects(
+    service.upload({ tenantId, plan: "standard", fileName: "bad.mp4", mimeType: "video/mp4", body: mp4 }),
+    (error) => error.code === "video_duration_invalid" && error.statusCode === 422
+  );
+});
+
 test("video duration above two minutes is rejected before storage", async () => {
   const { service, tenantId, objects } = fixture({ processor: {
     processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [] }),
