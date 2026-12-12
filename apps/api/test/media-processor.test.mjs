@@ -12,7 +12,7 @@ const box = (type, payload) => {
   return result;
 };
 const ebmlElement = (idHex, payload) => Buffer.concat([Buffer.from(idHex, "hex"), Buffer.from([0x80 | payload.length]), payload]);
-const webmFile = ({ durationUnits = 45_000, clusterTimecode = 0, trackType = 1 } = {}) => {
+const webmFile = ({ durationUnits = 45_000, clusterTimecode = 0, trackType = 1, unknownCluster = false } = {}) => {
   const scale = Buffer.alloc(3);
   scale.writeUIntBE(1_000_000, 0, 3);
   const duration = Buffer.alloc(8);
@@ -29,10 +29,13 @@ const webmFile = ({ durationUnits = 45_000, clusterTimecode = 0, trackType = 1 }
   const clusterTime = Buffer.alloc(clusterTimecode > 0xffff ? 3 : clusterTimecode > 0xff ? 2 : 1);
   clusterTime.writeUIntBE(clusterTimecode, 0, clusterTime.length);
   const block = Buffer.from([0x81, 0, 0, 0, 0x00]);
-  const cluster = ebmlElement("1f43b675", Buffer.concat([
+  const clusterPayload = Buffer.concat([
     ebmlElement("e7", clusterTime),
     ebmlElement("a3", block)
-  ]));
+  ]);
+  const cluster = unknownCluster
+    ? Buffer.concat([Buffer.from("1f43b675", "hex"), Buffer.from([0xff]), clusterPayload])
+    : ebmlElement("1f43b675", clusterPayload);
   return ebmlElement("18538067", Buffer.concat([info, tracks, cluster]));
 };
 const mp4File = ({ movieDuration = 90_000, trackDuration = movieDuration, handler = "vide", includeMdat = true } = {}) => {
@@ -116,6 +119,13 @@ test("WebM duration parser requires a video track and checks cluster timestamps"
   await assert.rejects(
     createMediaProcessor().inspectVideo({
       body: webmFile({ trackType: 2 }),
+      mimeType: "video/webm"
+    }),
+    /video_duration_invalid/
+  );
+  await assert.rejects(
+    createMediaProcessor().inspectVideo({
+      body: webmFile({ unknownCluster: true }),
       mimeType: "video/webm"
     }),
     /video_duration_invalid/
