@@ -45,6 +45,7 @@ const readiness = async () => {
     // Backup readiness is granted only by a fresh R2 archive whose isolated restore
     // and checksum verification have completed successfully.
     checks.backup = backupRuntime?.status().ready ? "ok" : "unavailable";
+    checks.media = mediaService ? "ok" : "unavailable";
   }
   return checks;
 };
@@ -80,6 +81,7 @@ const server = createApp({
   tenants,
   ownerSecurity,
   media: Object.freeze({
+    isAvailable: () => Boolean(mediaService),
     upload: (...args) => mediaService ? mediaService.upload(...args) : Promise.reject(new Error("media_service_unavailable")),
     list: (...args) => mediaService ? mediaService.list(...args) : Promise.reject(new Error("media_service_unavailable")),
     usage: (...args) => mediaService ? mediaService.usage(...args) : Promise.reject(new Error("media_service_unavailable")),
