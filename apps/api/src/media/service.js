@@ -195,7 +195,7 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
       } finally {
         await session.endSession();
       }
-      await publishUsageThreshold({ tenantId: reservation.tenant, plan });
+      await publishUsageThreshold({ tenantId: reservation.tenant, plan }).catch(() => {});
       return { id: id.toHexString(), fileName: storedFileName, kind: descriptor.kind, mimeType: document.mimeType, bytes: totalBytes, durationSeconds: document.durationSeconds ?? null, createdAt };
     } catch (error) {
       if (!assetInserted) {
@@ -244,10 +244,6 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
     const currentUsage = await usage({ tenantId: tenant, plan });
     const previous = await usageCollection.findOne({ tenantId: tenant });
     if (previous?.alertLevel === currentUsage.alertLevel) return currentUsage;
-    await usageCollection.updateOne(
-      { tenantId: tenant, alertLevel: previous?.alertLevel ?? { $exists: false } },
-      { $set: { alertLevel: currentUsage.alertLevel, updatedAt: now() } }
-    );
     if (currentUsage.alertLevel !== "normal") {
       try {
         await onQuotaThreshold({
@@ -261,9 +257,15 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
           videoCount: currentUsage.videoCount
         });
       } catch {
-        // Upload/delete correctness is independent from notification delivery.
+        // Keep the previous persisted level so a later operation retries the
+        // idempotent outbox enqueue instead of permanently losing the alert.
+        return currentUsage;
       }
     }
+    await usageCollection.updateOne(
+      { tenantId: tenant, alertLevel: previous?.alertLevel ?? { $exists: false } },
+      { $set: { alertLevel: currentUsage.alertLevel, updatedAt: now() } }
+    );
     return currentUsage;
   }
 
