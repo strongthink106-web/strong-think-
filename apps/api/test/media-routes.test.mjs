@@ -118,3 +118,11 @@ test("media upload enforces the separate bounded media body limit", async () => 
     assert.equal(response.status, 413);
   });
 });
+
+test("media endpoints fail closed when private object storage is not configured", async () => {
+  await withMediaServer(async (base) => {
+    const response = await fetch(base + "/media/" + tenantId, { headers });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error, "media_service_unavailable");
+  }, { methods: { isAvailable: () => false } });
+});
