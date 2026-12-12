@@ -136,7 +136,7 @@ const definitions = {
   },
   media_assets: {
     ...tenantOwned,
-    required: [...tenantOwned.required, "objectKey", "mimeType", "bytes"],
+    required: [...tenantOwned.required, "objectKey", "mimeType", "kind", "fileName", "bytes", "originalBytes", "sha256", "status"],
     properties: {
       ...tenantOwned.properties,
       objectKey: string,
