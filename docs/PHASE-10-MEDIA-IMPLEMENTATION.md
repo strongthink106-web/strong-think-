@@ -2,7 +2,7 @@
 
 ## Scope and safety
 
-Phase 10 implementation is being built on `production-foundation-audit`. This phase does not merge to `main`, deploy production, or run live Atlas, R2, email, payment, or customer-data tests. The approved Virtual-only testing policy remains in force.
+Phase 10 virtual implementation and code-level CI acceptance are complete on `production-foundation-audit`. This phase does not merge to `main`, deploy production, or run live Atlas, R2, email, payment, or customer-data tests. The approved Virtual-only testing policy remains in force.
 
 ## Implemented
 
@@ -52,7 +52,7 @@ Cookie-authenticated upload/delete requests require an exact allowed Origin. Med
 
 ## Acceptance status
 
-**Phase 10 virtual implementation and CI acceptance: PASS.** The latest GitHub Actions run for commit `279d6ff31f7b0b88a89f27067ea9c4b4919ecc52` completed successfully. It executed 167 tests: 161 passed, 0 failed, 6 skipped. Syntax checks, dependency vulnerability gate (0 reported vulnerabilities), foundation policy checks, production API container build/inspection, and marketing/storefront verification all passed.
+**Phase 10 virtual implementation and CI acceptance: PASS.** Latest full Foundation CI run `48977398732`, commit `cf03cf47b2b16f08c61f95ca937db9e78d71cba2`: 172 tests, 166 passed, 0 failed, 6 skipped. Dependency audit reported 0 vulnerabilities. Syntax checks, foundation policy checks, production API container build/inspection, and marketing/storefront verification all passed.
 
 The six skipped tests are real-MongoDB integration checks, intentionally skipped because `MONGODB_TEST_URI` is not supplied to routine CI under the owner's Virtual-only rule.
 
@@ -64,3 +64,12 @@ This confirms the code and mocked/virtual test acceptance gate. It does **not** 
 - No production/customer database or object storage intentionally modified.
 - No live R2, Atlas, email or payment tests performed in the current implementation.
 - A previous earlier workflow did attempt Atlas acceptance because a test secret was available; the cleanup log reported zero disposable databases scanned/removed. The secret binding has since been removed from routine CI.
+
+
+## Adversarial audit hardening — 2026-12-12
+
+- MP4 validation now checks both movie-header and video-track media-header durations, requires media data and a video track, and rejects a long video track even when the movie header advertises a shorter duration.
+- WebM validation now requires a video track and video blocks, checks observed cluster timestamps and BlockDuration, and rejects ambiguous unknown-size clusters.
+- Quota threshold state is no longer marked delivered before the outbox enqueue succeeds. A failed enqueue remains retryable, and notification failure cannot turn an already committed media upload into a client-visible upload failure.
+- Regression tests cover the forged MP4/WebM duration cases and quota-event retry.
+- These are virtual parser/service tests. They do not replace a full media decoder/ffprobe validation or real R2 acceptance. Browser media-management UI and customer notification delivery remain later integration work.
