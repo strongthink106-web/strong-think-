@@ -1,6 +1,6 @@
 # Phase 9 — Backup, Data Retention & Deletion
 
-Status: IN PROGRESS — automated local/unit/adapter verification is the active acceptance path. Disposable Atlas and live R2 credentials/round-trip checks are explicitly deferred by owner instruction and must be reported as NOT RUN, never as passed. This document is the Phase 9 execution record, not a production-readiness declaration.
+Status: VIRTUAL IMPLEMENTATION AND CI ACCEPTANCE PASSED — latest Virtual-only GitHub Actions run completed successfully. Production Atlas/R2 backup and restore, live provider deletion, and operational recovery checks remain NOT RUN / NOT VERIFIED by owner instruction. This document is the Phase 9 execution record, not a production-readiness declaration.
 
 ## Owner-approved verification mode
 
@@ -58,7 +58,7 @@ All persisted lifecycle timestamps are UTC instants. A delayed deletion job does
 
 - The current Atlas cluster is FREE and the existing shared test database was not used or modified by this work. The acceptance test uses a newly generated database name and drops only that exact database in its `finally` cleanup.
 - The real R2 provider, bucket credentials, multi-instance write-quiescence, production backup scheduling and tenant-partitioned backup archives remain unconfigured. A mocked provider test is not evidence of a real R2 round-trip or production-consistent backup.
-- Phase 10 remains untouched.
+- Phase 10 implementation is tracked separately; Phase 9 virtual acceptance does not authorize production deployment or live testing.
 
 ## Implemented code
 
@@ -192,7 +192,7 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Legal-hold backup isolation | Code implemented; automated CI pending | Separate per-tenant objects and manifests isolate legal holds; live R2 expiry verification remains pending |
 | RPO/RTO | Blocked on owner decision | No approved targets |
 | Backup restore reconciliation | Code hardening implemented; external provider verification pending | Tombstones reconcile restored tenant rows; real R2 marker/restore verification remains pending |
-| Phase 9 Acceptance Gate | NOT PASSED | Code implementation is staged, but automated CI execution, live R2 backup/restore, and production operational checks remain unverified. Do not begin Phase 10 |
+| Phase 9 Virtual Acceptance Gate | PASSED | Latest Virtual-only CI completed: 167 tests, 161 passed, 0 failed, 6 intentionally skipped; isolated virtual MongoDB restore test passed. Live Atlas/R2 and production operational acceptance remain deferred. |
 
 ## Safety rules
 
