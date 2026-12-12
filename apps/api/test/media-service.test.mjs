@@ -103,6 +103,30 @@ test("video duration above two minutes is rejected before storage", async () => 
   assert.equal(objects.size, 0);
 });
 
+test("valid MP4 video is stored with its inspected duration and video quota count", async () => {
+  const { service, tenantId, state, objects } = fixture({ processor: {
+    processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [] }),
+    inspectVideo: async () => ({ durationSeconds: 30 })
+  } });
+  const mp4 = Buffer.concat([Buffer.alloc(4), Buffer.from("ftyp"), Buffer.alloc(8)]);
+  const uploaded = await service.upload({ tenantId, plan: "standard", fileName: "clip.mp4", mimeType: "video/mp4", body: mp4 });
+  assert.equal(uploaded.kind, "video");
+  assert.equal(uploaded.durationSeconds, 30);
+  assert.equal(state.videoCount, 1);
+  assert.equal(objects.size, 1);
+});
+
+test("derived image variants are included in quota bytes while download length is original-only", async () => {
+  const { service, tenantId, state } = fixture({ processor: {
+    processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [{ body: Buffer.concat([body, Buffer.from([1])]), mimeType, suffix: "thumbnail" }] }),
+    inspectVideo: async () => ({ durationSeconds: 10 })
+  } });
+  const uploaded = await service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
+  const download = await service.get({ tenantId, assetId: uploaded.id });
+  assert.equal(state.usedBytes, png.length * 2 + 1);
+  assert.equal(download.contentLength, png.length);
+});
+
 test("tenant cannot list or delete another tenant's media asset", async () => {
   const { service, tenantId, rows } = fixture();
   const otherTenant = new ObjectId();
