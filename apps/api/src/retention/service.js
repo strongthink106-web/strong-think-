@@ -139,7 +139,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
     let markerWasAlreadyHeld = false;
     if (held) {
       if (typeof tombstoneStore?.writeLegalHold !== "function") throw new Error("legal_hold_marker_store_not_configured");
-      const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } });
+      const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting", "finalizing"] } });
       if (!currentCase) throw new Error("retention_case_not_found");
       if (currentCase.mediaDeletionPending) throw new Error("media_deletion_in_progress_legal_hold_rejected");
       const currentTenant = await tenants.findOne({ _id: tenant });
@@ -162,7 +162,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       const session = db.client.startSession();
       try {
         await session.withTransaction(async () => {
-          const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting"] } }, { session });
+          const record = await cases.findOne({ tenantId: tenant, lifecycleKey, state: { $in: ["retaining", "deleting", "finalizing"] } }, { session });
           if (!record) throw new Error("retention_case_not_found");
           if (!held && record.legalHoldMarkerPlacedAt instanceof Date && record.legalHoldMarkerPlacedAt > at) {
             throw new Error("newer_legal_hold_exists");
@@ -184,7 +184,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
             { session }
           );
           const holdChanged = await cases.updateOne(
-            { _id: record._id, tenantId: tenant, state: { $in: ["retaining", "deleting"] } },
+            { _id: record._id, tenantId: tenant, state: { $in: ["retaining", "deleting", "finalizing"] } },
             { $set: {
             legalHold: held,
             legalHoldReasonCode: reasonCode,
@@ -260,7 +260,7 @@ export function createRetentionService({ db, now = () => new Date(), batchSize =
       );
       if (marker) {
         const currentCase = await cases.findOne({ tenantId: tenant, lifecycleKey });
-        if (!currentCase || ["finalizing", "deleted"].includes(currentCase.state)) {
+        if (!currentCase || currentCase.state === "deleted") {
           throw new Error("legal_hold_marker_conflict");
         }
         if (currentCase.legalHold !== true ||
