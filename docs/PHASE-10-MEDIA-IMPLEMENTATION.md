@@ -2,57 +2,61 @@
 
 ## Scope and safety
 
-This work starts Phase 10 on `production-foundation-audit`. It does not merge to `main`, deploy production, change MongoDB data, or enable destructive retention. Phase 9 acceptance remains separately blocked by the GitHub Actions runner-startup issue and the unavailable real R2 restore drill.
+Phase 10 implementation is being built on `production-foundation-audit`. This phase does not merge to `main`, deploy production, or run live Atlas, R2, email, payment, or customer-data tests. The approved Virtual-only testing policy remains in force.
 
-## Implemented in this increment
+## Implemented
 
-- Added a tenant-scoped media service with strict tenant ObjectId validation.
-- Added server-generated tenant-prefixed object keys; client-supplied object keys are never accepted.
-- Added MIME allowlisting and binary-signature checks for JPEG, PNG, WebP, MP4, and WebM.
-- Added Standard and Premium media byte/image/video limits from the approved specification.
-- Added atomic per-tenant quota reservations in MongoDB to prevent concurrent uploads exceeding quota.
-- Added processor adapter contract: image processing must return a processed image and derived variants; video inspection must return a duration no greater than 120 seconds. Processing fails closed if the adapter is unavailable or returns invalid output.
-- Added upload cleanup on partial object-storage failure, tenant-scoped media listing/deletion, usage reporting and usage counter updates.
-- Added the `media_usage` MongoDB collection with a unique tenant index.
-- Added `media_usage` to tenant-partitioned backup and tenant retention purge scope so quota records follow their tenant's data lifecycle.
-- Added virtual unit tests for binary-signature validation, tenant-prefixed uploads, quota accounting, image-count enforcement, concurrent quota races, video-duration enforcement, unsafe processor output rejection, cross-tenant list/delete isolation, transactional deletion accounting, deletion retry after object-storage failure, and cleanup after partial multi-object upload failure.
+- Tenant-scoped media service with strict ObjectId validation and server-generated object keys under `tenants/{tenantId}/media/{assetId}/`.
+- Cloudflare R2 S3-compatible private object adapter reused with a dedicated tenant media key namespace; no public object URLs are generated.
+- MIME allowlist and binary-signature validation for JPEG, PNG, WebP, MP4 and WebM.
+- File size caps: images 20 MiB, videos 256 MiB; HTTP upload cap is separately bounded to 256 MiB.
+- Real image processing using pinned Sharp 0.35.6: orientation normalization, resize within 2048×2048, WebP conversion/compression, and a 480×480 WebP thumbnail.
+- Video duration inspection for MP4 movie headers and WebM Segment Info; videos over 120 seconds are rejected.
+- Standard/Premium byte and file-count quotas, atomic reservation under concurrent uploads, and transactionally committed metadata plus quota accounting.
+- Image thumbnails are counted in byte storage quota; one source image still counts as one image.
+- Tenant-scoped authenticated API routes: list, usage, binary upload, download and delete.
+- Tenant access is derived from the verified server session and active tenant membership. Subscription plan is read from the server-side subscription record; browser-provided plan values are never accepted.
+- Private downloads use no-store, nosniff and attachment disposition headers.
+- Failed multi-object uploads clean up already-uploaded objects and release reservations; media deletion is retryable and does not double-release quota.
+- Usage API reports 50/80/90/100% states. Threshold transitions enqueue deduplicated `media.quota.threshold` outbox events for downstream dashboard/email notification delivery.
+- Media metadata and usage schema validation/index definitions are included in the database schema.
+- Media usage records are included in the existing tenant backup/retention collection scope.
 
-## Virtual test coverage added (execution status is separate)
+## API contract
 
-The test suite now includes 10 media-service tests using deterministic in-memory MongoDB/Object Storage doubles, plus a virtual R2 adapter test for streamed downloads and idempotent deletes. These are virtual tests only: they do not contact Atlas, R2, email, or production infrastructure. The test source has been added to the repository's normal Node test discovery and syntax-check script. Because GitHub Actions runner provisioning is currently failing before jobs are allocated, these tests have not yet been executed by CI and are not marked passed.
+All endpoints require the normal authenticated session cookie and a tenant membership with the relevant media permission. The tenant path is an untrusted selector only; server-side membership and tenant status checks establish access. The server derives the plan from the tenant subscription record.
 
-## Not yet implemented / blocked
+- `GET /media/{tenantId}` — paginated media list.
+- `GET /media/{tenantId}?view=usage` — byte/file usage, limits, percentage and threshold state.
+- `POST /media/{tenantId}` — raw binary request body; set `Content-Type` to the actual media MIME type and `X-Media-File-Name` to the filename.
+- `GET /media/{tenantId}/{assetId}` — private binary download.
+- `DELETE /media/{tenantId}/{assetId}` — tenant-scoped deletion.
 
-- Image compression, resizing and thumbnail generation are not wired to a concrete processor.
-- Video metadata inspection is still an injected processor contract; no concrete parser is wired.
-- Authenticated HTTP upload/download endpoints and server-side subscription entitlement resolution are not connected. The media service is not exposed to customers yet.
-- R2 media credentials/bucket are not configured, and live R2 roundtrip is prohibited until explicit owner authorization.
-- Quota usage now exposes 50/80/90/100% threshold state, but email/dashboard notification delivery is not integrated.
-- A tenant-scoped object retrieval method has been added to the service; API delivery remains pending.
+Cookie-authenticated upload/delete requests require an exact allowed Origin. Media uploads have their own bounded body-size limit and do not use JSON/base64 or accept client object keys.
 
-## Current status
+## Virtual verification coverage
 
-| Area | Status |
-|---|---|
-| Tenant-scoped media service, atomic quota reservations | Implemented |
-| File signature validation and two-minute video gate | Implemented; concrete video inspector pending |
-| Tenant-scoped object retrieval and deletion | Implemented at service layer; API delivery pending |
-| Quota warning levels at 50/80/90/100% | Implemented as service status; notifications pending |
-| Media usage schema and indexes | Implemented in code; live Atlas migration not run |
-| Image compression/resizing/thumbnails | Not implemented |
-| Authenticated HTTP upload/download APIs | Not implemented |
-| Subscription-backed plan resolver | Blocked by Subscription Engine (Phase 13); must fail closed until connected |
-| R2 live upload/download | Deferred — credentials/bucket not configured and live tests not authorized |
-| Phase 10 acceptance | Not passed |
+- Service tests cover signature rejection, upload metadata, byte and count quotas, concurrent quota races, MP4/WebM duration checks, unsafe processor output, tenant isolation, derived image accounting, deletion retries, partial upload cleanup, download isolation and threshold event transitions.
+- Processor tests exercise Sharp output as WebP, thumbnail creation, corrupt image rejection, MP4 duration parsing and WebM duration parsing.
+- Route tests cover authentication, membership denial, server-resolved plan, upload body limit, usage, private download headers, and exact-Origin deletion.
+- R2 adapter tests use mocked fetch/object storage only. They do not contact Cloudflare.
+- Routine CI no longer receives `MONGODB_TEST_URI`; all live Atlas acceptance tests remain deferred by the owner’s Virtual-only instruction.
 
-## Virtual verification
+## External/operational verification intentionally deferred
 
-- The previous virtual-only CI run (48972321120) executed 146 tests: 138 passed, 2 failed, 6 skipped. The 10 media service tests all passed. The two failures were in Phase 9 virtual backup-restore fixtures; those fixtures and validation ordering have now been corrected.
-- Two additional media tests now cover tenant-scoped object retrieval and quota warning levels. Their execution is pending the next CI run.
-- The normal CI workflow no longer receives `MONGODB_TEST_URI`; Atlas acceptance is deferred until explicit owner authorization.
+- No R2 credentials or media bucket have been configured/verified in this work. Live R2 upload/download roundtrip remains untested by design.
+- No real Atlas schema migration or live database transaction has been run by design.
+- Subscription Engine (Phase 13) has not yet been implemented. Media APIs fail closed unless an active/trial Standard or Premium subscription record with a future `expiresAt` exists.
+- Outbox threshold events are persisted, but customer-facing dashboard notification UI and email delivery handler are part of the later notification/UI integration work; no email is sent by Phase 10.
+- Browser E2E, real upload from a customer browser, production bandwidth/performance and production R2 security checks are deferred until the explicit launch-testing phase.
 
-## Safety guarantees
+## Acceptance status
 
-- No production deployment or main-branch merge was performed.
-- No production/customer database or object storage was intentionally modified during this virtual-only work.
-- The earlier workflow run did attempt Atlas acceptance because a test secret was available to it. Its cleanup step reported zero disposable databases scanned/removed. The current routine workflow has that secret binding removed.
+Phase 10 implementation now covers the media service, processor, API routes, quotas and virtual tests. **Phase 10 is not marked fully accepted until the current CI run passes and the owner later authorizes real infrastructure acceptance tests.** This is deliberate and does not weaken the no-live-testing rule.
+
+## Safety
+
+- No production deployment or main-branch merge.
+- No production/customer database or object storage intentionally modified.
+- No live R2, Atlas, email or payment tests performed in the current implementation.
+- A previous earlier workflow did attempt Atlas acceptance because a test secret was available; the cleanup log reported zero disposable databases scanned/removed. The secret binding has since been removed from routine CI.
