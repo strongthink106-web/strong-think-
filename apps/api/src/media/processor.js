@@ -86,6 +86,14 @@ function ebmlElements(buffer, start, end) {
   return entries;
 }
 
+function ebmlUnsigned(buffer, start, end) {
+  const length = end - start;
+  if (length < 1 || length > 8) return null;
+  let value = 0n;
+  for (let offset = start; offset < end; offset += 1) value = (value << 8n) | BigInt(buffer[offset]);
+  return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
+}
+
 function ebmlDuration(buffer) {
   const root = ebmlElements(buffer, 0, buffer.length);
   if (!root) return null;
@@ -101,8 +109,9 @@ function ebmlDuration(buffer) {
   const durationField = fields.find((item) => item.id === 0x4489n);
   if (!durationField) return null;
   const scale = scaleField
-    ? Number(buffer.readUIntBE(scaleField.dataStart, Math.min(6, scaleField.dataEnd - scaleField.dataStart)))
+    ? ebmlUnsigned(buffer, scaleField.dataStart, scaleField.dataEnd)
     : 1_000_000;
+  if (!Number.isSafeInteger(scale) || scale <= 0) return null;
   const length = durationField.dataEnd - durationField.dataStart;
   let durationUnits;
   if (length === 4) durationUnits = buffer.readFloatBE(durationField.dataStart);
