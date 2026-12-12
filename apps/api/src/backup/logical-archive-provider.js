@@ -65,9 +65,9 @@ export function createLogicalArchiveProvider({
 }) {
   if (typeof mongoUri !== "string" || !mongoUri.startsWith("mongodb")) throw new TypeError("A MongoDB URI is required");
   if (typeof databaseName !== "string" || !SAFE_DB.test(databaseName)) throw new TypeError("Invalid databaseName");
+  if (typeof quiesceWrites !== "function") throw new Error("backup_write_quiescence_adapter_required");
   if (!db || typeof db.collection !== "function" || typeof db.listCollections !== "function") throw new TypeError("A connected MongoDB database is required");
   if (!storage || typeof storage.putObject !== "function" || typeof storage.getObject !== "function" || typeof storage.deleteObject !== "function") throw new TypeError("Backup object storage adapter is incomplete");
-  if (typeof quiesceWrites !== "function") throw new Error("backup_write_quiescence_adapter_required");
   if (typeof mongoClientFactory !== "function") throw new TypeError("mongoClientFactory must be a function");
   if (typeof prefix !== "string" || !/^[a-z0-9][a-z0-9/-]{2,180}$/i.test(prefix) || prefix.endsWith("/")) throw new TypeError("Invalid backup prefix");
 
