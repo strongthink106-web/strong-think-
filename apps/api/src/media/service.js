@@ -173,7 +173,10 @@ export function createMediaService({ db, storage, processor, onQuotaThreshold = 
         uploadedKeys.push(key);
       }
       const createdAt = now();
-      const storedFileName = descriptor.kind === "image" ? name.replace(/\\.[^.]+$/, "") + ".webp" : name;
+      const extensionIndex = name.lastIndexOf(".");
+      const storedFileName = descriptor.kind === "image"
+        ? (extensionIndex > 0 ? name.slice(0, extensionIndex) : name) + ".webp"
+        : name;
       const document = {
         _id: id, tenantId: reservation.tenant, fileName: storedFileName, kind: descriptor.kind,
         mimeType: variants[0].mimeType, bytes: totalBytes, originalBytes: variants[0].body.length, objectKey: uploadedKeys[0],
