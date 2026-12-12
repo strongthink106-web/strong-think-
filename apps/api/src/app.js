@@ -377,13 +377,15 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
         sendJson(response, 503, { error: "media_service_unavailable", requestId });
         return;
       }
-      const match = pathname.match(/^\\/media\\/([a-f0-9]{24})(?:\\/([a-f0-9]{24}))?$/i);
-      if (!match) {
+      const segments = pathname.split("/").filter(Boolean);
+      if ((segments.length !== 2 && segments.length !== 3) || segments[0] !== "media" ||
+          !/^[a-f0-9]{24}$/i.test(segments[1]) ||
+          (segments[2] !== undefined && !/^[a-f0-9]{24}$/i.test(segments[2]))) {
         sendJson(response, 404, { error: "not_found", requestId });
         return;
       }
-      const tenantId = match[1];
-      const assetId = match[2] ?? null;
+      const tenantId = segments[1];
+      const assetId = segments[2] ?? null;
       try {
         const session = await auth.findActiveSession(readSessionCookie(request));
         if (!session) {
