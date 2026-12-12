@@ -15,6 +15,7 @@ import { createTenantAccessService } from "./authorization/tenant-access.js";
 import { createMediaService } from "./media/service.js";
 import { createMediaProcessor } from "./media/processor.js";
 import { createR2ObjectStorage } from "./storage/r2-object-storage.js";
+import { createAuditService } from "./audit/service.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -130,7 +131,25 @@ server.listen(config.port, config.host, () => {
         tenantAccessService = createTenantAccessService({ db });
         if (config.r2Configured) {
           const mediaStorage = createR2ObjectStorage(config.r2);
-          mediaService = createMediaService({ db, storage: mediaStorage, processor: createMediaProcessor() });
+          const mediaAudit = createAuditService({ db });
+          mediaService = createMediaService({
+            db,
+            storage: mediaStorage,
+            processor: createMediaProcessor(),
+            onQuotaThreshold: async (event) => mediaAudit.recordEvent({
+              eventType: "media.quota.threshold",
+              tenantId: event.tenantId,
+              payload: {
+                level: event.level,
+                percent: event.percent,
+                usedBytes: event.usedBytes,
+                limitBytes: event.limitBytes,
+                imageCount: event.imageCount,
+                videoCount: event.videoCount
+              },
+              dedupeKey: "media.quota:" + event.tenantId.toHexString() + ":" + event.level + ":" + new Date().toISOString().slice(0, 10)
+            })
+          });
           logger.info("Media storage service initialized with private R2 object storage and server-side image/video processing");
         } else {
           logger.warn("Media APIs are disabled until private R2 object storage is configured");
