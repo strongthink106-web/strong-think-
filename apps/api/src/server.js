@@ -11,6 +11,10 @@ import { createOwnerSecurityService, OwnerSecurityError } from "./owner/security
 import { createRetentionRuntime } from "./retention/runtime.js";
 import { createDatabaseWriteGate } from "./backup/write-gate.js";
 import { createBackupRuntime } from "./backup/runtime.js";
+import { createTenantAccessService } from "./authorization/tenant-access.js";
+import { createMediaService } from "./media/service.js";
+import { createMediaProcessor } from "./media/processor.js";
+import { createR2ObjectStorage } from "./storage/r2-object-storage.js";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -24,6 +28,8 @@ let ownerSecurityService = null;
 let retentionRuntime = null;
 let backupRuntime = null;
 let writeGate = null;
+let mediaService = null;
+let tenantAccessService = null;
 let retentionReady = false;
 const readiness = async () => {
   const checks = await database.readiness();
@@ -72,6 +78,30 @@ const server = createApp({
   auth,
   tenants,
   ownerSecurity,
+  media: Object.freeze({
+    upload: (...args) => mediaService ? mediaService.upload(...args) : Promise.reject(new Error("media_service_unavailable")),
+    list: (...args) => mediaService ? mediaService.list(...args) : Promise.reject(new Error("media_service_unavailable")),
+    usage: (...args) => mediaService ? mediaService.usage(...args) : Promise.reject(new Error("media_service_unavailable")),
+    get: (...args) => mediaService ? mediaService.get(...args) : Promise.reject(new Error("media_service_unavailable")),
+    remove: (...args) => mediaService ? mediaService.remove(...args) : Promise.reject(new Error("media_service_unavailable"))
+  }),
+  mediaAccess: async ({ userId, tenantId, permission }) => {
+    if (!tenantAccessService) throw new Error("media_access_unavailable");
+    const context = await tenantAccessService.authorizeTenantAccess({ userId, tenantId, permission });
+    const subscription = await database.db().collection("subscriptions").findOne({
+      tenantId: context.tenantId,
+      status: { $in: ["active", "trial"] },
+      plan: { $in: ["standard", "premium"] },
+      expiresAt: { $gt: new Date() }
+    }, { projection: { plan: 1, _id: 0 } });
+    if (!subscription) {
+      const error = new Error("media_entitlement_unavailable");
+      error.code = "media_entitlement_unavailable";
+      error.statusCode = 403;
+      throw error;
+    }
+    return { tenantId: context.tenantId, plan: subscription.plan };
+  },
   writeGate: {
     enterWrite: (...args) => writeGate ? writeGate.enterWrite(...args) : Promise.resolve(null)
   }
@@ -97,6 +127,14 @@ server.listen(config.port, config.host, () => {
         await writeGate.initialize();
         database.markSchemaReady();
         tenantService = createTenantService({ db, platformBaseDomain: config.platformBaseDomain });
+        tenantAccessService = createTenantAccessService({ db });
+        if (config.r2Configured) {
+          const mediaStorage = createR2ObjectStorage(config.r2);
+          mediaService = createMediaService({ db, storage: mediaStorage, processor: createMediaProcessor() });
+          logger.info("Media storage service initialized with private R2 object storage and server-side image/video processing");
+        } else {
+          logger.warn("Media APIs are disabled until private R2 object storage is configured");
+        }
         if (config.ownerEmails.length) {
           ownerSecurityService = createOwnerSecurityService({
             db,
