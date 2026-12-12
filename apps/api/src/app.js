@@ -101,7 +101,7 @@ function readOwnerSessionCookie(request) {
   return readCookie(request, "__Host-stm_owner_session");
 }
 
-export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants, ownerSecurity, writeGate }) {
+export function createApp({ config, log, readiness = async () => ({ database: "not_configured" }), auth, tenants, ownerSecurity, writeGate, media, mediaAccess }) {
   if (!config || !log) throw new TypeError("createApp requires validated config and a logger");
 
   return createServer(async (request, response) => {
@@ -158,7 +158,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     // allowlist. SameSite=Lax remains defense in depth; missing Origin is not trusted.
     const isSessionMutation = request.method !== "GET" && request.method !== "HEAD" &&
       request.method !== "OPTIONS" &&
-      (pathname === "/auth/logout" || pathname === "/tenants" || pathname.startsWith("/tenants/") || pathname.startsWith("/owner/"));
+      (pathname === "/auth/logout" || pathname === "/tenants" || pathname.startsWith("/tenants/") || pathname.startsWith("/owner/") || pathname.startsWith("/media/"));
     if (isSessionMutation && (!origin || !config.allowedOrigins?.includes(origin))) {
       sendJson(response, 403, { error: "origin_not_allowed", requestId }, { connection: "close" });
       response.once("finish", () => request.destroy());
@@ -174,7 +174,8 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
       return;
     }
 
-    const requestBody = await enforceBodyLimit(request, response, config.maxRequestBytes, requestId);
+    const mediaUpload = pathname.startsWith("/media/") && request.method === "POST";
+    const requestBody = await enforceBodyLimit(request, response, mediaUpload ? (config.maxMediaUploadBytes ?? 268_435_456) : config.maxRequestBytes, requestId);
     if (requestBody === false) return;
 
     if (request.method === "OPTIONS") {
@@ -366,6 +367,76 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
         const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
         const code = typeof error?.code === "string" && /^[a-z0-9_]+$/.test(error.code) ? error.code : "tenant_operation_failed";
         if (status >= 500) log.error("Tenant operation failed", { requestId, errorName: error?.name ?? "Error" });
+        sendJson(response, status, { error: code, requestId });
+      }
+      return;
+    }
+
+    if (pathname === "/media" || pathname.startsWith("/media/")) {
+      if (!media || !mediaAccess || !auth) {
+        sendJson(response, 503, { error: "media_service_unavailable", requestId });
+        return;
+      }
+      const match = pathname.match(/^\\/media\\/([a-f0-9]{24})(?:\\/([a-f0-9]{24}))?$/i);
+      if (!match) {
+        sendJson(response, 404, { error: "not_found", requestId });
+        return;
+      }
+      const tenantId = match[1];
+      const assetId = match[2] ?? null;
+      try {
+        const session = await auth.findActiveSession(readSessionCookie(request));
+        if (!session) {
+          sendJson(response, 401, { error: "unauthenticated", requestId });
+          return;
+        }
+        const permission = request.method === "POST" || request.method === "DELETE" ? "media:manage" : "media:read";
+        const entitlement = await mediaAccess({ userId: session.userId, tenantId, permission });
+        if (!entitlement || !["standard", "premium"].includes(entitlement.plan)) {
+          sendJson(response, 403, { error: "media_entitlement_unavailable", requestId });
+          return;
+        }
+        if (request.method === "GET" && !assetId && new URL(request.url ?? "/", "http://localhost").searchParams.get("view") === "usage") {
+          const usage = await media.usage({ tenantId: entitlement.tenantId, plan: entitlement.plan });
+          sendJson(response, 200, { usage, requestId });
+          return;
+        }
+        if (request.method === "GET" && !assetId) {
+          const result = await media.list({ tenantId: entitlement.tenantId });
+          sendJson(response, 200, { ...result, requestId });
+          return;
+        }
+        if (request.method === "POST" && !assetId) {
+          const fileName = request.headers["x-media-file-name"];
+          const mimeType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+          const result = await media.upload({ tenantId: entitlement.tenantId, plan: entitlement.plan, fileName, mimeType, body: requestBody });
+          sendJson(response, 201, { media: result, requestId });
+          return;
+        }
+        if (request.method === "GET" && assetId) {
+          const result = await media.get({ tenantId: entitlement.tenantId, assetId });
+          const safeFileName = encodeURIComponent(result.fileName).replace(/[!'()*]/g, (character) => "%" + character.charCodeAt(0).toString(16).toUpperCase());
+          response.writeHead(200, {
+            "content-type": result.contentType,
+            "content-length": String(result.contentLength),
+            "content-disposition": "attachment; filename*=UTF-8''" + safeFileName,
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff"
+          });
+          if (Buffer.isBuffer(result.body)) response.end(result.body);
+          else result.body.pipe(response);
+          return;
+        }
+        if (request.method === "DELETE" && assetId) {
+          const result = await media.remove({ tenantId: entitlement.tenantId, assetId });
+          sendJson(response, 200, { ...result, requestId });
+          return;
+        }
+        sendJson(response, 405, { error: "method_not_allowed", requestId }, { allow: "GET, POST, DELETE" });
+      } catch (error) {
+        const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+        const code = typeof error?.code === "string" && /^[a-z0-9_]+$/.test(error.code) ? error.code : "media_operation_failed";
+        if (status >= 500) log.error("Media operation failed", { requestId, errorName: error?.name ?? "Error" });
         sendJson(response, status, { error: code, requestId });
       }
       return;
