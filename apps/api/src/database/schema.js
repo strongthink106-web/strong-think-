@@ -132,7 +132,7 @@ const definitions = {
   media_usage: {
     ...tenantOwned,
     required: [...tenantOwned.required, "usedBytes", "reservedBytes", "imageCount", "videoCount", "reservedImages", "reservedVideos"],
-    properties: { ...tenantOwned.properties, usedBytes: number, reservedBytes: number, imageCount: { bsonType: "int", minimum: 0 }, videoCount: { bsonType: "int", minimum: 0 }, reservedImages: { bsonType: "int", minimum: 0 }, reservedVideos: { bsonType: "int", minimum: 0 } }
+    properties: { ...tenantOwned.properties, usedBytes: number, reservedBytes: number, imageCount: { bsonType: "int", minimum: 0 }, videoCount: { bsonType: "int", minimum: 0 }, reservedImages: { bsonType: "int", minimum: 0 }, reservedVideos: { bsonType: "int", minimum: 0 }, alertLevel: { enum: ["normal", "dashboard", "warning", "strong_warning", "blocked"] } }
   },
   media_assets: {
     ...tenantOwned,
@@ -142,7 +142,13 @@ const definitions = {
       objectKey: string,
       derivedObjectKeys: { bsonType: "array", maxItems: 100, items: string },
       mimeType: string,
-      bytes: number
+      kind: { enum: ["image", "video"] },
+      fileName: string,
+      bytes: number,
+      originalBytes: number,
+      sha256: string,
+      status: { enum: ["active", "deleting", "deleted"] },
+      durationSeconds: number
     }
   },
   audit_logs: {
