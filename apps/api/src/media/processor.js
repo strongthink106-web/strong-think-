@@ -18,41 +18,81 @@ function readMp4Box(buffer, offset, parentEnd) {
   return { type, start: offset, dataStart: offset + headerSize, end: offset + size };
 }
 
+function mp4BoxDuration(buffer, box) {
+  if (!box || box.end - box.dataStart < 20) return null;
+  const version = buffer[box.dataStart];
+  if (version !== 0 && version !== 1) return null;
+  const timescaleOffset = box.dataStart + (version === 1 ? 20 : 12);
+  const durationOffset = box.dataStart + (version === 1 ? 24 : 16);
+  if (timescaleOffset + 4 > box.end) return null;
+  const timescale = buffer.readUInt32BE(timescaleOffset);
+  if (!timescale) return null;
+  let duration;
+  if (version === 1) {
+    if (durationOffset + 8 > box.end) return null;
+    const raw = buffer.readBigUInt64BE(durationOffset);
+    if (raw === 0n || raw > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    duration = Number(raw);
+  } else {
+    if (durationOffset + 4 > box.end) return null;
+    duration = buffer.readUInt32BE(durationOffset);
+    if (duration === 0 || duration === 0xffffffff) return null;
+  }
+  const seconds = duration / timescale;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+function mp4Children(buffer, parent) {
+  const children = [];
+  let offset = parent.dataStart;
+  while (offset < parent.end) {
+    const child = readMp4Box(buffer, offset, parent.end);
+    if (!child) return null;
+    children.push(child);
+    offset = child.end;
+  }
+  return children;
+}
+
 function mp4Duration(buffer) {
-  let offset = 0;
-  while (offset < buffer.length) {
+  let movie = null;
+  let hasMediaData = false;
+  for (let offset = 0; offset < buffer.length;) {
     const box = readMp4Box(buffer, offset, buffer.length);
     if (!box) return null;
+    if (box.type === "mdat" && box.end > box.dataStart) hasMediaData = true;
     if (box.type === "moov") {
-      let childOffset = box.dataStart;
-      while (childOffset < box.end) {
-        const child = readMp4Box(buffer, childOffset, box.end);
-        if (!child) return null;
-        if (child.type === "mvhd") {
-          const version = buffer[child.dataStart];
-          const timescaleOffset = child.dataStart + (version === 1 ? 20 : 12);
-          const durationOffset = child.dataStart + (version === 1 ? 24 : 16);
-          if (timescaleOffset + 4 > child.end) return null;
-          const timescale = buffer.readUInt32BE(timescaleOffset);
-          if (!timescale) return null;
-          let duration;
-          if (version === 1) {
-            if (durationOffset + 8 > child.end) return null;
-            duration = Number(buffer.readBigUInt64BE(durationOffset));
-          } else {
-            if (durationOffset + 4 > child.end) return null;
-            duration = buffer.readUInt32BE(durationOffset);
-          }
-          const seconds = duration / timescale;
-          return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
-        }
-        childOffset = child.end;
-      }
-      return null;
+      if (movie) return null;
+      movie = box;
     }
     offset = box.end;
   }
-  return null;
+  if (!movie || !hasMediaData) return null;
+  const movieChildren = mp4Children(buffer, movie);
+  if (!movieChildren) return null;
+  const movieHeader = movieChildren.find((box) => box.type === "mvhd");
+  const movieSeconds = mp4BoxDuration(buffer, movieHeader);
+  if (!movieSeconds) return null;
+
+  const videoDurations = [];
+  for (const track of movieChildren.filter((box) => box.type === "trak")) {
+    const trackChildren = mp4Children(buffer, track);
+    if (!trackChildren) return null;
+    const media = trackChildren.find((box) => box.type === "mdia");
+    if (!media) continue;
+    const mediaChildren = mp4Children(buffer, media);
+    if (!mediaChildren) return null;
+    const handler = mediaChildren.find((box) => box.type === "hdlr");
+    const mediaHeader = mediaChildren.find((box) => box.type === "mdhd");
+    if (!handler || handler.end - handler.dataStart < 12) continue;
+    const handlerType = buffer.toString("ascii", handler.dataStart + 8, handler.dataStart + 12);
+    if (handlerType !== "vide") continue;
+    const trackSeconds = mp4BoxDuration(buffer, mediaHeader);
+    if (!trackSeconds) return null;
+    videoDurations.push(trackSeconds);
+  }
+  if (videoDurations.length === 0) return null;
+  return Math.max(movieSeconds, ...videoDurations);
 }
 
 function readEbmlVint(buffer, offset, isId = false) {
