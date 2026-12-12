@@ -271,6 +271,28 @@ test("media usage threshold transition emits one notification event and persists
   assert.equal(events.length, 1);
 });
 
+test("quota alert enqueue failure is retried and cannot turn a committed upload into an error", async () => {
+  let attempts = 0;
+  const threshold = Math.ceil(1024 ** 3 * 0.5);
+  const { service, tenantId, state, rows } = fixture({
+    usage: { usedBytes: threshold - png.length },
+    onQuotaThreshold: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("temporary_outbox_failure");
+    }
+  });
+  const uploaded = await service.upload({
+    tenantId, plan: "standard", fileName: "threshold.png", mimeType: "image/png", body: png
+  });
+  assert.ok(uploaded.id);
+  assert.equal(rows.length, 1, "the media transaction must remain committed");
+  assert.equal(state.alertLevel, undefined, "failed enqueue must not mark the threshold as delivered");
+  assert.equal(attempts, 1);
+
+  await service.publishUsageThreshold({ tenantId, plan: "standard" });
+  assert.equal(attempts, 2, "the next attempt must retry the failed outbox enqueue");
+  assert.equal(state.alertLevel, "dashboard");
+});
 test("media download is tenant-scoped and returns the stored object only for active metadata", async () => {
   const { service, tenantId } = fixture();
   const uploaded = await service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
