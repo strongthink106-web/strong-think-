@@ -142,9 +142,11 @@ function ebmlDuration(buffer) {
   const children = ebmlElements(buffer, segment.dataStart, segment.dataEnd);
   if (!children) return null;
   const info = children.find((item) => item.id === 0x1549a966n);
-  if (!info) return null;
+  const tracks = children.find((item) => item.id === 0x1654ae6bn);
+  if (!info || !tracks) return null;
   const fields = ebmlElements(buffer, info.dataStart, info.dataEnd);
-  if (!fields) return null;
+  const trackEntries = ebmlElements(buffer, tracks.dataStart, tracks.dataEnd);
+  if (!fields || !trackEntries) return null;
   const scaleField = fields.find((item) => item.id === 0x2ad7b1n);
   const durationField = fields.find((item) => item.id === 0x4489n);
   if (!durationField) return null;
@@ -157,8 +159,70 @@ function ebmlDuration(buffer) {
   if (length === 4) durationUnits = buffer.readFloatBE(durationField.dataStart);
   else if (length === 8) durationUnits = buffer.readDoubleBE(durationField.dataStart);
   else return null;
-  const seconds = durationUnits * scale / 1_000_000_000;
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  const declaredSeconds = durationUnits * scale / 1_000_000_000;
+  if (!Number.isFinite(declaredSeconds) || declaredSeconds <= 0) return null;
+
+  const videoTracks = new Set();
+  const allTrackNumbers = new Set();
+  for (const entry of trackEntries.filter((item) => item.id === 0xaen)) {
+    const trackFields = ebmlElements(buffer, entry.dataStart, entry.dataEnd);
+    if (!trackFields) return null;
+    const numberField = trackFields.find((item) => item.id === 0xd7n);
+    const typeField = trackFields.find((item) => item.id === 0x83n);
+    if (!numberField || !typeField) return null;
+    const number = ebmlUnsigned(buffer, numberField.dataStart, numberField.dataEnd);
+    const type = ebmlUnsigned(buffer, typeField.dataStart, typeField.dataEnd);
+    if (!Number.isSafeInteger(number) || number < 1 || !Number.isSafeInteger(type)) return null;
+    if (allTrackNumbers.has(number)) return null;
+    allTrackNumbers.add(number);
+    if (type === 1) videoTracks.add(number);
+  }
+  if (videoTracks.size === 0) return null;
+
+  let maxVideoTimecode = -1;
+  let videoBlocks = 0;
+  for (const cluster of children.filter((item) => item.id === 0x1f43b675n)) {
+    const clusterFields = ebmlElements(buffer, cluster.dataStart, cluster.dataEnd);
+    if (!clusterFields) return null;
+    const timecodeField = clusterFields.find((item) => item.id === 0xe7n);
+    if (!timecodeField) return null;
+    const clusterTimecode = ebmlUnsigned(buffer, timecodeField.dataStart, timecodeField.dataEnd);
+    if (!Number.isSafeInteger(clusterTimecode)) return null;
+
+    const inspectBlock = (block, durationUnits = 0) => {
+      const track = readEbmlVint(buffer, block.dataStart, false);
+      if (!track) return false;
+      const timecodeOffset = block.dataStart + track.length;
+      if (timecodeOffset + 3 > block.dataEnd) return false;
+      if (!videoTracks.has(Number(track.value))) return true;
+      const relativeTimecode = buffer.readInt16BE(timecodeOffset);
+      const endTimecode = clusterTimecode + relativeTimecode + durationUnits;
+      if (!Number.isSafeInteger(endTimecode) || endTimecode < 0) return false;
+      maxVideoTimecode = Math.max(maxVideoTimecode, endTimecode);
+      videoBlocks += 1;
+      return true;
+    };
+
+    for (const field of clusterFields) {
+      if (field.id === 0xa3n) {
+        if (!inspectBlock(field)) return null;
+      } else if (field.id === 0xa0n) {
+        const groupFields = ebmlElements(buffer, field.dataStart, field.dataEnd);
+        if (!groupFields) return null;
+        const block = groupFields.find((item) => item.id === 0xa1n);
+        if (!block) return null;
+        const durationFieldForBlock = groupFields.find((item) => item.id === 0x9bn);
+        const blockDuration = durationFieldForBlock
+          ? ebmlUnsigned(buffer, durationFieldForBlock.dataStart, durationFieldForBlock.dataEnd)
+          : 0;
+        if (!Number.isSafeInteger(blockDuration) || !inspectBlock(block, blockDuration)) return null;
+      }
+    }
+  }
+  if (videoBlocks === 0 || maxVideoTimecode < 0) return null;
+  const observedVideoSeconds = maxVideoTimecode * scale / 1_000_000_000;
+  if (!Number.isFinite(observedVideoSeconds)) return null;
+  return Math.max(declaredSeconds, observedVideoSeconds);
 }
 
 export function createMediaProcessor({ sharpFactory = sharp, maxPixels = 40_000_000 } = {}) {
