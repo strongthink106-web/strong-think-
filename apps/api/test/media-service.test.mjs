@@ -187,7 +187,7 @@ test("failed multi-object upload cleans prior objects and releases reserved quot
 
 
 test("media usage exposes the correct quota warning level without deleting files", async () => {
-  const { service, tenantId, state } = fixture({ usage: { usedBytes: Math.floor(1024 ** 3 * 0.9), imageCount: 1 } });
+  const { service, tenantId, state } = fixture({ usage: { usedBytes: Math.ceil(1024 ** 3 * 0.9), imageCount: 1 } });
   const usage = await service.usage({ tenantId, plan: "standard" });
   assert.equal(usage.alertLevel, "strong_warning");
   assert.equal(state.imageCount, 1);
