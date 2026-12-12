@@ -1,6 +1,6 @@
 # Phase 9 — Backup, Data Retention & Deletion
 
-Status: VIRTUAL IMPLEMENTATION AND CI ACCEPTANCE PASSED — latest Virtual-only GitHub Actions run completed successfully. Production Atlas/R2 backup and restore, live provider deletion, and operational recovery checks remain NOT RUN / NOT VERIFIED by owner instruction. This document is the Phase 9 execution record, not a production-readiness declaration.
+Status: VIRTUAL CODE CHECKS PASSED; PHASE 9 DESIGN CONFORMANCE BLOCKED. The implementation currently uses a custom tenant-partitioned logical archive, while PHASE9-DESIGN.md explicitly requires MongoDB Atlas-managed backups and prohibits a home-grown dump pipeline. No architecture change is authorized by this audit. Live Atlas/R2 backup, restore, provider deletion and operational recovery also remain NOT RUN / NOT VERIFIED under the owner's Virtual-only instruction.
 
 ## Owner-approved verification mode
 
@@ -144,7 +144,7 @@ The R2 adapter and tenant-partitioned logical archive provider are implemented i
 
 The former shared archive problem is addressed in the provider design: each tenant gets its own object and manifest, while platform-owned records are stored in a separate platform object. Legal-hold and retention checks operate on the manifest's exact tenant scope. The production backup readiness check correctly remains unavailable until R2 is configured, the application is deployed with that configuration, and an actual backup/restore round trip succeeds.
 
-Latest Virtual-only Foundation CI run for commit `70edf262b60eaa691e4a63880f18e18c97cacd69` (run `48975529986`) completed successfully. All workflow steps passed: dependency audit, syntax checks, automated tests, foundation policy checks, API container build/tool inspection, and storefront verification. Test result: 167 total, 161 passed, 0 failed, 6 skipped. The six skipped checks require live MongoDB Atlas and remain intentionally skipped; they are NOT counted as passed. The virtual isolated-restore test (`logical archive provider performs a tenant-scoped isolated restore with virtual MongoDB`) executed and passed. This verifies code-level virtual behavior only; it does not prove a real R2/Atlas round trip or production operational readiness.
+Latest Virtual-only Foundation CI run for commit `cf03cf47b2b16f08c61f95ca937db9e78d71cba2` (run `48977398732`) completed successfully. All workflow steps passed: dependency audit, syntax checks, automated tests, foundation policy checks, API container build/tool inspection and storefront verification. Test result: 172 total, 166 passed, 0 failed, 6 skipped. The six skipped checks require live MongoDB Atlas and are NOT counted as passed. The virtual isolated-restore test executed and passed. This proves only the custom logical-archive code path under virtual conditions; it does not satisfy the separate Atlas-managed-backup design requirement or prove a real R2/Atlas round trip.
 
 Atlas offers an optional M0 backup subscription in private preview: one daily snapshot retaining the last four snapshots, billed at $0.10/day up to $3/month per Free cluster, with a payment method required. Availability is gradual and the option may not appear. It has no custom backup schedule. This is a possible temporary fallback, not an approved or enabled service.
 
@@ -180,8 +180,8 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Retention timer and state transitions | Code implemented; latest virtual CI passed; live Atlas check deferred | Exact subscription-expiry + 7-day grace gate; actual deletion deadline and retry-stable backup expiry |
 | Legal hold and renewal safety | Code implemented; latest virtual CI passed; live R2/Atlas checks deferred | Durable R2 active/released markers survive database restore; transactional hold fence and in-flight media/backup deletion conflicts fail closed; renewal requires payment-approved renewedAt |
 | Resumable bounded tenant purge | Code hardening implemented; latest virtual CI passed; live Atlas check deferred | Sequential transaction operations, persisted cursor, idempotent completion and two-phase media deletion intent |
-| Business record deletion | Code implemented; latest Atlas CI result pending | Tenant-scoped collection allowlist; outbox/background retention evidence excluded from remaining-data checks |
-| Minimal accounting retention | Code implemented; latest Atlas CI result pending | Explicit legal-retention flag, unsanitized-record detection and minimal allowlisted replacement |
+| Business record deletion | Code implemented; latest Virtual-only CI passed; live Atlas check deferred | Tenant-scoped collection allowlist; outbox/background retention evidence excluded from remaining-data checks |
+| Minimal accounting retention | Code implemented; latest Virtual-only CI passed; live Atlas check deferred | Explicit legal-retention flag, unsanitized-record detection and minimal allowlisted replacement |
 | Media binary deletion contract | Code hardening implemented; real R2 verification pending | Durable deletion intent and retry-safe external deletion; production bucket credentials and object test unavailable |
 | Backup manifest and 30-day expiry | Partition-aware code implemented; latest virtual CI passed; live R2/Atlas checks deferred | One manifest/object per tenant plus a platform-only manifest; tenant-scoped expiry, deletion lease and legal-hold fence |
 | Restore verifier | Partition-aware code implemented; automated CI pending | Isolated partition restore, index recreation, exact collection counts and per-collection SHA-256 content digests; virtual MongoDB restore test added, but execution is pending runner availability; production R2 restore remains pending |
@@ -192,7 +192,7 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 | Legal-hold backup isolation | Code implemented; automated CI pending | Separate per-tenant objects and manifests isolate legal holds; live R2 expiry verification remains pending |
 | RPO/RTO | Blocked on owner decision | No approved targets |
 | Backup restore reconciliation | Code hardening implemented; external provider verification pending | Tombstones reconcile restored tenant rows; real R2 marker/restore verification remains pending |
-| Phase 9 Virtual Acceptance Gate | PASSED | Latest Virtual-only CI completed: 167 tests, 161 passed, 0 failed, 6 intentionally skipped; isolated virtual MongoDB restore test passed. Live Atlas/R2 and production operational acceptance remain deferred. |
+| Phase 9 Virtual Code Test Gate | PASSED | Latest Virtual-only CI: 172 tests, 166 passed, 0 failed, 6 intentionally skipped; virtual isolated restore passed. |
 
 ## Safety rules
 
@@ -201,3 +201,11 @@ Tests that only mock a provider are code-level tests, not proof of a production 
 - Do not alter live cluster tier, backup settings, IP access list, users or credentials without owner approval.
 - Do not merge PR #1, change main, or deploy production as part of this phase.
 - Phase 10 remains PENDING until the owner accepts the Phase 9 evidence and explicitly authorizes the next phase.
+
+
+## Adversarial audit — 2026-12-12
+
+- Fixed the legal-hold race at the finalizing state: legal holds can now be placed/released while a deletion case is finalizing, and final purge remains blocked while the hold is active. Added a virtual regression test.
+- Full Foundation CI run `48977398732` passed on commit `cf03cf47b2b16f08c61f95ca937db9e78d71cba2`: 172 tests, 166 passed, 0 failed, 6 skipped; dependency audit reported 0 vulnerabilities.
+- **Architecture decision still required:** `PHASE9-DESIGN.md` requires Atlas-managed backup/snapshot capabilities and expressly says not to run a home-grown MongoDB dump pipeline inside the API. The current runtime uses `logical-archive-provider.js` and R2. The virtual tests prove that implementation's code path, not compliance with the approved design. Do not call Phase 9 fully accepted until the owner resolves this conflict and the selected backup architecture is verified.
+- Real Atlas, R2, production write-quiescence and restore drills remain not run by instruction.
