@@ -12,8 +12,8 @@ const config = loadConfig({
 });
 const logger = { info() {}, warn() {}, error() {} };
 
-async function withAuthServer(auth, run, tenants, ownerSecurity) {
-  const server = createApp({ config, log: logger, auth, tenants, ownerSecurity });
+async function withAuthServer(auth, run, tenants, ownerSecurity, writeGate) {
+  const server = createApp({ config, log: logger, auth, tenants, ownerSecurity, writeGate });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -386,4 +386,37 @@ test("customer session cannot substitute for the separate Owner Super Admin sess
     assert.equal((await response.json()).error, "owner_unauthenticated");
     assert.equal(ownerToken, "");
   }, undefined, ownerSecurity);
+});
+
+test("write-gate lease remains held until async request work finishes after client disconnect", async () => {
+  let beginWork;
+  let finishWork;
+  let releases = 0;
+  const workStarted = new Promise((resolve) => { beginWork = resolve; });
+  const auth = {
+    requestRegistrationOtp: async () => {
+      beginWork();
+      return await new Promise((resolve) => { finishWork = () => resolve({ accepted: true, expiresInSeconds: 600 }); });
+    }
+  };
+  const writeGate = {
+    enterWrite: async () => async () => { releases += 1; }
+  };
+  await withAuthServer(auth, async (base) => {
+    const controller = new AbortController();
+    const pending = fetch(base + "/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "disconnect@example.test" }),
+      signal: controller.signal
+    });
+    await workStarted;
+    controller.abort();
+    await assert.rejects(pending);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(releases, 0, "client disconnect must not release a lease while the handler is still doing work");
+    finishWork();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(releases, 1, "lease must be released when the request handler exits");
+  }, undefined, undefined, writeGate);
 });
