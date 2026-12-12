@@ -100,7 +100,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     return { tenant, kind, bytes, reservationId: randomUUID() };
   }
 
-  async function release(reservation, commit = false) {
+  async function release(reservation, commit = false, session) {
     const inc = {
       reservedBytes: -reservation.bytes,
       ...(reservation.kind === "image" ? { reservedImages: -1 } : { reservedVideos: -1 })
@@ -113,7 +113,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
       tenantId: reservation.tenant,
       reservedBytes: { $gte: reservation.bytes },
       ...(reservation.kind === "image" ? { reservedImages: { $gte: 1 } } : { reservedVideos: { $gte: 1 } })
-    }, { $inc: inc, $set: { updatedAt: now() } });
+    }, { $inc: inc, $set: { updatedAt: now() } }, session ? { session } : {});
     if (result.matchedCount !== 1) throw new MediaError("media_reservation_reconciliation_required", 503);
   }
 
@@ -140,7 +140,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     if (variants.length > 101 || variants.some((item) =>
       !Buffer.isBuffer(item.body) ||
       !Object.hasOwn(MIME, item.mimeType) ||
-      MIME[item.mimeType].kind !== "image" ||
+      MIME[item.mimeType].kind !== (descriptor.kind === "video" ? "video" : "image") ||
       !inspectSignature(item.body, item.mimeType) ||
       typeof item.suffix !== "string" ||
       !/^[a-z0-9_-]{1,32}$/.test(item.suffix)
@@ -166,14 +166,22 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
       const createdAt = now();
       const document = {
         _id: id, tenantId: reservation.tenant, fileName: name, kind: descriptor.kind,
-        mimeType: variants[0].mimeType, bytes: totalBytes, objectKey: uploadedKeys[0],
+        mimeType: variants[0].mimeType, bytes: totalBytes, originalBytes: variants[0].body.length, objectKey: uploadedKeys[0],
         derivedObjectKeys: uploadedKeys.slice(1), sha256: createHash("sha256").update(processed.body).digest("hex"),
         ...(processed.durationSeconds ? { durationSeconds: processed.durationSeconds } : {}),
         status: "active", createdAt, updatedAt: createdAt, schemaVersion: VERSION
       };
-      await assets.insertOne(document);
+      const session = db.client?.startSession?.();
+      if (!session) throw new MediaError("media_database_transaction_unavailable", 503);
+      try {
+        await session.withTransaction(async () => {
+          await assets.insertOne(document, { session });
+          await release(reservation, true, session);
+        });
+      } finally {
+        await session.endSession();
+      }
       assetInserted = true;
-      await release(reservation, true);
       return { id: id.toHexString(), fileName: name, kind: descriptor.kind, mimeType: document.mimeType, bytes: totalBytes, durationSeconds: document.durationSeconds ?? null, createdAt };
     } catch (error) {
       if (!assetInserted) {
@@ -225,7 +233,7 @@ export function createMediaService({ db, storage, processor, now = () => new Dat
     if (typeof asset.objectKey !== "string" || !asset.objectKey.startsWith("tenants/" + tenant.toHexString() + "/media/")) throw new MediaError("media_object_scope_invalid", 503);
     const object = await storage.getObject({ key: asset.objectKey });
     if (!object?.found || !object.body) throw new MediaError("media_object_unavailable", 503);
-    return { body: object.body, fileName: asset.fileName, contentType: asset.mimeType, contentLength: asset.bytes, id: asset._id.toHexString() };
+    return { body: object.body, fileName: asset.fileName, contentType: asset.mimeType, contentLength: asset.originalBytes ?? asset.bytes, id: asset._id.toHexString() };
   }
 
   async function remove({ tenantId, assetId }) {
