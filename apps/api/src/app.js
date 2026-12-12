@@ -428,7 +428,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
           return;
         }
         if (request.method === "DELETE" && assetId) {
-          const result = await media.remove({ tenantId: entitlement.tenantId, assetId });
+          const result = await media.remove({ tenantId: entitlement.tenantId, assetId, plan: entitlement.plan });
           sendJson(response, 200, { ...result, requestId });
           return;
         }
