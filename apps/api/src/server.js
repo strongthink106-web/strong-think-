@@ -88,7 +88,7 @@ const server = createApp({
   mediaAccess: async ({ userId, tenantId, permission }) => {
     if (!tenantAccessService) throw new Error("media_access_unavailable");
     const context = await tenantAccessService.authorizeTenantAccess({ userId, tenantId, permission });
-    const subscription = await database.db().collection("subscriptions").findOne({
+    const subscription = await database.getDb().collection("subscriptions").findOne({
       tenantId: context.tenantId,
       status: { $in: ["active", "trial"] },
       plan: { $in: ["standard", "premium"] },
