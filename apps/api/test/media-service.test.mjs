@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ObjectId } from "mongodb";
 import { createMediaService, MediaError } from "../src/media/service.js";
 
-function fixture({ usage = {}, processor } = {}) {
+function fixture({ usage = {}, processor, onQuotaThreshold } = {}) {
   const tenantId = new ObjectId();
   const rows = [];
   const state = { usedBytes: 0, reservedBytes: 0, imageCount: 0, videoCount: 0, reservedImages: 0, reservedVideos: 0, ...usage };
@@ -18,6 +18,7 @@ function fixture({ usage = {}, processor } = {}) {
           if (filter.videoCount?.$gte !== undefined && state.videoCount < filter.videoCount.$gte) return { matchedCount: 0 };
           if (update.$setOnInsert) for (const [key, value] of Object.entries(update.$setOnInsert)) if (state[key] === undefined) state[key] = value;
           if (update.$inc) for (const [key, value] of Object.entries(update.$inc)) state[key] = (state[key] ?? 0) + value;
+          if (update.$set) Object.assign(state, update.$set);
           return { matchedCount: 1 };
         },
         findOne: async () => ({ ...state }),
@@ -64,7 +65,7 @@ function fixture({ usage = {}, processor } = {}) {
     processImage: async ({ body, mimeType }) => ({ body, mimeType, derived: [] }),
     inspectVideo: async () => ({ durationSeconds: 10 })
   };
-  return { tenantId, rows, state, objects, storage, service: createMediaService({ db, storage, processor: imageProcessor }) };
+  return { tenantId, rows, state, objects, storage, service: createMediaService({ db, storage, processor: imageProcessor, onQuotaThreshold }) };
 }
 
 const png = Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), Buffer.alloc(32)]);
@@ -215,6 +216,20 @@ test("media usage exposes the correct quota warning level without deleting files
   const usage = await service.usage({ tenantId, plan: "standard" });
   assert.equal(usage.alertLevel, "strong_warning");
   assert.equal(state.imageCount, 1);
+});
+
+test("media usage threshold transition emits one notification event and persists the alert level", async () => {
+  const events = [];
+  const { service, tenantId, state } = fixture({
+    usage: { usedBytes: Math.ceil(1024 ** 3 * 0.5) },
+    onQuotaThreshold: async (event) => events.push(event)
+  });
+  await service.upload({ tenantId, plan: "standard", fileName: "catalog.png", mimeType: "image/png", body: png });
+  assert.equal(state.alertLevel, "dashboard");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].level, "dashboard");
+  await service.publishUsageThreshold({ tenantId, plan: "standard" });
+  assert.equal(events.length, 1);
 });
 
 test("media download is tenant-scoped and returns the stored object only for active metadata", async () => {
