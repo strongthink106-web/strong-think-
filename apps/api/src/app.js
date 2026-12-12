@@ -373,7 +373,7 @@ export function createApp({ config, log, readiness = async () => ({ database: "n
     }
 
     if (pathname === "/media" || pathname.startsWith("/media/")) {
-      if (!media || !mediaAccess || !auth) {
+      if (!media || !mediaAccess || !auth || (typeof media.isAvailable === "function" && !media.isAvailable())) {
         sendJson(response, 503, { error: "media_service_unavailable", requestId });
         return;
       }
