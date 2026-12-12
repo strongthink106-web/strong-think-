@@ -46,7 +46,7 @@ export function loadConfig(env = process.env) {
   const backupExpirySweepHours = Number(env.BACKUP_EXPIRY_SWEEP_HOURS ?? 12);
   if (!Number.isInteger(backupExpirySweepHours) || backupExpirySweepHours < 1 || backupExpirySweepHours > 168) throw new Error("BACKUP_EXPIRY_SWEEP_HOURS must be an integer between 1 and 168");
   if (retentionPurgeEnabled && (!r2Configured || !backupR2Configured)) {
-    throw new Error("RETENTION_PURGE_ENABLED requires separate complete media R2 and backup R2 configurations");
+    throw new Error("RETENTION_PURGE_ENABLED requires complete R2 configuration: separate complete media R2 and backup R2 configurations");
   }
   if (r2Values.some(Boolean) && !r2Configured) {
     throw new Error("R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be configured together");
