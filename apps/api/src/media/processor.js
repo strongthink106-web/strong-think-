@@ -119,7 +119,7 @@ function ebmlElements(buffer, start, end) {
     const dataStart = offset + id.length + size.length;
     const dataEnd = size.unknown ? end : dataStart + Number(size.value);
     if (dataEnd < dataStart || dataEnd > end) return null;
-    entries.push({ id: id.value, dataStart, dataEnd });
+    entries.push({ id: id.value, dataStart, dataEnd, unknownSize: size.unknown });
     if (size.unknown) break;
     offset = dataEnd;
   }
@@ -182,6 +182,7 @@ function ebmlDuration(buffer) {
   let maxVideoTimecode = -1;
   let videoBlocks = 0;
   for (const cluster of children.filter((item) => item.id === 0x1f43b675n)) {
+    if (cluster.unknownSize) return null;
     const clusterFields = ebmlElements(buffer, cluster.dataStart, cluster.dataEnd);
     if (!clusterFields) return null;
     const timecodeField = clusterFields.find((item) => item.id === 0xe7n);
