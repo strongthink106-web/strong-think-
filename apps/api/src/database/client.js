@@ -1,6 +1,6 @@
 import { MongoClient } from "mongodb";
 
-export function createDatabase({ uri, databaseName, log }) {
+export function createDatabase({ uri, databaseName, log, mongoClientFactory = (connectionString, options) => new MongoClient(connectionString, options) }) {
   let client;
   let database;
   let connected = false;
@@ -10,7 +10,7 @@ export function createDatabase({ uri, databaseName, log }) {
     if (!uri) throw new Error("MONGODB_URI is not configured");
     if (connected) return database;
 
-    client ??= new MongoClient(uri, {
+    client ??= mongoClientFactory(uri, {
       appName: "strong-think-mastermind-api",
       maxPoolSize: 20,
       minPoolSize: 0,
@@ -38,8 +38,8 @@ export function createDatabase({ uri, databaseName, log }) {
       await database.command({ ping: 1, maxTimeMS: 2_000 });
       return { database: "ok" };
     } catch {
-      connected = false;
-      schemaReady = false;
+      // A transient ping failure must not permanently clear the established
+      // client/schema state; the MongoDB driver can reconnect on the next ping.
       return { database: "unavailable" };
     }
   }
