@@ -18,8 +18,6 @@ jobs:
   verify:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
-    env:
-      MONGODB_TEST_URI: ${{ secrets.MONGODB_TEST_URI }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -54,45 +52,5 @@ jobs:
       - name: Marketing and storefront verification
         run: npm run verify:web
 
-      # Optional external acceptance is intentionally not required for routine CI.
-      # It runs only when the owner later supplies a disposable Atlas test secret.
-      - name: Install MongoDB Database Tools for optional Atlas drill
-        if: env.MONGODB_TEST_URI != ''
-        run: |
-          curl -fsSLo /tmp/mongodb-database-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-x86_64-100.20.1.deb
-          sudo apt-get update
-          sudo apt-get install -y /tmp/mongodb-database-tools.deb
-          mongodump --version
-          mongorestore --version
-      - name: Verify disposable Atlas access
-        if: env.MONGODB_TEST_URI != ''
-        run: |
-          node --input-type=module <<'NODE'
-          import { MongoClient } from "mongodb";
-          import { randomUUID } from "node:crypto";
-          const uri = process.env.MONGODB_TEST_URI;
-          const parsed = new URL(uri);
-          const databaseName = "stci_" + randomUUID().replaceAll("-", "");
-          console.log(JSON.stringify({ host: parsed.host, usernameConfigured: Boolean(parsed.username) }));
-          const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "strong-think-ci-access-probe" });
-          let created = false;
-          try {
-            await client.connect();
-            await client.db("admin").command({ ping: 1 });
-            await client.db(databaseName).createCollection("permission_probe");
-            created = true;
-            console.log("Disposable Atlas database access: passed");
-          } finally {
-            if (created) await client.db(databaseName).dropDatabase().catch(() => {});
-            await client.close().catch(() => {});
-          }
-          NODE
-      - name: Clean abandoned disposable Atlas test databases
-        if: always() && env.MONGODB_TEST_URI != ''
-        run: npm run cleanup:test-dbs
-      - name: Phase 9 Atlas retention, backup and isolated restore drill
-        if: env.MONGODB_TEST_URI != ''
-        timeout-minutes: 15
-        run: |
-          npm test -- --test-name-pattern="Phase 9 Atlas acceptance"
-          npm run test:phase9:restore
+      # Live Atlas acceptance is deliberately excluded from routine CI.
+      # It must only be run after explicit owner authorization; virtual tests run above.
