@@ -12,6 +12,29 @@ const box = (type, payload) => {
   return result;
 };
 const ebmlElement = (idHex, payload) => Buffer.concat([Buffer.from(idHex, "hex"), Buffer.from([0x80 | payload.length]), payload]);
+const webmFile = ({ durationUnits = 45_000, clusterTimecode = 0, trackType = 1 } = {}) => {
+  const scale = Buffer.alloc(3);
+  scale.writeUIntBE(1_000_000, 0, 3);
+  const duration = Buffer.alloc(8);
+  duration.writeDoubleBE(durationUnits, 0);
+  const info = ebmlElement("1549a966", Buffer.concat([
+    ebmlElement("2ad7b1", scale),
+    ebmlElement("4489", duration)
+  ]));
+  const track = ebmlElement("ae", Buffer.concat([
+    ebmlElement("d7", Buffer.from([1])),
+    ebmlElement("83", Buffer.from([trackType]))
+  ]));
+  const tracks = ebmlElement("1654ae6b", track);
+  const clusterTime = Buffer.alloc(clusterTimecode > 0xffff ? 3 : clusterTimecode > 0xff ? 2 : 1);
+  clusterTime.writeUIntBE(clusterTimecode, 0, clusterTime.length);
+  const block = Buffer.from([0x81, 0, 0, 0, 0x00]);
+  const cluster = ebmlElement("1f43b675", Buffer.concat([
+    ebmlElement("e7", clusterTime),
+    ebmlElement("a3", block)
+  ]));
+  return ebmlElement("18538067", Buffer.concat([info, tracks, cluster]));
+};
 const mp4File = ({ movieDuration = 90_000, trackDuration = movieDuration, handler = "vide", includeMdat = true } = {}) => {
   const durationHeader = (duration) => {
     const payload = Buffer.alloc(20);
@@ -80,16 +103,21 @@ test("MP4 duration parser rejects header-only and audio-only files", async () =>
   );
 });
 
-test("WebM duration parser reads Segment Info duration and timecode scale", async () => {
-  const scale = Buffer.alloc(3);
-  scale.writeUIntBE(1_000_000, 0, 3);
-  const duration = Buffer.alloc(8);
-  duration.writeDoubleBE(45_000, 0);
-  const info = Buffer.concat([
-    ebmlElement("2ad7b1", scale),
-    ebmlElement("4489", duration)
-  ]);
-  const webm = ebmlElement("18538067", ebmlElement("1549a966", info));
-  const result = await createMediaProcessor().inspectVideo({ body: webm, mimeType: "video/webm" });
+test("WebM duration parser requires a video track and checks cluster timestamps", async () => {
+  const result = await createMediaProcessor().inspectVideo({ body: webmFile(), mimeType: "video/webm" });
   assert.equal(result.durationSeconds, 45);
+  await assert.rejects(
+    createMediaProcessor().inspectVideo({
+      body: webmFile({ durationUnits: 45_000, clusterTimecode: 130_000 }),
+      mimeType: "video/webm"
+    }),
+    /video_duration_invalid/
+  );
+  await assert.rejects(
+    createMediaProcessor().inspectVideo({
+      body: webmFile({ trackType: 2 }),
+      mimeType: "video/webm"
+    }),
+    /video_duration_invalid/
+  );
 });
