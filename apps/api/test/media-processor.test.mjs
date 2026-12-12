@@ -61,7 +61,7 @@ test("WebM duration parser reads Segment Info duration and timecode scale", asyn
   const scale = Buffer.alloc(3);
   scale.writeUIntBE(1_000_000, 0, 3);
   const duration = Buffer.alloc(8);
-  duration.writeDoubleBE(45, 0);
+  duration.writeDoubleBE(45_000, 0);
   const info = Buffer.concat([
     ebmlElement("2ad7b1", scale),
     ebmlElement("4489", duration)
