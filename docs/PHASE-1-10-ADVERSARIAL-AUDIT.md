@@ -2,8 +2,9 @@
 
 Audit date: 2026-12-12  
 Branch: `production-foundation-audit`  
-Audited commit: `cf03cf47b2b16f08c61f95ca937db9e78d71cba2`  
-Latest verified Virtual-only CI: [Foundation CI #1379](https://github.com/strongthink106-web/strong-think-/actions/runs/48977398732)
+Code-audit commit: `cf03cf47b2b16f08c61f95ca937db9e78d71cba2`  
+Latest report commit: `8ff6ef794115a2f7015fc32c5b1d38b3de298af1`  
+Latest verified Virtual-only CI: [Foundation CI #1384](https://github.com/strongthink106-web/strong-think-/actions/runs/48977569682)
 
 ## Executive result
 
