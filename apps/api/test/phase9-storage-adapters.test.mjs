@@ -447,7 +447,8 @@ test("logical archive provider performs a tenant-scoped isolated restore with vi
           async *[Symbol.asyncIterator]() {
             const docs = [...state.documents].sort((a, b) => String(a._id).localeCompare(String(b._id)));
             for (const doc of docs) yield doc;
-          }
+          },
+          toArray: async () => [...state.documents]
         })
       };
     }
