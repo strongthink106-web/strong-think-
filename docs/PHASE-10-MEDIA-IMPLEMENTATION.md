@@ -52,7 +52,11 @@ Cookie-authenticated upload/delete requests require an exact allowed Origin. Med
 
 ## Acceptance status
 
-Phase 10 implementation now covers the media service, processor, API routes, quotas and virtual tests. **Phase 10 is not marked fully accepted until the current CI run passes and the owner later authorizes real infrastructure acceptance tests.** This is deliberate and does not weaken the no-live-testing rule.
+**Phase 10 virtual implementation and CI acceptance: PASS.** The latest GitHub Actions run for commit `279d6ff31f7b0b88a89f27067ea9c4b4919ecc52` completed successfully. It executed 167 tests: 161 passed, 0 failed, 6 skipped. Syntax checks, dependency vulnerability gate (0 reported vulnerabilities), foundation policy checks, production API container build/inspection, and marketing/storefront verification all passed.
+
+The six skipped tests are real-MongoDB integration checks, intentionally skipped because `MONGODB_TEST_URI` is not supplied to routine CI under the owner's Virtual-only rule.
+
+This confirms the code and mocked/virtual test acceptance gate. It does **not** claim production/real-infrastructure acceptance: R2 credentials and bucket, real Atlas transaction/schema verification, subscription-engine integration (Phase 13), customer-facing notification delivery/UI, browser E2E and production performance/security checks remain deferred operational gates. This deliberate boundary preserves the no-live-testing rule.
 
 ## Safety
 
